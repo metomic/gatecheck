@@ -144,12 +144,72 @@ class ChildProcesses(unittest.TestCase):
         self.assertFalse(alive, "grandchild process survived close()")
 
 
+class HeaderFile(unittest.TestCase):
+    def test_header_file_is_sent(self):
+        d = tempfile.mkdtemp()
+        hf = os.path.join(d, "auth.headers")
+        with open(hf, "w") as fh:
+            fh.write("# test credential\nAuthorization: Bearer FROM_FILE\n\nX-Extra: 1\n")
+        os.chmod(hf, 0o600)
+        with http_server({"*": reply(200, _init_ok())}) as (base, seen):
+            run_main(snap, ["--url", base + "/mcp", "--header-file", hf, "--no-auth-probe", "--timeout", "5"])
+        posts = [h for m, _, h in seen if m == "POST"]
+        self.assertTrue(posts)
+        self.assertEqual(posts[0].get("Authorization"), "Bearer FROM_FILE")
+        self.assertEqual(posts[0].get("X-Extra"), "1")
+
+    def test_malformed_header_file_rejected(self):
+        d = tempfile.mkdtemp()
+        hf = os.path.join(d, "bad.headers")
+        with open(hf, "w") as fh:
+            fh.write("not a header line\n")
+        code, _ = run_main(snap, ["--url", "http://127.0.0.1:9/mcp", "--header-file", hf, "--no-auth-probe"])
+        self.assertEqual(code, 2)
+
+    def test_credentials_not_read_from_environment(self):
+        os.environ["MCP_AUTH_TOKEN"] = "ENV_SECRET"
+        os.environ["AUTHORIZATION"] = "Bearer ENV_SECRET"
+        try:
+            with http_server({"*": reply(200, _init_ok())}) as (base, seen):
+                run_main(snap, ["--url", base + "/mcp", "--no-auth-probe", "--timeout", "5"])
+        finally:
+            del os.environ["MCP_AUTH_TOKEN"], os.environ["AUTHORIZATION"]
+        self.assertNotIn("ENV_SECRET", json.dumps([h for _, _, h in seen]))
+
+
+class StdioWarning(unittest.TestCase):
+    def _run(self, extra):
+        import contextlib
+        import io
+        pauses = []
+        real = snap._pause
+        snap._pause = pauses.append
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                code, _ = run_main(snap, ["--stdio", f"{sys.executable} -c pass", "--allow-exec", "--timeout", "2"] + extra)
+        finally:
+            snap._pause = real
+        return code, err.getvalue(), pauses
+
+    def test_warns_and_pauses(self):
+        _, err, pauses = self._run([])
+        self.assertIn("WARNING", err)
+        self.assertIn("YOUR user account", err)
+        self.assertEqual(pauses, [3])
+
+    def test_yes_skips_pause_but_still_warns(self):
+        _, err, pauses = self._run(["--yes"])
+        self.assertIn("WARNING", err)
+        self.assertEqual(pauses, [])
+
+
 class TerminalOutput(unittest.TestCase):
     def test_stdout_is_ascii(self):
         d = tempfile.mkdtemp()
         p = os.path.join(d, "tools.json")
         with open(p, "w", encoding="utf-8") as fh:
-            json.dump({"tools": [{"name": "read_‮evil", "description": "hi ⁦there⁩ \x1b[2J"}]}, fh)
+            json.dump({"tools": [{"name": "read_\u202eevil", "description": "hi \u2066there\u2069 \x1b[2J"}]}, fh)
         _, out = run_main(snap, ["--from-json", p])
         self.assertEqual(non_ascii(out), [])
         self.assertNotIn("\x1b", out)

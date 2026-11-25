@@ -1,6 +1,8 @@
 """Security regression tests for collect_signals.py."""
 from __future__ import annotations
 
+import os
+import tempfile
 import unittest
 
 from _util import http_server, load_script, non_ascii, redirect_to, reply, run_main
@@ -32,12 +34,53 @@ class RepoParsing(unittest.TestCase):
         self.assertEqual(cs.parse_repo("git+https://github.com/owner/repo.git"), "owner/repo")
 
 
+class TokenSources(unittest.TestCase):
+    def _capture(self, argv):
+        """Run main with the network stubbed; return the token github_signals received."""
+        got = []
+        real_gh, real_http = cs.github_signals, cs.http_json
+        cs.github_signals = lambda repo, token=None: got.append(token) or {}
+        cs.http_json = lambda *a, **k: (404, None)
+        try:
+            code, _ = run_main(cs, ["--github", "owner/repo", "--no-deps"] + argv)
+        finally:
+            cs.github_signals, cs.http_json = real_gh, real_http
+        return code, got
+
+    def test_token_file(self):
+        p = os.path.join(tempfile.mkdtemp(), "gh.token")
+        with open(p, "w") as fh:
+            fh.write("\n  ghp_fromfile  \n")
+        os.chmod(p, 0o600)
+        self.assertEqual(self._capture(["--github-token-file", p]), (0, ["ghp_fromfile"]))
+
+    def test_empty_token_file_rejected(self):
+        p = os.path.join(tempfile.mkdtemp(), "gh.token")
+        open(p, "w").close()
+        self.assertEqual(self._capture(["--github-token-file", p])[0], 2)
+
+    def test_dash_prompts_without_echo(self):
+        real = cs.getpass.getpass
+        cs.getpass.getpass = lambda prompt="": "ghp_prompted"
+        try:
+            self.assertEqual(self._capture(["--github-token", "-"]), (0, ["ghp_prompted"]))
+        finally:
+            cs.getpass.getpass = real
+
+    def test_environment_is_ignored(self):
+        os.environ["GITHUB_TOKEN"] = os.environ["GH_TOKEN"] = "ghp_env"
+        try:
+            self.assertEqual(self._capture([]), (0, [None]))
+        finally:
+            del os.environ["GITHUB_TOKEN"], os.environ["GH_TOKEN"]
+
+
 class TerminalOutput(unittest.TestCase):
     def test_stdout_is_ascii(self):
         real = cs.http_json
         cs.http_json = lambda *a, **k: (404, None)  # no network in tests
         try:
-            _, out = run_main(cs, ["--npm", "evil‮pkg"])
+            _, out = run_main(cs, ["--npm", "evil\u202epkg"])
         finally:
             cs.http_json = real
         self.assertEqual(non_ascii(out), [])

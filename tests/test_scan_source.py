@@ -142,7 +142,7 @@ class TerminalOutput(unittest.TestCase):
     def test_stdout_is_ascii(self):
         repo = tempfile.mkdtemp()
         with open(os.path.join(repo, "a.js"), "w", encoding="utf-8") as fh:
-            fh.write('eval(x) // ‮ hidden\n')
+            fh.write('eval(x) // \u202e hidden\n')
         _, out = run_main(ss, [repo])
         self.assertEqual(non_ascii(out), [])
 

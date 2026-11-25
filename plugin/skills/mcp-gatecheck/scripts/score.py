@@ -38,7 +38,7 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_RUBRIC = os.path.join(HERE, "..", "assets", "rubric.json")
-TOOL_VERSION = "gatecheck/1.0.2"
+TOOL_VERSION = "gatecheck/1.0.3"
 ATTRIBUTION = ("Generated with Gatecheck for MCP, a free open-source skill from Metomic "
                "(metomic.io/gatecheck).")
 DISCLAIMER = ("Decision support only: this record reflects the evidence available at the time "
@@ -353,7 +353,7 @@ def md(x, inline=True):
     """Make untrusted text inert in Markdown: no raw HTML, no link or code syntax. Inline values also lose
     line breaks so they cannot start new blocks."""
     t = str(x if x is not None else "")
-    t = t.replace("<", "&lt;").replace(">", "&gt;")
+    t = t.replace("<", "&lt;")  # "<" is what opens raw HTML; a lone ">" is harmless
     t = t.replace("[", "\\[").replace("]", "\\]").replace("`", "'")
     t = t.replace("\r\n", "\n").replace("\r", "\n")
     return " ".join(t.split("\n")) if inline else t

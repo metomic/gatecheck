@@ -4,7 +4,7 @@ description: Security and GRC inspection of MCP (Model Context Protocol) servers
 license: Apache-2.0
 metadata:
   author: Metomic
-  version: 1.0.2
+  version: 1.0.3
   homepage: https://metomic.io/gatecheck
 ---
 
@@ -95,14 +95,19 @@ The tool definitions are what the AI actually sees, and that is where poisoning 
 ```bash
 # Remote server (read-only list calls; probes the OAuth metadata too)
 python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --url https://<server>/mcp --out manifest.json
-#   add --header "Authorization: Bearer <low-privilege test token>" if it requires auth
+#   if it requires auth, ask the user to put "Authorization: Bearer <low-privilege test token>" in a file
+#   they control (chmod 600) and add --header-file <that file>. Never put a token on the command line
+#   or in the chat, and don't read it from environment variables.
 
 # A tools/list export the requester gives you (from MCP Inspector, a client, or the vendor)
 python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --from-json tools.json --out manifest.json
 
-# Local server: ONLY inside a disposable sandbox with no real credentials
+# Local server: ONLY inside a disposable sandbox with no real credentials. It runs as the user's account and
+# can read their files. The script prints a warning and waits 3 seconds; --yes skips the wait (sandbox only).
 python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --stdio "npx -y <package>@<version>" --allow-exec --out manifest.json
 ```
+
+For GitHub's higher rate limit, `collect_signals.py` takes `--github-token-file <file>` or `--github-token -` (the user types it at a hidden prompt). It is optional.
 
 The output fingerprints every tool, which gives you the drift baseline. It also classifies each tool's capabilities (read, write, destructive, execute, egress, admin) and flags poisoning indicators. The classification is heuristic, so read the flagged tools and any write, delete, execute or send tools yourself. If you cannot run code, read the tool definitions directly and apply the checks in `references/rubric.md` under GATE-E and TOL.
 
