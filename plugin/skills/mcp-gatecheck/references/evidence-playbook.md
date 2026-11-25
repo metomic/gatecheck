@@ -51,6 +51,7 @@ Contents: [Safe handling](#safe-handling) · [By archetype](#by-archetype) · [R
 - `github.archived`, `days_since_push`, `contributors` and `top_contributor_share` feed GOV-2. A share above 0.9 means effectively a single maintainer.
 - `github.security_policy` feeds GOV-3.
 - `scorecard.score` comes from OpenSSF Scorecard (0–10). Weak `Code-Review`, `Branch-Protection`, `Dangerous-Workflow`, `Token-Permissions` or `Pinned-Dependencies` checks lower COD-1 and COD-2.
+  - Many repositories aren't in OpenSSF Scorecard's scanned set. 'Not scored' is neutral, not a weakness; rate COD-1 and COD-2 from other evidence.
 - `registry.exact_matches[].namespace_verification` tells you how the publisher was verified. "Domain" means the publisher proved control of the domain. "github-account" only proves control of that GitHub account.
 - `hints` are suggestions. Confirm them before you rate.
 

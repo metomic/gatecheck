@@ -1,7 +1,7 @@
 {
   "name": "metomic-gatecheck",
   "displayName": "Gatecheck for MCP",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Security & GRC inspection of MCP servers before they are connected to AI agents: GATECHECK scorecard, hard-fail gates, PASS / CONDITIONAL / FAIL decision record, tool-drift baseline and 3/6/12-month re-inspection reminders.",
   "author": {
     "name": "Metomic",
@@ -10,5 +10,19 @@
   "homepage": "https://metomic.io/gatecheck",
   "repository": "https://github.com/metomic/gatecheck",
   "license": "Apache-2.0",
-  "keywords": ["mcp", "security", "grc", "governance", "risk", "compliance", "ai-agents", "supply-chain", "tool-poisoning"]
+  "keywords": [
+    "mcp",
+    "security",
+    "grc",
+    "governance",
+    "risk",
+    "compliance",
+    "ai-agents",
+    "supply-chain",
+    "tool-poisoning"
+  ],
+  "icon": "./icon.png",
+  "documentationUrl": "https://github.com/metomic/gatecheck#readme",
+  "supportUrl": "https://github.com/metomic/gatecheck/issues",
+  "privacyPolicyUrl": "https://github.com/metomic/gatecheck/blob/main/PRIVACY.md"
 }
