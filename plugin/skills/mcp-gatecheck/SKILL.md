@@ -71,17 +71,19 @@ Watch for impersonation: a package name that looks official but whose publisher 
 
 ### Step 3: Collect evidence
 
+${CLAUDE_SKILL_DIR} is the folder containing this SKILL.md; if your agent doesn't substitute it, use that folder's path.
+
 Run what your environment allows. Each script is standard-library Python 3, reads nothing from the user's environment, and degrades gracefully when a network blocks an API. When an API is unavailable, fall back to web search or fetch for the same facts, or ask the requester.
 
 ```bash
 # Provenance, maintenance, advisories (OSV incl. malware + dependency tree), Scorecard, MCP Registry
-python3 <skill-dir>/scripts/collect_signals.py --npm <package>@<version> --out signals.json
-python3 <skill-dir>/scripts/collect_signals.py --pypi <package>==<version> --out signals.json
-python3 <skill-dir>/scripts/collect_signals.py --github <owner>/<repo> --out signals.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --npm <package>@<version> --out signals.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --pypi <package>==<version> --out signals.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --github <owner>/<repo> --out signals.json
 
 # Static triage of what users actually install (download only: never install or import)
 npm pack <package>@<version>              # or: pip download --no-deps <package>==<version>
-python3 <skill-dir>/scripts/scan_source.py <package>-<version>.tgz --out scan.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/scan_source.py <package>-<version>.tgz --out scan.json
 ```
 
 Then read the human evidence: the README and setup docs (auth model, scopes, read-only mode, toolsets), SECURITY.md, the changelog, the vendor's trust page, privacy policy and DPA for hosted servers, and any published incidents. `references/evidence-playbook.md` says where to look for each archetype and what each finding means.
@@ -92,14 +94,14 @@ The tool definitions are what the AI actually sees, and that is where poisoning 
 
 ```bash
 # Remote server (read-only list calls; probes the OAuth metadata too)
-python3 <skill-dir>/scripts/snapshot_tools.py --url https://<server>/mcp --out manifest.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --url https://<server>/mcp --out manifest.json
 #   add --header "Authorization: Bearer <low-privilege test token>" if it requires auth
 
 # A tools/list export the requester gives you (from MCP Inspector, a client, or the vendor)
-python3 <skill-dir>/scripts/snapshot_tools.py --from-json tools.json --out manifest.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --from-json tools.json --out manifest.json
 
 # Local server: ONLY inside a disposable sandbox with no real credentials
-python3 <skill-dir>/scripts/snapshot_tools.py --stdio "npx -y <package>@<version>" --allow-exec --out manifest.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --stdio "npx -y <package>@<version>" --allow-exec --out manifest.json
 ```
 
 The output fingerprints every tool, which gives you the drift baseline. It also classifies each tool's capabilities (read, write, destructive, execute, egress, admin) and flags poisoning indicators. The classification is heuristic, so read the flagged tools and any write, delete, execute or send tools yourself. If you cannot run code, read the tool definitions directly and apply the checks in `references/rubric.md` under GATE-E and TOL.
@@ -112,7 +114,7 @@ Read `references/rubric.md`. It defines the nine gates and 22 criteria with what
 2. **Criteria.** Rate each one `strong`, `partial`, `weak`, `unknown` or `na`, with one line of evidence. Add a specific `condition` wherever you can name the exact control (e.g. "set `X-MCP-Readonly: true` and toolsets `repos,issues`"), rather than relying on the generic text.
 3. **Trifecta.** Decide whether this server combines access to private data, exposure to untrusted content and the ability to send data out (EXP-2). Note too whether the requester's agent already has other tools that complete the trifecta. If so, add that as an extra condition.
 
-Write everything to `findings.json`. Start from `python3 <skill-dir>/scripts/score.py --template`, or copy `assets/findings-template.json`. Fill in `summary` last:
+Write everything to `findings.json`. Start from `python3 ${CLAUDE_SKILL_DIR}/scripts/score.py --template`, or copy `assets/findings-template.json`. Fill in `summary` last:
 
 - `headline`: one sentence a busy approver can act on
 - `plain_english`: 3–5 sentences with no jargon, saying what it is, what could go wrong in business terms, and what to do
@@ -121,7 +123,7 @@ Write everything to `findings.json`. Start from `python3 <skill-dir>/scripts/sco
 ### Step 6: Score and render
 
 ```bash
-python3 <skill-dir>/scripts/score.py findings.json --out-dir gatecheck-reports
+python3 ${CLAUDE_SKILL_DIR}/scripts/score.py findings.json --out-dir gatecheck-reports
 ```
 
 This produces `<server>.report.html` (a one-page decision record), `.report.md` and `.scored.json`. The verdict logic is deterministic and documented in `references/rubric.md`. Don't override it. If you disagree with the result, change a rating and the evidence behind it, and say why.
@@ -131,7 +133,7 @@ Without code execution, apply the same arithmetic by hand from `assets/rubric.js
 ### Step 7: Follow-ups (reminders, baseline, register)
 
 ```bash
-python3 <skill-dir>/scripts/followup.py --scored gatecheck-reports/<server>.scored.json \
+python3 ${CLAUDE_SKILL_DIR}/scripts/followup.py --scored gatecheck-reports/<server>.scored.json \
     --manifest manifest.json --out-dir gatecheck-reports --register mcp-register.csv --owner "<GRC owner>"
 ```
 
