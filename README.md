@@ -82,4 +82,4 @@ Issues and pull requests are welcome, especially new detection patterns, rubric 
 
 ## About
 
-Gatecheck is made by [Metomic](https://metomic.io/gatecheck), the enterprise data firewall for the agentic era. Gatecheck is a free, open-source and independent tool for security teams. It works on its own and doesn't need or connect to any Metomic product.
+Gatecheck is made by [Metomic](https://metomic.io/gatecheck), the enterprise data firewall for the agentic era. Gatecheck is a free, open-source and standalone tool for security teams. It works on its own and doesn't need or connect to any Metomic product.
