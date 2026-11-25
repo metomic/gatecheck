@@ -42,7 +42,7 @@ TOOL_VERSION = "gatecheck/1.0.4"
 ATTRIBUTION = ("Generated with Gatecheck for MCP, a free open-source skill from Metomic "
                "(metomic.io/gatecheck).")
 DISCLAIMER = ("Decision support only: this record reflects the evidence available at the time "
-              "of assessment and is not a guarantee of security.")
+              "of assessment and is not a guarantee of security. The decision rests with your organisation.")
 VALID_RATINGS = {"strong", "partial", "weak", "unknown", "na"}
 VALID_GATE = {"clear", "tripped", "unknown"}
 RISKY_CAPS = ("write", "destructive", "execute", "egress", "admin")
@@ -93,7 +93,8 @@ def make_template(rubric):
         },
         "assessment": {
             "assessor": "", "date": dt.date.today().isoformat(), "mode": "new|reinspection",
-            "evidence_level": "desk|desk+source|desk+source+live-tools"
+            "evidence_level": "desk|desk+source|desk+source+live-tools",
+            "note": ""
         },
         "tools_summary": {
             "captured": False, "total": 0,
@@ -269,7 +270,7 @@ def score(findings, rubric):
     review_reasons = []
     if verdict == "FAIL":
         months = None
-        review_reasons.append("Not approved: re-assess when the requester resubmits with the blocking issues resolved.")
+        review_reasons.append("Not recommended for approval: re-assess when the requester resubmits with the blocking issues resolved.")
     else:
         months = tier["base_review_months"]
         review_reasons.append(f"{tier['label']} data: baseline {months}-month review.")
@@ -328,9 +329,9 @@ def score(findings, rubric):
 
 # --------------------------------------------------------------------------- rendering
 VERDICT_TEXT = {
-    "PASS": "Approve",
-    "CONDITIONAL": "Approve only with the conditions below",
-    "FAIL": "Do not approve",
+    "PASS": "Recommendation: approve",
+    "CONDITIONAL": "Recommendation: approve only with the conditions below",
+    "FAIL": "Recommendation: do not approve",
 }
 REASON_TEXT = {
     "blocked": "A hard-fail gate was tripped.",
@@ -398,6 +399,9 @@ def render_md(f, r):
     L.append("")
     L.append(f"Assessed {md(a.get('date', ''))} by {md(a.get('assessor', 'n/a'))} | evidence level: {md(a.get('evidence_level', 'n/a'))} | "
              f"server type: {md(r['archetype']['label'])} | source: {md(s.get('source', ''))}")
+    if a.get("note"):
+        L.append("")
+        L.append(f"_Note: {md(a['note'])}_")
     L.append("")
     if sm.get("headline") or sm.get("plain_english"):
         L.append("## In plain English")
@@ -560,6 +564,8 @@ def render_html(f, r):
     H.append(f"<h1>Gatecheck decision record: {esc(title)}</h1>")
     H.append(f"<div class='meta'>Assessed {esc(a.get('date', ''))} by {esc(a.get('assessor', 'n/a'))} · "
              f"{esc(r['archetype']['label'])} · source: {esc(s.get('source', ''))} · evidence level: {esc(a.get('evidence_level', 'n/a'))}</div>")
+    if a.get("note"):
+        H.append(f"<div class='meta'><b>Note:</b> {esc(a['note'])}</div>")
     nxt = (f"Next re-inspection <b>{esc(r['review']['next_review'])}</b> ({r['review']['months']} months)"
            if r["review"]["next_review"] else "Re-assess on resubmission")
     capped = ("<div class='s'>Not a full PASS because: " + esc("; ".join(r["capped_because"])) + "</div>") if r["capped_because"] else ""

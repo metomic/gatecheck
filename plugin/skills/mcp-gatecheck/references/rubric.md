@@ -73,7 +73,7 @@ Key criteria (marked ★) cap the verdict at CONDITIONAL when weak. *N/A when se
 | TOL-2 Definition quality | 5 | Clear descriptions and titles; `readOnlyHint`/`destructiveHint` present and accurate; constrained schemas | Missing annotations or loose schemas | Misleading descriptions, contradictory annotations, free-form `command`/`code`/`query`/`url` |
 | TOL-3 Destructive safeguards | 4 | Confirmation, dry-run, soft-delete or resource allow-lists, or no destructive tools | Relies on the client's per-call approval prompt | Irreversible/bulk actions with no safeguard |
 
-Annotations are **hints from the server**: the MCP specification says clients should not trust them from untrusted servers. Use them as evidence of care, not as proof of behaviour. Anthropic's connector directory requires a `title` and a `readOnlyHint` or `destructiveHint` on every tool, which is a useful public bar.
+Annotations are **hints from the server**: the MCP specification says clients should not trust them from untrusted servers. Use them as evidence of care, not as proof of behaviour. As of 25 Nov 2026, Anthropic's published connector directory requirements ask for a `title` and a `readOnlyHint` or `destructiveHint` on every tool, which is a useful public bar (check the current requirements before citing them).
 
 ### E: Exposure to untrusted content (12)
 | ID | Wt | Strong | Partial | Weak |

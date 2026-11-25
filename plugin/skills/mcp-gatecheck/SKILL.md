@@ -10,15 +10,15 @@ metadata:
 
 # Gatecheck for MCP
 
-Security and GRC teams are being asked to connect every business system to one or more AI agents through MCP servers. Each request needs a defensible decision quickly. This skill turns an MCP server request into a **decision record** that a non-specialist approver can act on and an auditor can follow:
+Security and GRC teams are being asked to connect every business system to one or more AI agents through MCP servers. Each request needs a decision quickly. This skill turns an MCP server request into a consistent, evidence-based **decision record** that a non-specialist approver can act on. It makes a recommendation; the decision rests with the organisation.
 
-- **Verdict:** PASS (approve), CONDITIONAL (approve only with named controls) or FAIL (do not approve), with the reason
+- **Verdict:** PASS (recommendation: approve), CONDITIONAL (recommendation: approve only with the conditions) or FAIL (recommendation: do not approve), with the reason
 - **GATECHECK scorecard** across nine areas: **G**overnance, **A**uthentication, **T**ool scope, **E**xposure, **C**ode & supply chain, **H**osting, **E**gress, **C**hange control, **K**nown vulnerabilities
 - **Nine hard-fail gates.** Any one tripped means FAIL, whatever the score
 - **Conditions of approval**, **questions for the vendor**, and **safer alternatives**
 - **Follow-ups:** a tool-definition baseline for drift detection, a re-inspection date (3, 6 or 12 months by risk) as a calendar invite and as an optional scheduled agent task, and a row in the MCP register
 
-Aim for about 15 minutes per server in a standard review and about 3 minutes per server in triage mode.
+Keep a standard review proportionate to the risk, and keep triage brief: its job is to decide which requests need a full review.
 
 ## Ground rules
 
@@ -156,7 +156,7 @@ Attach or link the report and the follow-up files. Keep the chat reply short, be
 
 ## Triage queue
 
-When there are many requests, triage each one in about 3 minutes and decide which ones need a full review:
+When there are many requests, triage each one briefly and decide which ones need a full review:
 
 1. Identify the artifact and archetype (Step 2), and whether an official alternative exists.
 2. Do a quick gate pass: malware or impersonation (OSV `MAL-`, publisher mismatch), High or Critical advisories, no auth on a remote server, an obvious arbitrary-exec tool, a third-party operator for sensitive data.
@@ -185,7 +185,7 @@ Prefer concrete consequences to abstractions ("an attacker could get the agent t
 | `references/evidence-playbook.md` | Unsure where to find evidence, or what a signal means |
 | `references/threat-guide.md` | Explaining why a finding matters, with real incidents |
 | `references/reinspection.md` | Re-inspections, drift and scheduling |
-| `references/frameworks.md` | Mapping findings to OWASP MCP Top 10, OWASP Agentic Top 10, NIST AI RMF, ISO/IEC 42001, ISO 27001 and SOC 2 for auditors |
+| `references/frameworks.md` | Mapping findings to OWASP MCP Top 10, OWASP Agentic Top 10, NIST AI RMF, ISO/IEC 42001, ISO 27001 and SOC 2. The mapping is indicative and doesn't by itself demonstrate compliance |
 | `assets/rubric.json` | The machine-readable rubric (weights, thresholds, condition text) |
 | `assets/findings-template.json` | Blank findings file |
 | `assets/request-form.md` | Intake form for requesters |
