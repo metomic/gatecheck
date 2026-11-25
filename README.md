@@ -82,4 +82,4 @@ Issues and pull requests are welcome, especially new detection patterns, rubric 
 
 ## About
 
-Gatecheck is made by [Metomic](https://metomic.io/gatecheck), the enterprise data firewall for the agentic era. Gatecheck tells you which controls an MCP server needs. If you'd like those controls enforced at runtime (tool allow-lists, drift alerts, and data classification on the traffic between agents and tools), that's what we work on.
+Gatecheck is made by [Metomic](https://metomic.io/gatecheck), the enterprise data firewall for the agentic era. Gatecheck is a free, open-source and independent tool for security teams. It works on its own and doesn't need or connect to any Metomic product.
