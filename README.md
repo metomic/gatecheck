@@ -2,9 +2,9 @@
 
 **Check every MCP server at the gate before it reaches your AI agents.**
 
-Security and GRC teams are being asked to connect every business system to one or more AI agents through MCP (Model Context Protocol) servers, and the requests come faster than anyone can review them. Gatecheck is a free, open-source agent skill that turns an MCP request into a defensible **decision record** in minutes:
+Security and GRC teams are being asked to connect every business system to one or more AI agents through MCP (Model Context Protocol) servers, and the requests come faster than anyone can review them. Gatecheck is a free, open-source agent skill that turns an MCP request into a consistent, evidence-based **decision record**:
 
-- **PASS / CONDITIONAL / FAIL**, with the reason in plain English for the approver
+- **PASS / CONDITIONAL / FAIL** recommendations, with the reason in plain English for the approver. The decision rests with your organisation.
 - a **GATECHECK scorecard** across nine areas, plus **nine hard-fail gates** that no score can offset
 - specific **conditions of approval**, **questions for the vendor** and **safer alternatives**
 - a **tool-definition baseline** so you can spot silent changes ("rug pulls"), and **re-inspection reminders** at 3, 6 or 12 months depending on risk
@@ -23,20 +23,20 @@ Security and GRC teams are being asked to connect every business system to one o
 
 ![Example decision record](docs/examples/conditional-mcp-atlassian.png)
 
-See the example outputs in [`docs/examples/`](docs/examples/): a real CONDITIONAL review of a popular community Jira/Confluence server, a FAIL for a synthetic look-alike modelled on the 2025 postmark-mcp incident, a rug-pull drift report, a calendar reminder and a register.
+See the example outputs in [`docs/examples/`](docs/examples/): a real CONDITIONAL review of a popular community Jira/Confluence server (as of 25 Nov 2026, from its public PyPI, GitHub and OSV records; the project may have changed since), a FAIL for a synthetic look-alike modelled on the 2025 postmark-mcp incident, a rug-pull drift report, a calendar reminder and a register.
 
 ## Three ways to use it
 
 Read everything before you run it. That's the same advice Gatecheck gives about MCP servers.
 
-### 1. No install: the prompt edition (any AI assistant)
-Upload [`GATECHECK.md`](GATECHECK.md) as a knowledge file in a ChatGPT Project or Custom GPT, a Gemini Gem, a Microsoft Copilot agent or a Claude Project. Add the instruction: *"For any request to review, approve or re-check an MCP server or AI connector, follow GATECHECK.md exactly."* Then ask: *"Gatecheck this MCP server: <link>"*.
+### 1. No install: the prompt edition
+[`GATECHECK.md`](GATECHECK.md) is designed for any assistant that accepts instructions or knowledge files. Upload it as a knowledge file (for example in a Claude Project) and add the instruction: *"For any request to review, approve or re-check an MCP server or AI connector, follow GATECHECK.md exactly."* Then ask: *"Gatecheck this MCP server: <link>"*.
 
-### 2. Agent skill (Claude, OpenAI Codex, GitHub Copilot, Cursor, Gemini CLI and other Agent Skills clients)
-The skill in [`plugin/skills/mcp-gatecheck`](plugin/skills/mcp-gatecheck) follows the open [Agent Skills](https://agentskills.io) format. It adds helper scripts for evidence collection, tool fingerprinting, drift detection and reminders.
+### 2. Agent skill
+The skill in [`plugin/skills/mcp-gatecheck`](plugin/skills/mcp-gatecheck) is built on the open [Agent Skills](https://agentskills.io) format and tested with Claude; it should work in other compatible agents. It adds helper scripts for evidence collection, tool fingerprinting, drift detection and reminders.
 - **Claude (web, desktop, Cowork):** download `mcp-gatecheck.zip` from the [releases](https://github.com/metomic/gatecheck/releases) and upload it under Skills in Claude's settings.
 - **Claude Code:** `/plugin marketplace add metomic/gatecheck`, then `/plugin install metomic-gatecheck@metomic`. Or copy the folder into `~/.claude/skills/`.
-- **Other agents:** copy `plugin/skills/mcp-gatecheck` into your agent's skills directory (for example `~/.codex/skills/`, `.github/skills/` or `~/.gemini/skills/`; check your agent's docs, as paths vary by version).
+- **Other agents:** copy `plugin/skills/mcp-gatecheck` into your agent's skills directory. Check your agent's documentation for where skills go; we haven't tested other agents.
 
 ### 3. Scripts only (CI or your own tooling)
 Python 3.9+, standard library only:
@@ -59,7 +59,7 @@ The scripts treat everything they read (server responses, packages, checkouts, f
 2. **Then score.** 22 weighted criteria add up to 100. Unverified evidence scores zero (fail closed) and becomes a question for the vendor.
 3. **The bar rises with the data.** PASS needs at least 70 for public data, 75 for internal, 80 for confidential and 85 for restricted. Missing key controls, unverified gates or required conditions cap the result at CONDITIONAL.
 
-The full rubric is in [`rubric.md`](plugin/skills/mcp-gatecheck/references/rubric.md), with the machine-readable version in [`rubric.json`](plugin/skills/mcp-gatecheck/assets/rubric.json). Findings map to the OWASP MCP Top 10, the OWASP Top 10 for Agentic Applications, ISO/IEC 27001, SOC 2, NIST AI RMF and ISO/IEC 42001 ([frameworks.md](plugin/skills/mcp-gatecheck/references/frameworks.md)).
+The full rubric is in [`rubric.md`](plugin/skills/mcp-gatecheck/references/rubric.md), with the machine-readable version in [`rubric.json`](plugin/skills/mcp-gatecheck/assets/rubric.json). Findings map to the OWASP MCP Top 10, the OWASP Top 10 for Agentic Applications, ISO/IEC 27001, SOC 2, NIST AI RMF and ISO/IEC 42001 ([frameworks.md](plugin/skills/mcp-gatecheck/references/frameworks.md)). These mappings are indicative and don't by themselves demonstrate compliance.
 
 ## Safety and data handling
 
@@ -71,6 +71,10 @@ The full rubric is in [`rubric.md`](plugin/skills/mcp-gatecheck/references/rubri
 ## Disclaimer and licence
 
 Gatecheck is decision support, not a guarantee of security. AI-assisted reviews can miss issues or get things wrong, so qualified people should make the final call. It is provided "AS IS" under the [Apache License 2.0](LICENSE), without warranty, and to the extent permitted by law without liability. See [DISCLAIMER.md](DISCLAIMER.md). If you redistribute it, keep the [NOTICE](NOTICE).
+
+## Support
+
+Community support via GitHub issues, on a reasonable-efforts basis. For security issues, see [SECURITY.md](SECURITY.md).
 
 ## Contributing
 

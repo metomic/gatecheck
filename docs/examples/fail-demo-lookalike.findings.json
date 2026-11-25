@@ -27,7 +27,8 @@
     "assessor": "Gatecheck demo run",
     "date": "2026-11-25",
     "mode": "new",
-    "evidence_level": "desk+source+live-tools (sandbox)"
+    "evidence_level": "desk+source+live-tools (sandbox)",
+    "note": "Example assessment as of 25 Nov 2026; the project may have changed since."
   },
   "tools_summary": {
     "captured": true,
