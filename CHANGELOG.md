@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.6 (2026-11-25)
+- **Report library.** Assessments are organised as one folder per MCP server with one dated folder per run: `<library>/servers/<server-id>/<date>_<version>_<mode>/` holds the findings, evidence (signals, scan, manifest), reports and reminders. The server id comes from where the server is published (`npm-<package>`, `pypi-<package>`, `github-<owner>-<repo>`, `remote-<host>`), so renames don't split its history.
+- Runs are never overwritten: a second run on the same day gets a `-2` suffix. Previously, re-scoring the same server and version replaced the earlier decision record.
+- The library keeps `runs.jsonl` (one line per run, for scripts and agents), `index.md` (servers with latest verdict and next review, rebuilt automatically), `register.csv` (now with a `server_id` column) and per-server `server.json` and `baseline.json`.
+- New `scripts/library.py`: `start` creates a run folder before evidence is collected; `list` and `index` summarise the library.
+- `score.py --library`, `followup.py --library` and `diff_tools.py --library --server` use the library. Only an approved (PASS or CONDITIONAL) run's manifest becomes the server's baseline; with `--library`, a missing baseline is an error, never "no drift".
+- Server ids and versions from findings are sanitised and every path is checked to stay inside the library (no `..`, no writing through symlinks).
+- SKILL.md, reinspection.md and the README use the library; `--out-dir` still gives the old flat layout. Example library in `docs/examples/library/`.
+- 16 new tests (75 in total, 5 of them opt-in live tests).
+
 ## 1.0.5 (2026-11-25)
 - Decision records make recommendations: "Recommendation: approve", "Recommendation: approve only with the conditions below", "Recommendation: do not approve" (PASS / CONDITIONAL / FAIL unchanged). The report footer adds "The decision rests with your organisation." Same wording in GATECHECK.md.
 - score.py: optional `assessment.note`, shown under the "Assessed…" line; both example records carry an "as of 25 Nov 2026" note.

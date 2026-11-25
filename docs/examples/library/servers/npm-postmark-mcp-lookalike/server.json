@@ -1,0 +1,19 @@
+{
+  "server_id": "npm-postmark-mcp-lookalike",
+  "name": "DEMO: mail-sender-mcp (synthetic look-alike)",
+  "source": "npm: postmark-mcp-lookalike@1.0.16 (synthetic test fixture modelled on the Sept 2025 postmark-mcp incident)",
+  "source_type": "npm",
+  "publisher": "unverified individual npm account (synthetic)",
+  "first_assessed": "2026-11-25",
+  "latest": {
+    "date": "2026-11-25",
+    "version": "1.0.16",
+    "mode": "new",
+    "verdict": "FAIL",
+    "score": 0,
+    "data_tier": "confidential",
+    "next_review": null,
+    "run": "servers/npm-postmark-mcp-lookalike/2026-11-25_1.0.16_new",
+    "report": "servers/npm-postmark-mcp-lookalike/2026-11-25_1.0.16_new/report.html"
+  }
+}

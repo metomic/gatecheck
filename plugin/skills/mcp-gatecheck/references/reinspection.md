@@ -16,13 +16,20 @@ Approval is a point-in-time decision. MCP servers change: new versions, new tool
 
 ## Re-inspection mode (what to do)
 
-Inputs: the previous decision record (`.scored.json`, or the scheduled-task prompt that embeds its key facts) and the baseline (`.baseline.json` or the full manifest).
+Inputs: the previous decision record and the approved baseline. In the report library they are the server's latest run (`servers/<server-id>/server.json` points to it) and `servers/<server-id>/baseline.json`. Outside the library, use the `.scored.json` (or the scheduled-task prompt that embeds its key facts) and the `.baseline.json` or full manifest.
 
+0. **Start the run** so it is kept next to the earlier ones:
+   ```bash
+   python3 ${CLAUDE_SKILL_DIR}/scripts/library.py start --library gatecheck-reports --id <server-id> --version <version> --mode reinspection
+   ```
+   Write the evidence below into the `<run>` folder it prints.
 1. **What changed upstream?** Run `collect_signals.py` for the same package or repository. Compare the latest version with the approved one, check for new advisories since the assessment date, and look for maintainer, publisher or archive changes. Read the changelog since the approved version.
 2. **Did the tools drift?** Capture the current manifest with `snapshot_tools.py` (remote, or a tools/list export), then run:
    ```bash
-   python3 ${CLAUDE_SKILL_DIR}/scripts/diff_tools.py baseline.json current.manifest.json --out drift.json
+   python3 ${CLAUDE_SKILL_DIR}/scripts/diff_tools.py --library gatecheck-reports --server <server-id> <run>/manifest.json --out <run>/drift.json
+   #   outside the library: diff_tools.py baseline.json current.manifest.json --out drift.json
    ```
+   With `--library`, a server that has no approved baseline is an error (exit 3), never a silent "no drift".
    | Drift severity | Meaning | Action |
    |---|---|---|
    | none | identical fingerprints | record "no drift" |
@@ -30,9 +37,9 @@ Inputs: the previous decision record (`.scored.json`, or the scheduled-task prom
    | medium | descriptions reworded, schemas changed, new read-only tools | a reviewer reads the diff within 5 working days. If acceptable, refresh the baseline. |
    | high | new write/delete/execute/send/admin tool, new poisoning indicators, read-only annotation dropped, new command/URL/path parameter | restrict or suspend the server and run a full Gatecheck before continued use |
 3. **Are the conditions still in place?** Check each required condition from the last record: read-only mode still set, version still pinned, token still scoped, gateway still enforcing.
-4. **Re-score.** Start from the previous `findings.json`, update the ratings that changed with new evidence, and run `score.py`. Keep the old record; the two together are the audit trail.
+4. **Re-score.** Copy the previous run's `findings.json` into `<run>`, set `assessment.mode` to `reinspection` and the new date, update the ratings that changed with new evidence, and run `score.py <run>/findings.json --library gatecheck-reports`. The earlier runs stay as they were; together they are the history of the decision.
 5. **Report** one of three outcomes: *unchanged*, *changed but acceptable* (baseline refreshed), or *re-review required*. Give the reasons and the owners.
-6. **Schedule the next one** with `followup.py`.
+6. **Schedule the next one** with `followup.py --scored <run>/scored.json --manifest <run>/manifest.json --library gatecheck-reports`. If the server is approved again, its baseline moves to this run's manifest; if not, the previous approved baseline stays.
 
 If the server can't be reached from where the re-inspection runs (common for scheduled cloud runs against authenticated servers), still do steps 1, 3 and 4 from public evidence. State plainly that tool drift was **not** checked, and add an action for the owner to export tools/list.
 
@@ -41,7 +48,7 @@ If the server can't be reached from where the re-inspection runs (common for sch
 Offer these to the user and don't create anything without their go-ahead. They can use more than one.
 
 ### Calendar invite (works everywhere)
-`followup.py` writes `<server>.reinspect.ics`. It contains an all-day event on the due date with a reminder 7 days before, plus a 30-day "conditions in place?" event for CONDITIONAL approvals. It imports into Outlook, Google Calendar and Apple Calendar. Suggest sending it to the GRC owner and the business owner.
+`followup.py` writes `reinspect.ics` into the run folder (`<server>.reinspect.ics` with `--out-dir`). It contains an all-day event on the due date with a reminder 7 days before, plus a 30-day "conditions in place?" event for CONDITIONAL approvals. It imports into Outlook, Google Calendar and Apple Calendar. Suggest sending it to the GRC owner and the business owner.
 
 ### Agent scheduled task (e.g. Claude Cowork)
 `followup.py` writes `<server>.scheduled-task.md`. It is a self-contained prompt that embeds the approved state and the baseline fingerprints, so it works in schedulers that can't see local files. (Cowork's scheduled tasks run remotely and can't be tied to a folder on your computer.)
@@ -76,4 +83,4 @@ jobs:
 
 ## The register
 
-`followup.py --register mcp-register.csv` keeps one row per server: verdict, score, tier, owners, next review date, risky capabilities and baseline fingerprint. Review it monthly to find what's due, and reconcile it against what is actually configured in your AI clients. Shadow MCP servers (OWASP MCP09) are servers in use that never went through review.
+With `--library`, `followup.py` keeps `gatecheck-reports/register.csv` (or the file given with `--register`), one row per server: verdict, score, tier, owners, next review date, risky capabilities and baseline fingerprint. Each row includes the `server_id` and the path to the latest report. `index.md` in the library lists the same servers sorted by next review date. Review them monthly to find what's due, and reconcile it against what is actually configured in your AI clients. Shadow MCP servers (OWASP MCP09) are servers in use that never went through review.

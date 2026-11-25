@@ -42,15 +42,19 @@ The skill in [`plugin/skills/mcp-gatecheck`](plugin/skills/mcp-gatecheck) is bui
 Python 3.9+, standard library only:
 ```bash
 S=plugin/skills/mcp-gatecheck/scripts
-python3 $S/collect_signals.py --npm <package>@<version> --out signals.json   # provenance, advisories, malware, Scorecard, MCP Registry
-python3 $S/scan_source.py <package>.tgz --out scan.json                     # static triage of the shipped package (reads only)
-python3 $S/snapshot_tools.py --url https://<server>/mcp --out manifest.json # fingerprint tools + poisoning checks (list calls only)
+L=gatecheck-reports                                                        # the report library
+python3 $S/library.py start --library $L --npm <package>@<version>       # prints the run folder: <run>
+python3 $S/collect_signals.py --npm <package>@<version> --out <run>/signals.json   # provenance, advisories, malware, Scorecard, MCP Registry
+python3 $S/scan_source.py <run>/<package>.tgz --out <run>/scan.json       # static triage of the shipped package (reads only)
+python3 $S/snapshot_tools.py --url https://<server>/mcp --out <run>/manifest.json  # fingerprint tools + poisoning checks (list calls only)
 #   authenticated server: put "Authorization: Bearer <test token>" in a chmod-600 file and add --header-file <file>
 #   GitHub rate limit: add --github-token-file <file> (or --github-token - to be prompted) to collect_signals.py
-python3 $S/diff_tools.py baseline.json manifest.json                        # drift since approval (exit 2 = high)
-python3 $S/score.py findings.json --out-dir reports                         # deterministic verdict + HTML/MD decision record
-python3 $S/followup.py --scored reports/<x>.scored.json --manifest manifest.json --register register.csv
+python3 $S/score.py <run>/findings.json --library $L                     # deterministic verdict + HTML/MD decision record
+python3 $S/followup.py --scored <run>/scored.json --manifest <run>/manifest.json --library $L   # reminders, register, baseline
+python3 $S/diff_tools.py --library $L --server <server-id> current.json  # drift since the approved baseline (exit 2 = high)
 ```
+Each MCP server gets its own folder in the library, with one dated folder per run (`servers/<server-id>/<date>_<version>_<mode>/`) holding the findings, evidence, reports and reminders. Runs are never overwritten. `index.md` lists every server with its latest verdict and next review date, `runs.jsonl` has one line per run for scripts and agents, and `register.csv` has one row per server. `score.py` and `followup.py` still accept `--out-dir` for a single flat folder. [`docs/examples/library/`](docs/examples/library/) shows a library with the two example assessments.
+
 The scripts treat everything they read (server responses, packages, checkouts, findings) as untrusted. Security regression tests: `python3 -m unittest discover -s tests` (offline, about 6 seconds). Before a release, also run the opt-in live tests against npm, OSV.dev, GitHub and a public MCP server: `GATECHECK_LIVE=1 python3 -m unittest discover -s tests`.
 
 ## How a verdict is reached

@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""Gatecheck for MCP - the report library: one folder per MCP server, one dated folder per run.
+
+    <library>/
+      register.csv                 one row per server, latest decision (followup.py)
+      runs.jsonl                   one line per run (date, server, version, verdict, next review, paths)
+      index.md                     human-readable list of servers and their latest decision
+      servers/<server-id>/
+        server.json                identity, latest decision, approved baseline
+        baseline.json              the approved tool manifest (drift checks compare against this)
+        <date>_<version>_<mode>/   one run: findings, evidence, reports, reminders
+
+The server id comes from where the server is published, not its display name, so every run of the
+same server lands in the same folder: npm-<package>, pypi-<package>, github-<owner>-<repo>,
+remote-<host>. Runs are never overwritten: a second run on the same day gets a -2 suffix.
+
+Everything that becomes a path (server id, version, mode) is reduced to [a-z0-9.-] and checked to
+stay inside the library, because findings and package metadata are untrusted.
+
+Usage (start a run before collecting evidence, so everything lands in one folder):
+  python3 library.py start --library gatecheck-reports --npm mcp-remote@0.1.15
+  python3 library.py start --library gatecheck-reports --github github/github-mcp-server --version 0.24.0
+  python3 library.py start --library gatecheck-reports --url https://mcp.example.com/mcp --mode reinspection
+  python3 library.py list  --library gatecheck-reports            # servers, latest verdict, next review
+  python3 library.py index --library gatecheck-reports            # rebuild index.md from server.json files
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import sys
+import tempfile
+import urllib.parse
+
+SERVERS = "servers"
+RUNS = "runs.jsonl"
+INDEX = "index.md"
+MODES = ("new", "reinspection")
+
+
+# --------------------------------------------------------------------------- naming
+def _slug(text, keep_dots=False, limit=80):
+    s = str(text or "").strip().lower()
+    s = re.sub(r"[^a-z0-9.]+" if keep_dots else r"[^a-z0-9]+", "-", s)
+    s = re.sub(r"\.{2,}", ".", s)          # never ".." (path traversal)
+    s = re.sub(r"-{2,}", "-", s).strip("-.")
+    return s[:limit].strip("-.")
+
+
+def server_id(source_type=None, package=None, repo=None, url=None, name=None, explicit=None):
+    """Stable folder name for a server, from where it is published. Never empty, never a path."""
+    if explicit:
+        sid = _slug(explicit)
+        if sid:
+            return sid
+    st = _slug(source_type)
+    if package and st in ("npm", "pypi"):
+        return f"{st}-{_slug(package)}"
+    if repo:
+        return f"github-{_slug(repo)}"
+    if url:
+        host = urllib.parse.urlsplit(str(url)).hostname or ""
+        path = urllib.parse.urlsplit(str(url)).path.strip("/")
+        return f"remote-{_slug(host)}" + (f"-{_slug(path)}" if path and path not in ("mcp", "sse") else "")
+    return f"server-{_slug(name) or 'unnamed'}"
+
+
+_NPM = re.compile(r"(?:npmjs\.com/package/|npm:\s*)(@?[a-z0-9][\w.-]*(?:/[\w.-]+)?)", re.I)
+_PYPI = re.compile(r"pypi\.org/project/([A-Za-z0-9][\w.-]*)", re.I)
+_GH = re.compile(r"github\.com[/:]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?(?:[/#\s)]|$)", re.I)
+_URL = re.compile(r"https?://[^\s)]+", re.I)
+
+
+def server_id_from_findings(f):
+    """Derive the server id from a findings document (server.id wins if the assessor set one)."""
+    s = f.get("server") or {}
+    st, src = str(s.get("source_type") or "").lower(), str(s.get("source") or "")
+    pkg = s.get("package")
+    if not pkg and st in ("npm", "pypi"):
+        m = (_NPM if st == "npm" else _PYPI).search(src)  # the pattern stops before any @version
+        pkg = m.group(1) if m else None
+    repo = s.get("repo")
+    if not repo and not pkg:
+        m = _GH.search(src)
+        repo = m.group(1) if m else None
+    url = s.get("url")
+    if not (pkg or repo or url) and st in ("remote", "http", "url", ""):
+        m = _URL.search(src)
+        url = m.group(0) if m else None
+    return server_id(st, pkg, repo, url, s.get("name"), s.get("id"))
+
+
+def run_name(date, version, mode):
+    v = _slug(version, keep_dots=True) or "unversioned"
+    m = mode if mode in MODES else "new"
+    d = str(date or dt.date.today().isoformat())[:10]
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
+        d = dt.date.today().isoformat()
+    return f"{d}_{v}_{m}"
+
+
+# --------------------------------------------------------------------------- safe paths
+def _inside(root, path):
+    root_real = os.path.realpath(root)
+    p = os.path.realpath(path)
+    return p == root_real or p.startswith(root_real + os.sep)
+
+
+def _safe_dir(library, *parts):
+    """Create library/parts... and refuse anything that resolves outside the library (e.g. a symlink)."""
+    path = os.path.join(library, *parts)
+    os.makedirs(path, exist_ok=True)
+    if not _inside(library, path):
+        raise ValueError(f"refusing to write outside the library: {path}")
+    return path
+
+
+def server_dir(library, sid):
+    return _safe_dir(library, SERVERS, sid)
+
+
+def new_run_dir(library, sid, date, version, mode):
+    """Allocate a fresh run folder; never reuses an existing one (a same-day re-run gets -2, -3, ...)."""
+    base = server_dir(library, sid)
+    name = run_name(date, version, mode)
+    for n in range(1, 1000):
+        cand = os.path.join(base, name if n == 1 else f"{name}-{n}")
+        try:
+            os.mkdir(cand)
+        except FileExistsError:
+            continue
+        if not _inside(library, cand):
+            raise ValueError(f"refusing to write outside the library: {cand}")
+        return cand
+    raise RuntimeError("too many runs with the same date and version")
+
+
+def run_location(library, path):
+    """If path is inside <library>/servers/<id>/<run>/, return (server_id, run_dir); else None."""
+    lib = os.path.realpath(library)
+    p = os.path.realpath(path)
+    rel = os.path.relpath(p, os.path.join(lib, SERVERS))
+    parts = rel.split(os.sep)
+    if rel.startswith("..") or len(parts) < 2:
+        return None
+    return parts[0], os.path.join(lib, SERVERS, parts[0], parts[1])
+
+
+def rel(library, path):
+    return os.path.relpath(os.path.realpath(path), os.path.realpath(library)).replace(os.sep, "/")
+
+
+# --------------------------------------------------------------------------- atomic writes
+def write_atomic(path, text):
+    d = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-", suffix=".gc")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def write_json(path, obj):
+    write_atomic(path, json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
+
+
+def read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+# --------------------------------------------------------------------------- catalogue
+def record_run(library, sid, run_dir, findings, result):
+    """Add or update this run's line in runs.jsonl and the server's server.json; rebuild index.md."""
+    s, a = findings.get("server") or {}, findings.get("assessment") or {}
+    entry = {
+        "date": str(a.get("date") or "")[:10], "server_id": sid, "name": s.get("name"), "version": s.get("version"),
+        "mode": a.get("mode") if a.get("mode") in MODES else "new", "verdict": result["verdict"],
+        "score": result["score"], "data_tier": result["tier"]["key"], "next_review": result["review"].get("next_review"),
+        "run": rel(library, run_dir), "report": rel(library, os.path.join(run_dir, "report.html")),
+    }
+    runs_path = os.path.join(library, RUNS)
+    lines = []
+    if os.path.exists(runs_path):
+        with open(runs_path, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    old = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(old, dict) and old.get("run") != entry["run"]:  # re-scoring a run replaces its line
+                    lines.append(old)
+    lines.append(entry)
+    lines.sort(key=lambda e: (str(e.get("date")), str(e.get("run"))))
+    write_atomic(runs_path, "".join(json.dumps(e, ensure_ascii=True, sort_keys=True) + "\n" for e in lines))
+
+    sp = os.path.join(server_dir(library, sid), "server.json")
+    info = read_json(sp, {}) or {}
+    info.update({"server_id": sid, "name": s.get("name"), "source": s.get("source"),
+                 "source_type": s.get("source_type"), "publisher": s.get("publisher")})
+    info.setdefault("first_assessed", entry["date"])
+    latest = info.get("latest") or {}
+    if (entry["date"], entry["run"]) >= (str(latest.get("date") or ""), str(latest.get("run") or "")):
+        info["latest"] = {k: entry[k] for k in ("date", "version", "mode", "verdict", "score", "data_tier",
+                                                "next_review", "run", "report")}
+    write_json(sp, info)
+    write_index(library)
+    return entry
+
+
+def set_baseline(library, sid, run_dir, manifest_path):
+    """Make this run's tool manifest the server's approved baseline (call only for approved runs)."""
+    with open(manifest_path, encoding="utf-8") as fh:
+        manifest = json.load(fh)
+    sdir = server_dir(library, sid)
+    write_json(os.path.join(sdir, "baseline.json"), manifest)
+    sp = os.path.join(sdir, "server.json")
+    info = read_json(sp, {}) or {}
+    info["baseline"] = {"run": rel(library, run_dir), "manifest_fingerprint": manifest.get("manifest_fingerprint"),
+                        "captured_at": manifest.get("captured_at"), "path": rel(library, os.path.join(sdir, "baseline.json"))}
+    write_json(sp, info)
+    write_index(library)
+    return os.path.join(sdir, "baseline.json")
+
+
+def baseline_path(library, sid):
+    p = os.path.join(library, SERVERS, _slug(sid), "baseline.json")
+    if not _inside(library, p) or not os.path.exists(p):
+        raise FileNotFoundError(f"no approved baseline for server '{sid}' in {library}")
+    return p
+
+
+def _md(x):
+    s = str(x if x is not None else "")
+    return s.replace("<", "&lt;").replace("|", "\\|").replace("`", "'").replace("[", "\\[").replace("]", "\\]") \
+            .replace("\r", " ").replace("\n", " ")
+
+
+def servers(library):
+    root = os.path.join(library, SERVERS)
+    out = []
+    if os.path.isdir(root):
+        for sid in sorted(os.listdir(root)):
+            info = read_json(os.path.join(root, sid, "server.json"))
+            if isinstance(info, dict):
+                out.append(info)
+    return out
+
+
+def write_index(library):
+    rows = servers(library)
+    L = ["# Gatecheck report library", "",
+         "One folder per MCP server under `servers/`, one dated folder per run. `runs.jsonl` lists every run; "
+         "`register.csv` has one row per server. This index is rebuilt automatically.", "",
+         "| Server | Latest verdict | Score | Version | Assessed | Next review | Baseline | Report |",
+         "|---|---|---|---|---|---|---|---|"]
+    for i in sorted(rows, key=lambda r: str((r.get("latest") or {}).get("next_review") or "9999")):
+        lt = i.get("latest") or {}
+        report = lt.get("report")
+        L.append(f"| {_md(i.get('name') or i.get('server_id'))} (`{_md(i.get('server_id'))}`) | {_md(lt.get('verdict'))} | "
+                 f"{_md(lt.get('score'))} | {_md(lt.get('version'))} | {_md(lt.get('date'))} | "
+                 f"{_md(lt.get('next_review') or 'on resubmission')} | {'yes' if i.get('baseline') else 'no'} | "
+                 + (f"[report]({urllib.parse.quote(report)})" if report else "-") + " |")
+    if not rows:
+        L.append("| (none yet) | | | | | | | |")
+    write_atomic(os.path.join(library, INDEX), "\n".join(L) + "\n")
+
+
+# --------------------------------------------------------------------------- CLI
+def split_npm_spec(spec):
+    """'pkg@1.2' -> ('pkg', '1.2'); '@scope/pkg@1.2' -> ('@scope/pkg', '1.2'); no version -> (spec, '')."""
+    head, at, ver = spec.rpartition("@")
+    if not at or not head:  # no '@', or only the scope's leading '@'
+        return spec, ""
+    return head, ver
+
+
+def _target_from_args(a):
+    if a.npm:
+        name, ver = split_npm_spec(a.npm)
+        return server_id("npm", name), a.version or ver
+    if a.pypi:
+        name, _, ver = a.pypi.partition("==")
+        return server_id("pypi", name), a.version or ver
+    if a.github:
+        m = _GH.search(a.github) if "github.com" in a.github else None
+        return server_id(repo=m.group(1) if m else a.github.strip("/")), a.version
+    if a.url:
+        return server_id(url=a.url), a.version
+    return server_id(explicit=a.id), a.version
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Manage the Gatecheck report library (one folder per server).")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    st = sub.add_parser("start", help="create a new run folder and print its path")
+    st.add_argument("--library", default="gatecheck-reports")
+    g = st.add_mutually_exclusive_group(required=True)
+    g.add_argument("--npm", help="package[@version]")
+    g.add_argument("--pypi", help="package[==version]")
+    g.add_argument("--github", help="owner/repo or GitHub URL")
+    g.add_argument("--url", help="remote MCP endpoint")
+    g.add_argument("--id", help="explicit server id")
+    st.add_argument("--version", help="version being assessed")
+    st.add_argument("--mode", choices=MODES, default="new")
+    st.add_argument("--date", help="YYYY-MM-DD (default: today)")
+    for name in ("list", "index"):
+        p = sub.add_parser(name)
+        p.add_argument("--library", default="gatecheck-reports")
+    a = ap.parse_args(argv)
+
+    if a.cmd == "start":
+        sid, version = _target_from_args(a)
+        run_dir = new_run_dir(a.library, sid, a.date or dt.date.today().isoformat(), version, a.mode)
+        base = os.path.join(a.library, SERVERS, sid, "baseline.json")
+        print(json.dumps({"server_id": sid, "run_dir": run_dir,
+                          "baseline": base if os.path.exists(base) else None}, indent=2, ensure_ascii=True))
+        return 0
+    if a.cmd == "index":
+        write_index(a.library)
+        print(os.path.join(a.library, INDEX))
+        return 0
+    rows = [{"server_id": i.get("server_id"), "name": i.get("name"), **{k: (i.get("latest") or {}).get(k) for k in
+             ("verdict", "score", "version", "date", "next_review", "report")}, "baseline": bool(i.get("baseline"))}
+            for i in servers(a.library)]
+    print(json.dumps(rows, indent=2, ensure_ascii=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
