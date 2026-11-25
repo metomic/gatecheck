@@ -33,6 +33,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tarfile
 import tempfile
@@ -47,6 +48,8 @@ SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".m
              "site-packages", ".next", ".turbo", "coverage", ".idea", ".vscode"}
 TEST_HINT = re.compile(r"(^|/)(tests?|__tests__|spec|specs|fixtures|examples?|docs?|demo|benchmarks?)(/|$)|\.(test|spec)\.[jt]sx?$|_test\.(py|go)$|test_[^/]*\.py$")
 MAX_FILE = 2_000_000
+MAX_ARCHIVE_FILES = 20_000                 # entries extracted from one archive
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024      # total uncompressed bytes extracted from one archive
 DOWNGRADE = {"high": "medium", "medium": "low", "low": "info", "info": "info"}
 
 R = []  # (id, severity, languages or None, regex, meaning)
@@ -111,44 +114,128 @@ BENIGN_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "example.com", "example.org
                 "www.rfc-editor.org", "semver.org", "creativecommons.org", "static.modelcontextprotocol.io"}
 
 
-def extract(path):
+def _safe_target(root_real, name):
+    """Where an archive entry may be written, or None if it would land outside root_real."""
+    n = name.replace("\\", "/")
+    if not n or n.startswith("/") or re.match(r"^[A-Za-z]:", n) or ".." in n.split("/"):
+        return None
+    target = os.path.realpath(os.path.join(root_real, n))
+    return target if target.startswith(root_real + os.sep) else None
+
+
+def _write_entry(src, target, budget):
+    """Copy one archive entry to a new regular file (never through a link, never with special mode bits)."""
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    written = 0
+    with os.fdopen(os.open(target, flags, 0o644), "wb") as dst:
+        while True:
+            chunk = src.read(1 << 20)
+            if not chunk:
+                break
+            written += len(chunk)
+            if written > budget:
+                raise ValueError(f"archive expands beyond the {MAX_ARCHIVE_BYTES}-byte extraction limit")
+            dst.write(chunk)
+    return written
+
+
+def _too_many():
+    return ValueError(f"archive has more than {MAX_ARCHIVE_FILES} entries (extraction limit); scan it in a sandbox by hand")
+
+
+def _too_big():
+    return ValueError(f"archive expands beyond the {MAX_ARCHIVE_BYTES}-byte extraction limit (possible archive bomb)")
+
+
+def extract(path, skipped=None):
+    """Extract regular files only, with entry-count and size limits. Links, devices and entries that would
+    escape the extraction directory are never written; they are listed in `skipped` instead. The same code
+    runs on every Python version (no reliance on tarfile's extraction filters)."""
+    skipped = skipped if skipped is not None else []
     tmp = tempfile.mkdtemp(prefix="gatecheck-src-")
-    if zipfile.is_zipfile(path):
-        with zipfile.ZipFile(path) as z:
-            for m in z.infolist():
-                target = os.path.realpath(os.path.join(tmp, m.filename))
-                if not target.startswith(os.path.realpath(tmp) + os.sep):
-                    continue
-                if m.is_dir():
-                    continue
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                with z.open(m) as src, open(target, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
-    elif tarfile.is_tarfile(path):
-        with tarfile.open(path) as t:
-            try:
-                t.extractall(tmp, filter="data")
-            except TypeError:  # Python < 3.12
-                safe = [m for m in t.getmembers() if m.isfile() and not m.name.startswith(("/", "..")) and ".." not in m.name.split("/")]
-                t.extractall(tmp, members=safe)
-    else:
-        raise ValueError("not a directory, zip or tar archive")
+    root_real = os.path.realpath(tmp)
+    try:
+        if zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as z:
+                entries = [m for m in z.infolist() if not m.is_dir()]
+                if len(entries) > MAX_ARCHIVE_FILES:
+                    raise _too_many()
+                if sum(m.file_size for m in entries) > MAX_ARCHIVE_BYTES:
+                    raise _too_big()
+                budget = MAX_ARCHIVE_BYTES
+                for m in entries:
+                    if (m.external_attr >> 16) & 0o170000 == 0o120000:
+                        skipped.append({"entry": m.filename, "reason": "symbolic link"})
+                        continue
+                    target = _safe_target(root_real, m.filename)
+                    if target is None:
+                        skipped.append({"entry": m.filename, "reason": "path escapes the archive root"})
+                        continue
+                    with z.open(m) as src:
+                        budget -= _write_entry(src, target, budget)
+        elif tarfile.is_tarfile(path):
+            with tarfile.open(path) as t:
+                files, count, total = [], 0, 0
+                for m in t:  # lazy: stops reading as soon as a limit is crossed
+                    if m.isdir():
+                        continue
+                    count += 1
+                    if count > MAX_ARCHIVE_FILES:
+                        raise _too_many()
+                    if not m.isfile():
+                        kind = "symbolic link" if m.issym() else "hard link" if m.islnk() else "device or special file"
+                        skipped.append({"entry": m.name, "reason": kind + (f" to {m.linkname}" if m.linkname else "")})
+                        continue
+                    total += m.size
+                    if total > MAX_ARCHIVE_BYTES:
+                        raise _too_big()
+                    files.append(m)
+                budget = MAX_ARCHIVE_BYTES
+                for m in files:
+                    target = _safe_target(root_real, m.name)
+                    if target is None:
+                        skipped.append({"entry": m.name, "reason": "path escapes the archive root"})
+                        continue
+                    src = t.extractfile(m)
+                    if src is None:
+                        continue
+                    with src:
+                        budget -= _write_entry(src, target, budget)
+        else:
+            raise ValueError("not a directory, zip or tar archive")
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
     return tmp
 
 
-def iter_files(root):
-    for dp, dns, fns in os.walk(root):
+def iter_files(root, skipped_links=None):
+    """Yield regular files under root. Symlinks are never followed: a hostile checkout could otherwise point
+    'index.js' at ~/.ssh/id_rsa and have its contents copied into the report."""
+    for dp, dns, fns in os.walk(root):  # os.walk does not descend into symlinked directories
         dns[:] = [d for d in dns if d not in SKIP_DIRS]
         for fn in fns:
-            yield os.path.join(dp, fn)
+            p = os.path.join(dp, fn)
+            if os.path.islink(p):
+                if skipped_links is not None:
+                    skipped_links.append(os.path.relpath(p, root).replace(os.sep, "/"))
+                continue
+            yield p
 
 
 def read_text(path):
     try:
-        if os.path.getsize(path) > MAX_FILE:
+        st = os.lstat(path)
+        # regular files only: a FIFO or device named index.js would otherwise hang or stream forever
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_FILE:
             return None
-        with open(path, "rb") as fh:
-            b = fh.read()
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                     | getattr(os, "O_BINARY", 0))
+        with os.fdopen(fd, "rb") as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return None
+            b = fh.read(MAX_FILE + 1)
         if b"\x00" in b[:4096]:
             return None
         return b.decode("utf-8", "replace")
@@ -156,12 +243,47 @@ def read_text(path):
         return None
 
 
-def scan(root):
+SECRET_RX = [rx for rid, _, _, rx, _ in R if rid.startswith("secret.")]
+URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@'\"`]+:[^/\s@'\"`]+@")
+LONG_TOKEN = re.compile(r"[A-Za-z0-9_\-/+=]{12,}")
+
+
+def _mask(m):
+    hit = m.group(0)
+    # keep a short prefix so the reviewer can tell what kind of secret it was, drop the rest
+    return LONG_TOKEN.sub(lambda t: t.group(0)[:4] + "...[redacted]", hit) if LONG_TOKEN.search(hit) else "[redacted]"
+
+
+def redact(text):
+    """Remove secret values (and credentials embedded in URLs) from text that goes into reports."""
+    if not isinstance(text, str):
+        return text
+    for rx in SECRET_RX:
+        text = rx.sub(_mask, text)
+    return URL_USERINFO.sub(r"\1[redacted]@", text)
+
+
+def _redact_obj(o):
+    if isinstance(o, str):
+        return redact(o)
+    if isinstance(o, dict):
+        return {k: _redact_obj(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [_redact_obj(v) for v in o]
+    return o
+
+
+def scan(root, archive_skipped=None):
     findings, hosts = [], collections.defaultdict(set)
     stats = collections.Counter()
     manifest_info = {"install_scripts": {}, "lockfiles": [], "direct_dependencies": {}, "has_security_md": False,
                      "has_license": False, "packages": []}
-    for path in iter_files(root):
+    links = []
+    for entry in archive_skipped or []:
+        findings.append({"rule": "archive.unsafe-entry", "severity": "medium", "file": entry["entry"], "line": 0,
+                         "snippet": entry["reason"], "meaning": "Archive entry that is a link, a special file or a path "
+                         "outside the package. It was not extracted. Legitimate packages rarely contain these."})
+    for path in iter_files(root, links):
         rel = os.path.relpath(path, root).replace(os.sep, "/")
         base = os.path.basename(rel).lower()
         ext = os.path.splitext(base)[1]
@@ -251,7 +373,14 @@ def scan(root):
                     note = " (test/example code)" if in_test else (" (inside bundled/minified code)" if bundled else "")
                     findings.append({"rule": rid, "severity": s_, "file": rel, "line": i,
                                      "snippet": snippet[:200], "meaning": meaning + note})
-    # collapse noisy duplicates: keep at most 5 hits per rule per file
+    for rel in links:
+        findings.append({"rule": "file.symlink", "severity": "low", "file": rel, "line": 0, "snippet": "symbolic link",
+                         "meaning": "Symbolic link: not followed or scanned. Check where it points if it ships in the package."})
+    stats["skipped"] += len(links)
+    for f in findings:
+        f["snippet"] = redact(f["snippet"])
+    manifest_info = _redact_obj(manifest_info)
+    # collapse noisy duplicates: keep at most 3 hits per rule per file
     trimmed, per = [], collections.Counter()
     for f in findings:
         k = (f["rule"], f["file"])
@@ -269,28 +398,35 @@ def scan(root):
             "package": manifest_info, "outbound_hosts": host_list, "findings": trimmed}
 
 
+def md_text(x):
+    """Make untrusted text inert in Markdown: no raw HTML, no table breaks, no code-span escapes."""
+    s = str(x if x is not None else "")
+    s = s.replace("<", "&lt;").replace(">", "&gt;")
+    return s.replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
+
+
 def to_md(res, target):
     s = res["summary"]
-    L = [f"# Source scan: {target}", "",
+    L = [f"# Source scan: {md_text(target)}", "",
          f"{s['files_scanned']} files scanned · high {s['by_severity']['high']} · medium {s['by_severity']['medium']} · "
          f"low {s['by_severity']['low']} · outbound hosts {s['outbound_hosts']}", "",
          "Hits are leads to confirm by reading the code, not verdicts.", ""]
     pk = res["package"]
-    L.append(f"- Install hooks: {json.dumps(pk['install_scripts']) if pk['install_scripts'] else 'none'}")
-    L.append(f"- Lockfiles: {', '.join(pk['lockfiles']) or 'none'}")
+    L.append(f"- Install hooks: {md_text(json.dumps(pk['install_scripts'])) if pk['install_scripts'] else 'none'}")
+    L.append(f"- Lockfiles: {md_text(', '.join(pk['lockfiles'])) or 'none'}")
     L.append(f"- SECURITY policy file: {'yes' if pk['has_security_md'] else 'no'}; licence file: {'yes' if pk['has_license'] else 'no'}")
     L.append("")
     if res["outbound_hosts"]:
         L += ["## Outbound destinations found in code", "", "| Host | Hits | Example |", "|---|---|---|"]
         for h in res["outbound_hosts"][:40]:
-            L.append(f"| {h['host']} | {h['occurrences']} | {h['examples'][0]} |")
+            L.append(f"| {md_text(h['host'])} | {h['occurrences']} | {md_text(h['examples'][0])} |")
         L.append("")
     L += ["## Findings", "", "| Sev | Rule | Location | Snippet | Meaning |", "|---|---|---|---|---|"]
     for f in res["findings"]:
         if f["severity"] == "info":
             continue
-        snip = f["snippet"].replace("|", "/").replace("`", "'")
-        L.append(f"| {f['severity']} | {f['rule']} | {f['file']}:{f['line']} | `{snip[:120]}` | {f['meaning']} |")
+        L.append(f"| {f['severity']} | {f['rule']} | {md_text(f['file'])}:{f['line']} | `{md_text(f['snippet'][:120])}` "
+                 f"| {md_text(f['meaning'])} |")
     return "\n".join(L) + "\n"
 
 
@@ -301,12 +437,13 @@ def main(argv=None):
     ap.add_argument("--max-findings", type=int, default=400)
     a = ap.parse_args(argv)
     tmp = None
+    skipped = []
     try:
         root = a.target
         if not os.path.isdir(root):
-            tmp = extract(root)
+            tmp = extract(root, skipped)
             root = tmp
-        res = scan(root)
+        res = scan(root, skipped)
     except Exception as e:  # noqa: BLE001
         print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
         return 3
@@ -322,7 +459,8 @@ def main(argv=None):
             fh.write(to_md(res, a.target))
     brief = dict(res)
     brief["findings"] = [f for f in res["findings"] if f["severity"] in ("high", "medium")][:60]
-    print(json.dumps(brief, indent=2, ensure_ascii=False))
+    # ASCII-only on the terminal: scanned code can carry bidi overrides and invisible characters.
+    print(json.dumps(brief, indent=2, ensure_ascii=True))
     return 0
 
 

@@ -21,7 +21,7 @@ Inputs: the previous decision record (`.scored.json`, or the scheduled-task prom
 1. **What changed upstream?** Run `collect_signals.py` for the same package or repository. Compare the latest version with the approved one, check for new advisories since the assessment date, and look for maintainer, publisher or archive changes. Read the changelog since the approved version.
 2. **Did the tools drift?** Capture the current manifest with `snapshot_tools.py` (remote, or a tools/list export), then run:
    ```bash
-   python3 <skill-dir>/scripts/diff_tools.py baseline.json current.manifest.json --out drift.json
+   python3 ${CLAUDE_SKILL_DIR}/scripts/diff_tools.py baseline.json current.manifest.json --out drift.json
    ```
    | Drift severity | Meaning | Action |
    |---|---|---|

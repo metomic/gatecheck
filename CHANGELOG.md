@@ -1,12 +1,32 @@
 # Changelog
 
+## 1.0.2 (2026-11-25)
+
+### Security hardening
+The helper scripts now treat every MCP server response, package archive, repository checkout and findings value as attacker-controlled. Regression tests for each fix are in `tests/` (`python3 -m unittest discover -s tests`).
+- snapshot_tools, collect_signals: HTTP redirects are followed only within the same origin. Previously a server could redirect a request, including a `--header` or `--github-token` Authorization header, to another host, or bounce a vetted OAuth metadata URL to an internal address.
+- snapshot_tools: limits on response size, SSE and stdio line length, total tools and pages; repeated pagination cursors stop paging; nesting deeper than 64 levels is flagged high and not analysed further; malformed tool entries are reported as findings instead of crashing the run.
+- snapshot_tools: `--stdio` servers start in their own process group and the whole group is stopped on exit, so servers launched through npx/uvx don't survive.
+- scan_source: symbolic links and special files (FIFOs, devices) are never read; archives are extracted by one code path on every Python version (regular files only, no links, no path escapes, no setuid bits) with entry-count and size limits; unsafe archive entries are reported as findings instead of aborting the scan.
+- scan_source: secret values and credentials in URLs are redacted from findings, install-hook commands and package metadata in every output.
+- score: evidence links are restricted to http(s) and can't break out of Markdown link syntax; the HTML report carries a Content-Security-Policy that blocks scripts.
+- score, diff_tools, snapshot_tools, scan_source: untrusted text in Markdown output is neutralised (no raw HTML, table breaks or code-span escapes).
+- followup: register cells that would start a spreadsheet formula are prefixed with `'`; calendar text strips CR and control characters (a bare CR could inject calendar properties); the scheduled-task prompt fences all assessment values in a code block and tells the agent to treat them as untrusted data.
+- collect_signals: repository paths with `.` or `..` segments are rejected.
+- Terminal output (stdout JSON) is ASCII-only, so bidi and invisible characters from hostile tool text can't reach the terminal. Files remain UTF-8.
+
+### Consistency
+- `${CLAUDE_SKILL_DIR}` in references/reinspection.md (the last `<skill-dir>` placeholder)
+- Version 1.0.2 in plugin.json, SKILL.md metadata and the scripts' tool/client versions; the GATECHECK rubric stays at 1.0.0
+- Both READMEs use the same install commands
+
 ## 1.0.1 (2026-11-25)
 - Plugin icon, plus documentation, support and privacy policy URLs in plugin.json for the Claude plugin directory listing
 - SKILL.md: script paths use `${CLAUDE_SKILL_DIR}` instead of the `<skill-dir>` placeholder, with a fallback note for agents that don't substitute it
 - Evidence playbook: a repository OpenSSF Scorecard hasn't scored is neutral, not a weakness, when rating COD-1 and COD-2
 
 ## 1.0.0 (2026-11-25)
-- First public release: GATECHECK rubric v1.0.0 (9 areas, 9 hard-fail gates, 22 criteria), PASS / CONDITIONAL / FAIL scoring by data tier
+- First release: GATECHECK rubric v1.0.0 (9 areas, 9 hard-fail gates, 22 criteria), PASS / CONDITIONAL / FAIL scoring by data tier
 - Helper scripts: collect_signals, scan_source, snapshot_tools (HTTP legacy + 2026-07-28 stateless, stdio in sandbox), diff_tools, score, followup
 - Re-inspection support: drift baseline, calendar reminders, scheduled-task prompt, MCP register
 - GATECHECK.md single-file prompt edition for chat assistants

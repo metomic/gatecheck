@@ -34,10 +34,11 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_RUBRIC = os.path.join(HERE, "..", "assets", "rubric.json")
-TOOL_VERSION = "gatecheck/1.0.0"
+TOOL_VERSION = "gatecheck/1.0.2"
 ATTRIBUTION = ("Generated with Gatecheck for MCP, a free open-source skill from Metomic "
                "(metomic.io/gatecheck).")
 DISCLAIMER = ("Decision support only: this record reflects the evidence available at the time "
@@ -348,6 +349,33 @@ def split_conditions(conds, max_recommended=6):
     return req + rec[:max_recommended], rec[max_recommended:]
 
 
+def md(x, inline=True):
+    """Make untrusted text inert in Markdown: no raw HTML, no link or code syntax. Inline values also lose
+    line breaks so they cannot start new blocks."""
+    t = str(x if x is not None else "")
+    t = t.replace("<", "&lt;").replace(">", "&gt;")
+    t = t.replace("[", "\\[").replace("]", "\\]").replace("`", "'")
+    t = t.replace("\r\n", "\n").replace("\r", "\n")
+    return " ".join(t.split("\n")) if inline else t
+
+
+def cell(x):
+    """md() for a table cell: pipes escaped too."""
+    return md(x).replace("|", "\\|")
+
+
+def safe_url(u):
+    """The URL if it is plain http(s), else None. Blocks javascript:, data:, file: and the like."""
+    u = str(u or "").strip()
+    try:
+        p = urllib.parse.urlsplit(u)
+    except ValueError:
+        return None
+    if p.scheme.lower() not in ("http", "https") or not p.netloc or any(ord(c) < 33 for c in u):
+        return None
+    return u
+
+
 def render_md(f, r):
     s = f.get("server", {})
     q = f.get("request", {})
@@ -356,28 +384,28 @@ def render_md(f, r):
     ts = f.get("tools_summary", {})
     L = []
     title = f"{s.get('name', 'MCP server')} {s.get('version', '')}".strip()
-    L.append(f"# Gatecheck decision record: {title}")
+    L.append(f"# Gatecheck decision record: {md(title)}")
     L.append("")
     L.append(f"**Verdict: {r['verdict']}** ({VERDICT_TEXT[r['verdict']]}). {REASON_TEXT.get(r['verdict_reason'], '')}")
     if r["verdict_reason"] == "blocked":
-        L.append(f"Blocked by hard-fail gate(s): **{', '.join(r['tripped_gates'])}**. Scoring is not meaningful once a gate trips.")
+        L.append(f"Blocked by hard-fail gate(s): **{md(', '.join(r['tripped_gates']))}**. Scoring is not meaningful once a gate trips.")
     L.append(f"Score **{r['score']}/100** against PASS {r['tier']['pass']} / CONDITIONAL {r['tier']['conditional']} "
-             f"for **{r['tier']['label']}** data. Unverified evidence: {r['unknown_share']}% of points.")
+             f"for **{md(r['tier']['label'])}** data. Unverified evidence: {r['unknown_share']}% of points.")
     if r["capped_because"]:
-        L.append("Not a full PASS because: " + "; ".join(r["capped_because"]) + ".")
+        L.append("Not a full PASS because: " + md("; ".join(r["capped_because"])) + ".")
     if r["review"]["next_review"]:
-        L.append(f"Next re-inspection: **{r['review']['next_review']}** ({r['review']['months']} months).")
+        L.append(f"Next re-inspection: **{md(r['review']['next_review'])}** ({md(r['review']['months'])} months).")
     L.append("")
-    L.append(f"Assessed {a.get('date', '')} by {a.get('assessor', 'n/a')} | evidence level: {a.get('evidence_level', 'n/a')} | "
-             f"server type: {r['archetype']['label']} | source: {s.get('source', '')}")
+    L.append(f"Assessed {md(a.get('date', ''))} by {md(a.get('assessor', 'n/a'))} | evidence level: {md(a.get('evidence_level', 'n/a'))} | "
+             f"server type: {md(r['archetype']['label'])} | source: {md(s.get('source', ''))}")
     L.append("")
     if sm.get("headline") or sm.get("plain_english"):
         L.append("## In plain English")
         if sm.get("headline"):
-            L.append(f"**{sm['headline']}**")
+            L.append(f"**{md(sm['headline'])}**")
             L.append("")
         if sm.get("plain_english"):
-            L.append(sm["plain_english"])
+            L.append(md(sm["plain_english"], inline=False))
         L.append("")
     L.append("## GATECHECK scorecard")
     L.append("")
@@ -386,15 +414,14 @@ def render_md(f, r):
     for ar in r["areas"]:
         pct = "n/a" if ar["pct"] is None else f"{ar['pct']}%"
         flag = " (some evidence not verified)" if ar["has_unknown"] and ar["status"] not in ("blocked", "unknown") else ""
-        L.append(f"| **{ar['letter']}** | {ar['title']} | {AREA_ICON[ar['status']]} {ar['status']}{flag} | {pct} |")
+        L.append(f"| **{cell(ar['letter'])}** | {cell(ar['title'])} | {AREA_ICON[ar['status']]} {ar['status']}{flag} | {pct} |")
     L.append("")
     L.append("## Hard-fail gates")
     L.append("")
     L.append("| Gate | Check | Result | Evidence |")
     L.append("|---|---|---|---|")
     for g in r["gates"]:
-        ev = (g["evidence"] or "").replace("\n", " ").replace("|", "/")
-        L.append(f"| {g['id']} | {g['title']} | {GATE_ICON[g['status']]} | {ev} |")
+        L.append(f"| {cell(g['id'])} | {cell(g['title'])} | {GATE_ICON[g['status']]} | {cell(g['evidence'] or '')} |")
     L.append("")
     if r["conditions"]:
         main, extra = split_conditions(r["conditions"])
@@ -403,76 +430,83 @@ def render_md(f, r):
         L.append("| # | Priority | Condition | Ref | Owner | Due |")
         L.append("|---|---|---|---|---|---|")
         for i, c in enumerate(main, 1):
-            L.append(f"| {i} | {c['priority']} | {c['text']} | {c['source']} | | |")
+            L.append(f"| {i} | {cell(c['priority'])} | {cell(c['text'])} | {cell(c['source'])} | | |")
         L.append("")
         if extra:
             L.append("Further hardening (optional):")
-            L += [f"- {c['text']} ({c['source']})" for c in extra]
+            L += [f"- {md(c['text'])} ({md(c['source'])})" for c in extra]
             L.append("")
     if r["tripped_gates"]:
         L.append("### Blocking issues")
         for g in r["gates"]:
             if g["status"] == "tripped":
-                L.append(f"- **{g['id']} {g['title']}**: {g['evidence']} To clear: {g['clears_when']}")
+                L.append(f"- **{md(g['id'])} {md(g['title'])}**: {md(g['evidence'])} To clear: {md(g['clears_when'])}")
         L.append("")
     if sm.get("risks"):
         L.append("## Key risks")
-        L += [f"- {x}" for x in sm["risks"]]
+        L += [f"- {md(x)}" for x in sm["risks"]]
         L.append("")
     if sm.get("strengths"):
         L.append("## Strengths")
-        L += [f"- {x}" for x in sm["strengths"]]
+        L += [f"- {md(x)}" for x in sm["strengths"]]
         L.append("")
     if sm.get("alternatives"):
         L.append("## Safer alternatives")
-        L += [f"- {x}" for x in sm["alternatives"]]
+        L += [f"- {md(x)}" for x in sm["alternatives"]]
         L.append("")
     L.append("## Tool inventory")
     if ts.get("captured"):
         caps = ts.get("capabilities", {})
-        L.append(f"{ts.get('total', 0)} tools captured. " + ", ".join(f"{k}: {v}" for k, v in caps.items()) + ".")
+        L.append(f"{md(ts.get('total', 0))} tools captured. " + ", ".join(f"{md(k)}: {md(v)}" for k, v in caps.items()) + ".")
         if ts.get("manifest_fingerprint"):
-            L.append(f"Baseline fingerprint: `{ts['manifest_fingerprint']}`")
+            L.append(f"Baseline fingerprint: `{md(ts['manifest_fingerprint'])}`")
         for fl in ts.get("flagged") or []:
-            L.append(f"- {fl}")
+            L.append(f"- {md(fl)}")
     else:
         L.append("Tool definitions were not captured. Gate E and drift monitoring depend on capturing them.")
     L.append("")
     if r["vendor_questions"]:
         L.append("## Questions for the vendor or maintainer")
-        L += [f"{i}. {x}" for i, x in enumerate(r["vendor_questions"], 1)]
+        L += [f"{i}. {md(x)}" for i, x in enumerate(r["vendor_questions"], 1)]
         L.append("")
     L.append("## Re-inspection plan")
     for x in r["review"]["reasons"]:
-        L.append(f"- {x}")
+        L.append(f"- {md(x)}")
     L.append("- Re-inspect immediately if any of these happen:")
-    L += [f"  - {x}" for x in r["review"]["event_triggers"]]
+    L += [f"  - {md(x)}" for x in r["review"]["event_triggers"]]
     L.append("")
     L.append("## Criteria detail")
     L.append("")
     L.append("| ID | Criterion | Weight | Rating | Evidence |")
     L.append("|---|---|---|---|---|")
     for c in r["criteria"]:
-        ev = (c["evidence"] or "").replace("\n", " ").replace("|", "/")
-        L.append(f"| {c['id']} | {c['title']} | {c['weight']} | {c['rating']} | {ev} |")
+        L.append(f"| {cell(c['id'])} | {cell(c['title'])} | {cell(c['weight'])} | {cell(c['rating'])} | {cell(c['evidence'] or '')} |")
     L.append("")
-    links = [l for l in (f.get("evidence_links") or []) if l.get("url")]
+    links = [l for l in (f.get("evidence_links") or []) if isinstance(l, dict) and l.get("url")]
     if links:
         L.append("## Evidence")
-        L += [f"- [{l.get('label') or l['url']}]({l['url']})" for l in links]
+        for l in links:
+            u = safe_url(l["url"])
+            label = md(l.get("label") or l["url"])
+            if u:
+                # percent-encode anything that could end the link early and start a new one
+                for ch, enc in (("(", "%28"), (")", "%29"), ("[", "%5B"), ("]", "%5D"), ("<", "%3C"), (">", "%3E")):
+                    u = u.replace(ch, enc)
+                L.append(f"- [{label}]({u})")
+            else:
+                L.append(f"- {label} (link removed: not an http(s) URL)")
         L.append("")
     L.append("## Request context")
-    L.append(f"- Requested by: {q.get('requested_by', '')}; business owner: {q.get('business_owner', '')}")
-    L.append(f"- Use case: {q.get('use_case', '')}")
-    L.append(f"- AI clients: {', '.join(q.get('clients') or [])}; users: {q.get('users', '')}")
-    L.append(f"- Systems/data: {', '.join(q.get('systems') or [])}; write access needed: {q.get('write_needed')}")
+    L.append(f"- Requested by: {md(q.get('requested_by', ''))}; business owner: {md(q.get('business_owner', ''))}")
+    L.append(f"- Use case: {md(q.get('use_case', ''))}")
+    L.append(f"- AI clients: {md(', '.join(map(str, q.get('clients') or [])))}; users: {md(q.get('users', ''))}")
+    L.append(f"- Systems/data: {md(', '.join(map(str, q.get('systems') or [])))}; write access needed: {md(q.get('write_needed'))}")
     L.append("")
     L.append("---")
-    L.append(f"Method: GATECHECK rubric v{r['rubric_version']} ({r['tool']}). {DISCLAIMER}")
+    L.append(f"Method: GATECHECK rubric v{md(r['rubric_version'])} ({md(r['tool'])}). {DISCLAIMER}")
     L.append("")
     L.append(f"_{ATTRIBUTION}_")
     return "\n".join(L) + "\n"
-
 
 CSS = """
 :root{--pass:#137333;--pass-bg:#e6f4ea;--cond:#9a5b00;--cond-bg:#fef3e0;--fail:#b3261e;--fail-bg:#fce8e6;
@@ -516,7 +550,12 @@ def render_html(f, r):
     ts = f.get("tools_summary", {})
     title = f"{s.get('name', 'MCP server')} {s.get('version', '')}".strip()
     v = r["verdict"]
-    H = [f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+    # The CSP blocks scripts, remote loads and forms outright, as a second line of defence behind escaping.
+    H = [f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+         "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; "
+         "img-src data:; base-uri 'none'; form-action 'none'\">"
+         "<meta name='referrer' content='no-referrer'>"
+         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
          f"<title>Gatecheck: {esc(title)} - {v}</title><style>{CSS}</style></head><body><main>"]
     H.append(f"<h1>Gatecheck decision record: {esc(title)}</h1>")
     H.append(f"<div class='meta'>Assessed {esc(a.get('date', ''))} by {esc(a.get('assessor', 'n/a'))} · "
@@ -588,10 +627,15 @@ def render_html(f, r):
         H.append(f"<tr><td>{esc(c['id'])}</td><td>{esc(c['title'])}</td><td>{c['weight']}</td><td>{esc(c['rating'])}</td>"
                  f"<td>{esc(c['evidence'])}</td></tr>")
     H.append("</table>")
-    links = [l for l in (f.get("evidence_links") or []) if l.get("url")]
+    links = [l for l in (f.get("evidence_links") or []) if isinstance(l, dict) and l.get("url")]
     if links:
-        H.append("<h2>Evidence</h2><ul>" + "".join(
-            f"<li><a href='{esc(l['url'])}'>{esc(l.get('label') or l['url'])}</a></li>" for l in links) + "</ul>")
+        items = []
+        for l in links:
+            u = safe_url(l["url"])
+            label = esc(l.get("label") or l["url"])
+            items.append(f"<li><a href='{esc(u)}' rel='noopener noreferrer'>{label}</a></li>" if u
+                         else f"<li>{label} <span class='meta'>(link removed: not an http(s) URL)</span></li>")
+        H.append("<h2>Evidence</h2><ul>" + "".join(items) + "</ul>")
     H.append("<h2>Request context</h2><table>"
              f"<tr><th>Requested by</th><td>{esc(q.get('requested_by'))}</td><th>Business owner</th><td>{esc(q.get('business_owner'))}</td></tr>"
              f"<tr><th>Use case</th><td colspan='3'>{esc(q.get('use_case'))}</td></tr>"

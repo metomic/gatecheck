@@ -122,14 +122,21 @@ def compare(base, cur):
             "severity": level, "action": action, "changes": sorted(changes, key=lambda c: -ORDER[c["severity"]])}
 
 
+def md_text(x):
+    """Make untrusted text inert in Markdown: no raw HTML, no table breaks, no code-span escapes."""
+    s = str(x if x is not None else "")
+    s = s.replace("<", "&lt;").replace(">", "&gt;")
+    return s.replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
+
+
 def to_md(r):
     L = [f"# Tool drift report: {r['severity'].upper()}", "", r["action"], "",
-         f"Baseline `{r['baseline_fingerprint']}` (version {r['baseline_version']}) vs current `{r['current_fingerprint']}` "
-         f"(version {r['current_version']})", ""]
+         f"Baseline `{md_text(r['baseline_fingerprint'])}` (version {md_text(r['baseline_version'])}) vs current "
+         f"`{md_text(r['current_fingerprint'])}` (version {md_text(r['current_version'])})", ""]
     if r["changes"]:
         L += ["| Severity | Tool | Change | Detail |", "|---|---|---|---|"]
         for c in r["changes"]:
-            L.append(f"| {c['severity']} | `{c['tool']}` | {c['change']} | {c['detail'].replace('|', '/')} |")
+            L.append(f"| {c['severity']} | `{md_text(c['tool'])}` | {c['change']} | {md_text(c['detail'])} |")
     return "\n".join(L) + "\n"
 
 
@@ -149,7 +156,8 @@ def main(argv=None):
             json.dump(r, fh, indent=2, ensure_ascii=False)
         with open(a.out.rsplit(".json", 1)[0] + ".md", "w", encoding="utf-8") as fh:
             fh.write(to_md(r))
-    print(json.dumps(r, indent=2, ensure_ascii=False))
+    # ASCII-only on the terminal: tool names and descriptions are untrusted and can carry bidi/invisible characters.
+    print(json.dumps(r, indent=2, ensure_ascii=True))
     return {"none": 0, "low": 1, "medium": 1, "high": 2}[r["severity"]]
 
 

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import io
 import json
 import re
 import sys
@@ -34,8 +35,30 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-UA = "gatecheck-signals/1.0 (+https://metomic.io/gatecheck)"
+UA = "gatecheck-signals/1.0.2 (+https://metomic.io/gatecheck)"
 NOW = dt.datetime.now(dt.timezone.utc)
+
+
+def _origin(url):
+    u = urllib.parse.urlsplit(url)
+    return (u.scheme.lower(), (u.hostname or "").lower(), u.port or {"http": 80, "https": 443}.get(u.scheme.lower()))
+
+
+class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects only to the same scheme, host and port (GitHub uses these for renamed repositories).
+    urllib's default handler follows any redirect and re-sends every header, including --github-token's
+    Authorization header, to whatever host the redirect names."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if _origin(newurl) != _origin(req.full_url):
+            n = urllib.parse.urlsplit(newurl)
+            fp.close()
+            raise urllib.error.HTTPError(req.full_url, code, f"refused cross-origin redirect to {n.scheme}://{n.netloc}",
+                                         headers, io.BytesIO(b""))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SameOriginRedirect)
 
 
 def http_json(url, method="GET", body=None, headers=None, timeout=20, limit=30_000_000):
@@ -47,9 +70,10 @@ def http_json(url, method="GET", body=None, headers=None, timeout=20, limit=30_0
         h["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=h, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _OPENER.open(req, timeout=timeout) as r:
             return r.status, json.loads(r.read(limit).decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
+        e.close()
         return e.code, None
     except Exception as e:  # noqa: BLE001
         return 0, {"_error": f"{type(e).__name__}: {e}"}
@@ -73,7 +97,9 @@ def parse_repo(url):
     if isinstance(url, dict):
         url = url.get("url") or ""
     m = re.search(r"github\.com[/:]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(\.git)?(/|#|$)", url)
-    return f"{m.group(1)}/{m.group(2)}" if m else None
+    if not m or m.group(1).strip(".") == "" or m.group(2).strip(".") == "":
+        return None  # "." / ".." segments would walk to other GitHub API paths
+    return f"{m.group(1)}/{m.group(2)}"
 
 
 # ----------------------------------------------------------------------------- npm
@@ -432,11 +458,11 @@ def main(argv=None):
         sig["registry"] = registry_signals(term, repo, pkgname)
     sig["unavailable_sources"] = [k for k, v in sig.items() if isinstance(v, dict) and v.get("error")]
     sig["hints"] = hints(sig)
-    text = json.dumps(sig, indent=2, ensure_ascii=False)
     if a.out:
         with open(a.out, "w", encoding="utf-8") as fh:
-            fh.write(text)
-    print(text)
+            fh.write(json.dumps(sig, indent=2, ensure_ascii=False))
+    # ASCII-only on the terminal: registry and repository text is untrusted and can carry bidi/invisible characters.
+    print(json.dumps(sig, indent=2, ensure_ascii=True))
     return 0
 
 
