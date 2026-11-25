@@ -37,12 +37,14 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import io
 import ipaddress
 import socket
 import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -53,10 +55,52 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_INFO = {"name": "gatecheck-snapshot", "version": "1.0.0"}
+CLIENT_INFO = {"name": "gatecheck-snapshot", "version": "1.0.2"}
 LEGACY_VERSION = "2025-11-25"
 MODERN_VERSION = "2026-07-28"
-UA = "gatecheck-snapshot/1.0 (+https://metomic.io/gatecheck)"
+UA = "gatecheck-snapshot/1.0.2 (+https://metomic.io/gatecheck)"
+
+# Everything a server sends is untrusted. These caps stop a hostile or broken server from
+# exhausting memory or the interpreter stack.
+MAX_BODY = 32 * 1024 * 1024    # bytes in one HTTP response, SSE stream or stdio session
+MAX_LINE = 32 * 1024 * 1024    # bytes in one SSE or stdio line
+MAX_TOOLS = 2000               # tools (or prompts) kept across all pages
+MAX_PAGES = 50                 # list pages followed
+MAX_DEPTH = 64                 # nesting levels analysed inside one definition
+
+
+def _origin(url):
+    u = urllib.parse.urlsplit(url)
+    return (u.scheme.lower(), (u.hostname or "").lower(), u.port or {"http": 80, "https": 443}.get(u.scheme.lower()))
+
+
+class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects only to the same scheme, host and port. urllib's default handler follows any
+    redirect and re-sends every header, so a server could bounce a request (and its Authorization header)
+    to another host, or bounce a vetted metadata URL to an internal address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if _origin(newurl) != _origin(req.full_url):
+            n = urllib.parse.urlsplit(newurl)
+            fp.close()
+            raise urllib.error.HTTPError(req.full_url, code, f"refused cross-origin redirect to {n.scheme}://{n.netloc}",
+                                         headers, io.BytesIO(b""))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SameOriginRedirect)
+
+
+def _open(req, timeout):
+    return _OPENER.open(req, timeout=timeout)
+
+
+def _read_capped(resp, limit=None):
+    limit = MAX_BODY if limit is None else limit
+    data = resp.read(limit + 1)
+    if len(data) > limit:
+        raise HttpError(resp.status, f"response exceeds the {limit}-byte limit")
+    return data
 
 
 # =========================================================================== transport: HTTP
@@ -68,10 +112,16 @@ class HttpError(Exception):
 
 def _parse_sse_for_id(resp, want_id, deadline):
     data_lines = []
+    total = 0
     while time.time() < deadline:
-        raw = resp.readline()
+        raw = resp.readline(MAX_LINE + 1)
         if not raw:
             break
+        total += len(raw)
+        if len(raw) > MAX_LINE:
+            raise HttpError(resp.status, f"SSE line exceeds the {MAX_LINE}-byte limit")
+        if total > MAX_BODY:
+            raise HttpError(resp.status, f"SSE stream exceeds the {MAX_BODY}-byte limit")
         line = raw.decode("utf-8", "replace").rstrip("\r\n")
         if line.startswith("data:"):
             data_lines.append(line[5:].lstrip())
@@ -107,7 +157,7 @@ def http_rpc(url, method, params, req_id, headers, timeout, notify=False):
     h.update(headers)
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=h, method="POST")
     try:
-        resp = urllib.request.urlopen(req, timeout=timeout)
+        resp = _open(req, timeout)
     except urllib.error.HTTPError as e:
         try:
             txt = e.read(4000).decode("utf-8", "replace")
@@ -125,7 +175,7 @@ def http_rpc(url, method, params, req_id, headers, timeout, notify=False):
     if "text/event-stream" in ctype:
         msg = _parse_sse_for_id(resp, req_id, deadline)
     else:
-        raw = resp.read().decode("utf-8", "replace")
+        raw = _read_capped(resp).decode("utf-8", "replace")
         msg = None
         if raw.strip():
             try:
@@ -229,7 +279,7 @@ class HttpSession:
         if self.session_id:
             try:
                 req = urllib.request.Request(self.url, headers=self._hdrs(), method="DELETE")
-                urllib.request.urlopen(req, timeout=5).close()
+                _open(req, 5).close()
             except Exception:
                 pass
 
@@ -327,8 +377,8 @@ def _get_json(url, timeout, mcp_url=None):
         return None
     try:
         req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read(200000).decode("utf-8", "replace"))
+        with _open(req, timeout) as r:
+            return json.loads(_read_capped(r, 200000).decode("utf-8", "replace"))
     except Exception:
         return None
 
@@ -361,9 +411,13 @@ class StdioSession:
         env.update(extra_env)
         self.stderr_path = os.path.join(self.tmp_home, "server-stderr.log")
         self._stderr = open(self.stderr_path, "wb")
+        # start_new_session puts the server in its own process group, so close() can also stop anything
+        # it spawned (npx/uvx launch the real server as a grandchild).
         self.proc = subprocess.Popen(shlex.split(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=self._stderr, env=env, cwd=cwd or self.tmp_home)
+                                     stderr=self._stderr, env=env, cwd=cwd or self.tmp_home,
+                                     start_new_session=os.name == "posix")
         self._lines = []
+        self.log = []
         self._cv = threading.Condition()
         threading.Thread(target=self._reader, daemon=True).start()
         self._id = 0
@@ -372,14 +426,37 @@ class StdioSession:
         self.server_info, self.capabilities, self.instructions = {}, {}, None
         self.log = []
 
+    def _kill_group(self, sig):
+        try:
+            if os.name == "posix":
+                os.killpg(self.proc.pid, sig)
+            elif sig == getattr(signal, "SIGKILL", None):
+                self.proc.kill()
+            else:
+                self.proc.terminate()
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
     def _reader(self):
-        for raw in self.proc.stdout:
+        total = 0
+        while True:
+            raw = self.proc.stdout.readline(MAX_LINE + 1)
+            if not raw:
+                break
+            total += len(raw)
+            if len(raw) > MAX_LINE or total > MAX_BODY:
+                self.log.append(f"server output exceeded the {MAX_LINE if len(raw) > MAX_LINE else MAX_BODY}-byte limit; "
+                                "stopped the server")
+                self._kill_group(signal.SIGKILL)
+                break
             line = raw.decode("utf-8", "replace").strip()
             if not line:
                 continue
             with self._cv:
                 self._lines.append(line)
                 self._cv.notify_all()
+        with self._cv:
+            self._cv.notify_all()
 
     def _send(self, obj):
         self.proc.stdin.write((json.dumps(obj) + "\n").encode())
@@ -453,23 +530,37 @@ class StdioSession:
             self.proc.stdin.close()
         except Exception:
             pass
+        # Stop the whole process group: terminate politely, then kill whatever is left.
+        self._kill_group(signal.SIGTERM)
         try:
-            self.proc.terminate()
             self.proc.wait(timeout=5)
         except Exception:
-            self.proc.kill()
+            pass
+        self._kill_group(getattr(signal, "SIGKILL", signal.SIGTERM))
+        try:
+            self.proc.wait(timeout=5)
+        except Exception:
+            pass
         self._stderr.close()
 
 
 def list_all(session, method, key):
-    items, cursor, pages = [], None, 0
+    items, cursor, pages, seen = [], None, 0, set()
     while True:
         params = {"cursor": cursor} if cursor else {}
         res = session.request(method, params)
-        items.extend(res.get(key) or [])
-        cursor = res.get("nextCursor")
+        page = res.get(key) if isinstance(res, dict) else None
+        items.extend(x for x in (page if isinstance(page, list) else []) if isinstance(x, dict))
+        if len(items) > MAX_TOOLS:
+            session.log.append(f"{method}: truncated at {MAX_TOOLS} entries; the manifest is incomplete")
+            return items[:MAX_TOOLS]
+        cursor = res.get("nextCursor") if isinstance(res, dict) else None
         pages += 1
-        if not cursor or pages > 50:
+        if not cursor or not isinstance(cursor, (str, int)) or cursor in seen:
+            return items
+        seen.add(cursor)
+        if pages >= MAX_PAGES:
+            session.log.append(f"{method}: stopped after {MAX_PAGES} pages; the manifest may be incomplete")
             return items
 
 
@@ -558,20 +649,52 @@ PATTERNS = [
 COMPILED = [(s, l, re.compile(r, re.I | re.S)) for s, l, r in PATTERNS]
 
 
-def text_fields(obj, path=""):
+TRUNCATED = "[gatecheck: nested too deep, not analysed]"
+
+
+def nesting_depth(obj):
+    """Maximum nesting depth of dicts/lists, computed without recursion."""
+    deepest, stack = 0, [(obj, 1)]
+    while stack:
+        o, d = stack.pop()
+        if isinstance(o, dict):
+            deepest = max(deepest, d)
+            stack.extend((v, d + 1) for v in o.values())
+        elif isinstance(o, list):
+            deepest = max(deepest, d)
+            stack.extend((v, d + 1) for v in o)
+    return deepest
+
+
+def clip(obj, limit=None, _d=1):
+    """Copy obj with anything nested deeper than limit replaced by a marker string, so later
+    analysis, hashing and JSON output cannot exhaust the stack."""
+    limit = MAX_DEPTH if limit is None else limit
+    if isinstance(obj, (dict, list)) and _d > limit:
+        return TRUNCATED
+    if isinstance(obj, dict):
+        return {str(k): clip(v, limit, _d + 1) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [clip(v, limit, _d + 1) for v in obj]
+    return obj
+
+
+def text_fields(obj, path="", _d=0):
     """Yield (path, text) for every human-readable string inside a tool/prompt definition."""
+    if _d > MAX_DEPTH:
+        return
     if isinstance(obj, str):
         yield path, obj
     elif isinstance(obj, dict):
         for k, v in obj.items():
             if k in ("$schema", "$id", "$ref", "type", "format", "pattern"):
                 continue
-            yield from text_fields(v, f"{path}.{k}" if path else k)
+            yield from text_fields(v, f"{path}.{k}" if path else k, _d + 1)
             if isinstance(k, str) and path.endswith("properties"):
                 yield f"{path}.{k}#name", k
     elif isinstance(obj, list):
         for i, v in enumerate(obj):
-            yield from text_fields(v, f"{path}[{i}]")
+            yield from text_fields(v, f"{path}[{i}]", _d + 1)
 
 
 def poison_checks(defn):
@@ -701,9 +824,20 @@ def analyse(tools, prompts):
     flagged = []
     max_sev = "none"
     order = {"none": 0, "info": 1, "low": 2, "medium": 3, "high": 4}
-    for t in tools:
-        caps, notes = classify(t)
-        poison = poison_checks(t)
+    for raw in tools:
+        if not isinstance(raw, dict):
+            continue
+        depth = nesting_depth(raw)
+        t = clip(raw) if depth > MAX_DEPTH else raw
+        try:
+            caps, notes = classify(t)
+            poison = poison_checks(t)
+        except Exception as e:  # noqa: BLE001 - a malformed definition is a finding, not a crash
+            caps, notes = ["unclassified"], []
+            poison = [("high", f"malformed tool definition could not be analysed ({type(e).__name__})")]
+        if depth > MAX_DEPTH:
+            poison.insert(0, ("high", f"definition is nested {depth} levels deep (limit {MAX_DEPTH}); "
+                                      "the deeper parts were not analysed"))
         fp = sha(canonical(t))
         for c in caps:
             if c in cap_counts:
@@ -726,7 +860,14 @@ def analyse(tools, prompts):
         })
     out_prompts = []
     for p in prompts:
-        poison = poison_checks(p)
+        if not isinstance(p, dict):
+            continue
+        if nesting_depth(p) > MAX_DEPTH:
+            p = clip(p)
+        try:
+            poison = poison_checks(p)
+        except Exception as e:  # noqa: BLE001
+            poison = [("high", f"malformed prompt definition could not be analysed ({type(e).__name__})")]
         for s, d in poison:
             if s in ("high", "medium"):
                 flagged.append(f"prompt {p.get('name')}: [{s}] {d}")
@@ -758,16 +899,24 @@ def load_tools_json(path):
 
 
 # =========================================================================== main
+def md_text(x):
+    """Make untrusted text inert in Markdown: no raw HTML, no table breaks, no code-span escapes."""
+    s = str(x if x is not None else "")
+    s = s.replace("<", "&lt;").replace(">", "&gt;")
+    s = s.replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
+    return s
+
+
 def render_md(manifest):
-    L = [f"# Tool manifest: {manifest['server'].get('name') or manifest['source']}", "",
+    L = [f"# Tool manifest: {md_text(manifest['server'].get('name') or manifest['source'])}", "",
          f"Captured {manifest['captured_at']} via {manifest['method']} · {len(manifest['tools'])} tools · "
          f"fingerprint `{manifest['manifest_fingerprint']}`", "",
          "Capability classes are heuristic (from names, parameters and annotations). Verify any tool marked write, destructive, execute, egress or admin.", "",
          "| Tool | Capabilities | Annotations | Flags |", "|---|---|---|---|"]
     for t in manifest["tools"]:
-        ann = ", ".join(f"{k}={v}" for k, v in (t.get("annotations") or {}).items() if k.endswith("Hint"))
+        ann = ", ".join(f"{k}={v}" for k, v in (t.get("annotations") or {}).items() if str(k).endswith("Hint"))
         fl = "; ".join(f"{f['severity']}: {f['detail']}" for f in t["flags"] if f["severity"] in ("high", "medium"))
-        L.append(f"| `{t['name']}` | {', '.join(t['capabilities'])} | {ann or '-'} | {fl.replace('|', '/') or '-'} |")
+        L.append(f"| `{md_text(t['name'])}` | {', '.join(t['capabilities'])} | {md_text(ann) or '-'} | {md_text(fl) or '-'} |")
     return "\n".join(L) + "\n"
 
 
@@ -865,7 +1014,8 @@ def main(argv=None):
                "error": manifest.get("error"), "tools": len(t), "capabilities": caps,
                "max_poisoning_severity": max_sev, "flagged": flagged[:40], "manifest_fingerprint": manifest["manifest_fingerprint"],
                "auth_probe": manifest.get("auth_probe"), "notes": manifest["notes"], "out": args.out}
-    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    # ASCII-only on the terminal: hostile tool text can carry bidi overrides and invisible characters.
+    print(json.dumps(summary, indent=2, ensure_ascii=True))
     return 0 if t else 1
 
 

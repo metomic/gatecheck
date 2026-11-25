@@ -7,7 +7,8 @@ Gatecheck is a security and GRC inspection skill for MCP (Model Context Protocol
 **Install (Claude Code).**
 
 ```
-/plugin install metomic-gatecheck --marketplace metomic/gatecheck
+/plugin marketplace add metomic/gatecheck
+/plugin install metomic-gatecheck@metomic
 ```
 
 Decision support only, provided "AS IS" under Apache-2.0. See DISCLAIMER.md. Full documentation, the no-install prompt edition and examples: https://github.com/metomic/gatecheck

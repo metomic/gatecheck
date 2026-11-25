@@ -49,6 +49,7 @@ python3 $S/diff_tools.py baseline.json manifest.json                        # dr
 python3 $S/score.py findings.json --out-dir reports                         # deterministic verdict + HTML/MD decision record
 python3 $S/followup.py --scored reports/<x>.scored.json --manifest manifest.json --register register.csv
 ```
+The scripts treat everything they read (server responses, packages, checkouts, findings) as untrusted. Security regression tests: `python3 -m unittest discover -s tests`.
 
 ## How a verdict is reached
 
