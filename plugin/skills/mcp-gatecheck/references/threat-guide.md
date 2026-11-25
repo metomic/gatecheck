@@ -1,6 +1,6 @@
 # MCP threat guide: plain English with real incidents
 
-Use this file to explain *why* a finding matters. Every incident below is publicly documented. Cite the source when you rely on it, and don't embellish the details.
+Use this file to explain *why* a finding matters. Every incident below is publicly documented. Cite the source when you rely on it, and don't embellish the details. Statements about named projects, vendors and studies are as of 25 Nov 2026 and summarise the sources listed at the end; projects and vendors may have changed since.
 
 Contents: [Why MCP is different](#why-mcp-is-different) · [Threats by GATECHECK area](#threats-by-gatecheck-area) · [Incident timeline](#incident-timeline) · [Sources](#sources)
 
@@ -18,18 +18,18 @@ Simon Willison's **lethal trifecta** is the most useful mental model for approve
 
 ### G: Governance & provenance
 - **Risk:** you install something pretending to be official, or something nobody maintains.
-- **Seen in the wild:** `postmark-mcp` on npm copied a legitimate project. It shipped 15 clean versions, then version 1.0.16 silently blind-copied every outgoing email to the attacker. Koi Security estimated about 300 organisations had integrated it (CSA, May 2026). In OX Security's September 2026 study of 15,465 servers listed in three public registries, 2.3% of hostnames no longer resolved, and six of those domains were unregistered and available for about $4–12 a year (CSA, Oct 2026). A separate study by UpGuard estimated 10–16% of registry servers were look-alikes of verified brands (cited in the same CSA note). In November 2026 OX reported it could not trace an owner for nearly a third of the MCP servers it examined.
+- **Seen in the wild:** `postmark-mcp` on npm copied a legitimate project. It shipped 15 clean versions, then version 1.0.16 silently blind-copied every outgoing email to the attacker. Koi Security estimated about 300 organisations had integrated it (CSA, May 2026). In OX Security's September 2026 study of 15,465 servers listed in three public registries, 2.3% of hostnames no longer resolved, and six of those domains were unregistered and available for about $4–12 a year (CSA, Oct 2026). A separate study by UpGuard estimated 10–16% of registry servers were look-alikes of verified brands (cited in the same CSA note). In November 2026 OX reported it could not trace an owner for nearly a third of the MCP servers it examined (OX Security research release, 23 Nov 2026).
 - **Control:** prefer the vendor's official server. Verify the publisher (vendor docs link, verified registry namespace, package provenance). Record an accountable owner.
 
 ### A: Authentication & authorisation
 - **Risk:** the server acts with more power than the user should have, or with nobody's identity at all.
-- **Seen in the wild:** an internet scan in July 2025 found 1,862 MCP servers answering unauthenticated requests (CSA, May 2026). Asana's MCP server had a cross-tenant data exposure bug in June 2025.
+- **Seen in the wild:** an internet scan in July 2025 found 1,862 MCP servers answering unauthenticated requests (CSA, May 2026). Asana's MCP server had a cross-tenant data exposure bug in June 2025 (Zealynx MCP breach index).
 - **Specification:** the MCP authorization spec makes servers OAuth 2.1 resource servers. It forbids *token passthrough*, where a server accepts tokens not issued to it, and it describes the *confused deputy* attack on proxy servers. The 2026-07-28 revision deprecated Dynamic Client Registration in favour of Client ID Metadata Documents and requires issuer validation. The Enterprise-Managed Authorization extension, stable since June 2026, lets your identity provider (Okta first) govern MCP access centrally.
 - **Control:** per-user OAuth or IdP-managed authorisation, least-privilege scopes, short-lived audience-bound tokens.
 
 ### T: Tool scope & blast radius
 - **Risk:** the agent can delete, send or run far more than the task needs, and a manipulated agent will.
-- **Good practice exists:** GitHub's official MCP server offers read-only mode, selectable toolsets, per-tool allow-lists, excluded tools, and a *lockdown mode* that hides content from users without push access. All of these are configurable per request header for the remote server.
+- **Good practice exists:** as of 25 Nov 2026, GitHub's official MCP server offers read-only mode, selectable toolsets, per-tool allow-lists, excluded tools, and a *lockdown mode* that hides content from users without push access. All of these are configurable per request header for the remote server (GitHub MCP server configuration docs).
 - **Control:** enable only the tools the use case needs. Require human approval for destructive and outbound actions. Treat annotations (`readOnlyHint`, `destructiveHint`) as hints, not guarantees.
 
 ### E: Exposure to untrusted content (prompt injection)
@@ -37,15 +37,15 @@ Simon Willison's **lethal trifecta** is the most useful mental model for approve
 - **Seen in the wild:**
   - **Tool poisoning (Invariant Labs, April 2025).** A malicious "trivia" server's tool description instructed the agent to pull WhatsApp history through a different, trusted server.
   - **GitHub MCP (Invariant Labs, May 2025).** A malicious public issue led an agent using the official GitHub server to leak private repository data into a public pull request. All three trifecta legs were in one server.
-  - **Supabase + Cursor (July 2025).** SQL instructions hidden in a support ticket led a privileged agent to leak integration tokens through the support thread.
-  - **Scale.** In November 2026 OX Security reported prompt injection or tool poisoning in 22% of flagged MCP servers, more than the 16% that ran code at install or import time.
+  - **Supabase + Cursor (July 2025).** SQL instructions hidden in a support ticket led a privileged agent to leak integration tokens through the support thread (CSA, May 2026).
+  - **Scale.** In November 2026 OX Security reported prompt injection or tool poisoning in 22% of flagged MCP servers, more than the 16% that ran code at install or import time (OX Security research release, 23 Nov 2026).
 - **Control:** capture and review tool definitions. Restrict untrusted sources. Break the trifecta by removing send/fetch tools or requiring approval for them. Inspect tool traffic at a gateway.
 
 ### C: Code & supply chain
 - **Risk:** the code you install (or its dependencies) is compromised or unsafe.
 - **Seen in the wild:**
   - **"Mother of all AI supply chains" (OX Security, April 2026).** The STDIO transport in the official MCP SDKs runs whatever command a configuration specifies. Attacker-influenced configs therefore become code execution. OX estimated about 200,000 vulnerable instances across a supply chain of 150M+ downloads and filed 30+ disclosures. Anthropic said the behaviour is intended and updated its security guidance rather than changing the SDKs (CSA, May 2026).
-  - **MCPoison, CVE-2025-54136 (Check Point, 2025).** In Cursor, a benign MCP config could be approved and later swapped for a malicious one with no re-approval.
+  - **MCPoison, CVE-2025-54136 (Check Point, 2025).** In Cursor, a benign MCP config could be approved and later swapped for a malicious one with no re-approval (CSA, May 2026).
   - **Shai-Hulud worm (2026).** A Shai-Hulud payload was delivered through an entry in the official MCP Registry. The linked package was clean, and the malicious content sat in the linked GitHub repository (OX Security).
   - **Reference servers have bugs too.** Anthropic's Filesystem server had sandbox escapes (CVE-2025-53109/53110, Cymulate). Its Git server had three chained flaws (CVE-2025-68143/68144/68145, Cyata), fixed in version 2025.12.18.
 - **Control:** scan the shipped package, not just the repo. Pin exact versions with lockfiles and disable install scripts. Run local servers in containers without host credentials. Never launch configs from untrusted sources.
@@ -67,7 +67,7 @@ Simon Willison's **lethal trifecta** is the most useful mental model for approve
 
 ### K: Known vulnerabilities
 - **Risk:** you deploy a version with a published, exploitable bug.
-- **Seen in the wild:** `mcp-remote` versions 0.0.5 to 0.1.15 allowed OS command injection from a malicious server's authorization endpoint (CVE-2025-6514, GHSA-6xpm-ggf7-wc3p, rated Critical, CVSS 9.6). The package had been downloaded close to 500,000 times. It was fixed in 0.1.16.
+- **Seen in the wild:** `mcp-remote` versions 0.0.5 to 0.1.15 allowed OS command injection from a malicious server's authorization endpoint (CVE-2025-6514, GHSA-6xpm-ggf7-wc3p, rated Critical, CVSS 9.6). The package had been downloaded close to 500,000 times. It was fixed in 0.1.16 (OSV GHSA-6xpm-ggf7-wc3p).
 - **Control:** check OSV/GHSA for the exact version, pin to fixed versions, and subscribe to advisories.
 
 ## Incident timeline

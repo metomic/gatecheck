@@ -67,6 +67,21 @@ class ScoreHtml(unittest.TestCase):
         self.assertNotRegex(md.lower(), r"\]\(\s*<?\s*javascript:")
 
 
+class RecommendationWording(unittest.TestCase):
+    """Reports make recommendations; the organisation decides."""
+
+    def test_verdicts_are_recommendations_and_footer_leaves_decision_to_org(self):
+        f = json.load(open(EXAMPLE))
+        r = score.score(f, score.load_json(score.DEFAULT_RUBRIC))
+        md, html_ = score.render_md(f, r), score.render_html(f, r)
+        for v in ("PASS", "CONDITIONAL", "FAIL"):
+            self.assertTrue(score.VERDICT_TEXT[v].startswith("Recommendation: "), v)
+        for out in (md, html_):
+            self.assertIn("Recommendation: approve only with the conditions below", out)
+            self.assertIn("The decision rests with your organisation.", out)
+            self.assertIn("Example assessment as of 25 Nov 2026", out)
+
+
 class DiffMarkdownAndTerminal(unittest.TestCase):
     def manifests(self):
         base = {"tools": [{"name": "read_x", "fingerprint": "sha256:" + "a" * 64, "capabilities": ["read"], "flags": []}]}
