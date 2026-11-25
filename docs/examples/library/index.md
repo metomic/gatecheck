@@ -1,0 +1,8 @@
+# Gatecheck report library
+
+One folder per MCP server under `servers/`, one dated folder per run. `runs.jsonl` lists every run; `register.csv` has one row per server. This index is rebuilt automatically.
+
+| Server | Latest verdict | Score | Version | Assessed | Next review | Baseline | Report |
+|---|---|---|---|---|---|---|---|
+| mcp-atlassian (community Jira/Confluence server) (`pypi-mcp-atlassian`) | CONDITIONAL | 60 | 0.24.8 | 2026-11-25 | 2027-02-25 | no | [report](servers/pypi-mcp-atlassian/2026-11-25_0.24.8_new/report.html) |
+| DEMO: mail-sender-mcp (synthetic look-alike) (`npm-postmark-mcp-lookalike`) | FAIL | 0 | 1.0.16 | 2026-11-25 | on resubmission | no | [report](servers/npm-postmark-mcp-lookalike/2026-11-25_1.0.16_new/report.html) |

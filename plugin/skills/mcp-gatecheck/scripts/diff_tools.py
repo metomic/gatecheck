@@ -17,13 +17,19 @@ embedded in Gatecheck's scheduled re-inspection prompts.
 
 Usage:
   python3 diff_tools.py baseline.manifest.json current.manifest.json [--out drift.json]
+  python3 diff_tools.py --library gatecheck-reports --server npm-mcp-remote current.manifest.json [--out drift.json]
+      (compares against the server's approved baseline in the report library)
 Exit code: 0 no drift, 1 low/medium drift, 2 high-severity drift, 3 error.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import library  # noqa: E402  (sibling module: the report library layout)
 
 RISKY = {"write", "destructive", "execute", "egress", "admin"}
 SENSITIVE_PARAMS = {"command", "cmd", "script", "code", "sql", "shell", "expression", "program", "bash",
@@ -142,12 +148,21 @@ def to_md(r):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Compare an MCP tool manifest with its approved baseline.")
-    ap.add_argument("baseline")
-    ap.add_argument("current")
+    ap.add_argument("manifests", nargs="+", metavar="MANIFEST",
+                    help="BASELINE CURRENT, or just CURRENT with --library and --server")
+    ap.add_argument("--library", help="report library root (use with --server)")
+    ap.add_argument("--server", help="server id in the library whose approved baseline to compare against")
     ap.add_argument("--out", help="write JSON result here (and a .md next to it)")
     a = ap.parse_args(argv)
+    if bool(a.library) != bool(a.server):
+        ap.error("--library and --server go together")
+    if a.library and len(a.manifests) != 1:
+        ap.error("with --library/--server give only the current manifest")
+    if not a.library and len(a.manifests) != 2:
+        ap.error("give BASELINE and CURRENT manifests (or --library/--server and CURRENT)")
     try:
-        r = compare(load(a.baseline), load(a.current))
+        baseline = library.baseline_path(a.library, a.server) if a.library else a.manifests[0]
+        r = compare(load(baseline), load(a.manifests[-1]))
     except Exception as e:  # noqa: BLE001
         print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
         return 3

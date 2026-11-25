@@ -121,6 +121,6 @@ Baseline fingerprint: `sha256:6454310260067d0ebf0bf92ba0891a7834d5ed959edeceb46d
 - Systems/data: Transactional email service; write access needed: True
 
 ---
-Method: GATECHECK rubric v1.0.0 (gatecheck/1.0.5). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
+Method: GATECHECK rubric v1.0.0 (gatecheck/1.0.6). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
 
 _Generated with Gatecheck for MCP, a free open-source skill from Metomic (metomic.io/gatecheck)._

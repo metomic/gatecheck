@@ -1,0 +1,19 @@
+{
+  "server_id": "pypi-mcp-atlassian",
+  "name": "mcp-atlassian (community Jira/Confluence server)",
+  "source": "https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian)",
+  "source_type": "pypi",
+  "publisher": "sooperset (individual maintainer; not affiliated with Atlassian)",
+  "first_assessed": "2026-11-25",
+  "latest": {
+    "date": "2026-11-25",
+    "version": "0.24.8",
+    "mode": "new",
+    "verdict": "CONDITIONAL",
+    "score": 60,
+    "data_tier": "confidential",
+    "next_review": "2027-02-25",
+    "run": "servers/pypi-mcp-atlassian/2026-11-25_0.24.8_new",
+    "report": "servers/pypi-mcp-atlassian/2026-11-25_0.24.8_new/report.html"
+  }
+}

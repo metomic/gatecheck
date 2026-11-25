@@ -4,7 +4,7 @@ description: Security and GRC inspection of MCP (Model Context Protocol) servers
 license: Apache-2.0
 metadata:
   author: Metomic
-  version: 1.0.5
+  version: 1.0.6
   homepage: https://metomic.io/gatecheck
 ---
 
@@ -73,17 +73,27 @@ Watch for impersonation: a package name that looks official but whose publisher 
 
 ${CLAUDE_SKILL_DIR} is the folder containing this SKILL.md; if your agent doesn't substitute it, use that folder's path.
 
+**Start a run in the report library first,** so every file for this assessment lands in one dated folder next to the server's earlier runs (see "The report library" below):
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/library.py start --library gatecheck-reports --npm <package>@<version>
+#   or --pypi <package>==<version>, --github <owner>/<repo> --version <v>, --url https://<server>/mcp
+#   add --mode reinspection for a re-inspection
+```
+
+It prints `run_dir` (written `<run>` below) and the server's approved `baseline`, if one exists. Write every output of Steps 3 to 6 into `<run>`.
+
 Run what your environment allows. Each script is standard-library Python 3, reads nothing from the user's environment, and degrades gracefully when a network blocks an API. When an API is unavailable, fall back to web search or fetch for the same facts, or ask the requester.
 
 ```bash
 # Provenance, maintenance, advisories (OSV incl. malware + dependency tree), Scorecard, MCP Registry
-python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --npm <package>@<version> --out signals.json
-python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --pypi <package>==<version> --out signals.json
-python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --github <owner>/<repo> --out signals.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --npm <package>@<version> --out <run>/signals.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --pypi <package>==<version> --out <run>/signals.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --github <owner>/<repo> --out <run>/signals.json
 
 # Static triage of what users actually install (download only: never install or import)
-npm pack <package>@<version>              # or: pip download --no-deps <package>==<version>
-python3 ${CLAUDE_SKILL_DIR}/scripts/scan_source.py <package>-<version>.tgz --out scan.json
+npm pack <package>@<version> --pack-destination <run>     # or: pip download --no-deps -d <run> <package>==<version>
+python3 ${CLAUDE_SKILL_DIR}/scripts/scan_source.py <run>/<package>-<version>.tgz --out <run>/scan.json
 ```
 
 Then read the human evidence: the README and setup docs (auth model, scopes, read-only mode, toolsets), SECURITY.md, the changelog, the vendor's trust page, privacy policy and DPA for hosted servers, and any published incidents. `references/evidence-playbook.md` says where to look for each archetype and what each finding means.
@@ -94,17 +104,17 @@ The tool definitions are what the AI actually sees, and that is where poisoning 
 
 ```bash
 # Remote server (read-only list calls; probes the OAuth metadata too)
-python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --url https://<server>/mcp --out manifest.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --url https://<server>/mcp --out <run>/manifest.json
 #   if it requires auth, ask the user to put "Authorization: Bearer <low-privilege test token>" in a file
 #   they control (chmod 600) and add --header-file <that file>. Never put a token on the command line
 #   or in the chat, and don't read it from environment variables.
 
 # A tools/list export the requester gives you (from MCP Inspector, a client, or the vendor)
-python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --from-json tools.json --out manifest.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --from-json tools.json --out <run>/manifest.json
 
 # Local server: ONLY inside a disposable sandbox with no real credentials. It runs as the user's account and
 # can read their files. The script prints a warning and waits 3 seconds; --yes skips the wait (sandbox only).
-python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --stdio "npx -y <package>@<version>" --allow-exec --out manifest.json
+python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --stdio "npx -y <package>@<version>" --allow-exec --out <run>/manifest.json
 ```
 
 For GitHub's higher rate limit, `collect_signals.py` takes `--github-token-file <file>` or `--github-token -` (the user types it at a hidden prompt). It is optional.
@@ -119,7 +129,7 @@ Read `references/rubric.md`. It defines the nine gates and 22 criteria with what
 2. **Criteria.** Rate each one `strong`, `partial`, `weak`, `unknown` or `na`, with one line of evidence. Add a specific `condition` wherever you can name the exact control (e.g. "set `X-MCP-Readonly: true` and toolsets `repos,issues`"), rather than relying on the generic text.
 3. **Trifecta.** Decide whether this server combines access to private data, exposure to untrusted content and the ability to send data out (EXP-2). Note too whether the requester's agent already has other tools that complete the trifecta. If so, add that as an extra condition.
 
-Write everything to `findings.json`. Start from `python3 ${CLAUDE_SKILL_DIR}/scripts/score.py --template`, or copy `assets/findings-template.json`. Fill in `summary` last:
+Write everything to `<run>/findings.json`. Start from `python3 ${CLAUDE_SKILL_DIR}/scripts/score.py --template`, or copy `assets/findings-template.json`. Fill in `summary` last:
 
 - `headline`: one sentence a busy approver can act on
 - `plain_english`: 3–5 sentences with no jargon, saying what it is, what could go wrong in business terms, and what to do
@@ -128,21 +138,21 @@ Write everything to `findings.json`. Start from `python3 ${CLAUDE_SKILL_DIR}/scr
 ### Step 6: Score and render
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/scripts/score.py findings.json --out-dir gatecheck-reports
+python3 ${CLAUDE_SKILL_DIR}/scripts/score.py <run>/findings.json --library gatecheck-reports
 ```
 
-This produces `<server>.report.html` (a one-page decision record), `.report.md` and `.scored.json`. The verdict logic is deterministic and documented in `references/rubric.md`. Don't override it. If you disagree with the result, change a rating and the evidence behind it, and say why.
+This writes `report.html` (a one-page decision record), `report.md` and `scored.json` into `<run>`, and updates the library's `runs.jsonl`, the server's `server.json` and `index.md`. Re-scoring the same run (after correcting a rating) updates that run rather than adding a new one. The verdict logic is deterministic and documented in `references/rubric.md`. Don't override it. If you disagree with the result, change a rating and the evidence behind it, and say why.
 
 Without code execution, apply the same arithmetic by hand from `assets/rubric.json`: score = earned ÷ applicable weight × 100. Write the record using the section order of the Markdown report.
 
 ### Step 7: Follow-ups (reminders, baseline, register)
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/scripts/followup.py --scored gatecheck-reports/<server>.scored.json \
-    --manifest manifest.json --out-dir gatecheck-reports --register mcp-register.csv --owner "<GRC owner>"
+python3 ${CLAUDE_SKILL_DIR}/scripts/followup.py --scored <run>/scored.json --manifest <run>/manifest.json \
+    --library gatecheck-reports --owner "<GRC owner>"
 ```
 
-This writes a calendar invite (`.ics`) for the re-inspection date, plus a 30-day conditions check for CONDITIONAL approvals. It also writes the compact drift baseline, a self-contained scheduled-task prompt, and the register row. If your environment can schedule agent tasks (for example Claude Cowork scheduled tasks), **offer** to schedule the re-inspection using the generated prompt. Prefer a one-off run on the due date. If only fixed cadences exist, a monthly task that exits early when nothing is due works. Don't schedule anything without the user's go-ahead. Details are in `references/reinspection.md`.
+This writes into `<run>` a calendar invite (`reinspect.ics`) for the re-inspection date, plus a 30-day conditions check for CONDITIONAL approvals, and a self-contained scheduled-task prompt (`scheduled-task.md`). It updates the row in `gatecheck-reports/register.csv`. For a PASS or CONDITIONAL run with a captured manifest, that manifest becomes the server's approved baseline (`servers/<server-id>/baseline.json`); a FAIL never replaces the baseline. If your environment can schedule agent tasks (for example Claude Cowork scheduled tasks), **offer** to schedule the re-inspection using the generated prompt. Prefer a one-off run on the due date. If only fixed cadences exist, a monthly task that exits early when nothing is due works. Don't schedule anything without the user's go-ahead. Details are in `references/reinspection.md`.
 
 ### Step 8: Reply
 
@@ -153,6 +163,28 @@ Lead with the verdict and the one-sentence headline. Then give:
 - **Re-inspect by:** the date
 
 Attach or link the report and the follow-up files. Keep the chat reply short, because the record holds the detail. If key evidence was missing, say which questions went to the vendor.
+
+## The report library
+
+Every assessment lives in one place, so the Sec & GRC team (and you, in later runs) can find it:
+
+```
+gatecheck-reports/
+  index.md        servers, latest verdict, next review, links to reports (rebuilt automatically)
+  runs.jsonl      one line per run: date, server, version, verdict, score, next review, paths
+  register.csv    one row per server for spreadsheets
+  servers/<server-id>/
+    server.json   identity, latest decision, approved baseline
+    baseline.json the approved tool manifest
+    <date>_<version>_<mode>/   findings, evidence (signals, scan, manifest), reports, reminders
+```
+
+- The server id comes from where it is published (`npm-<package>`, `pypi-<package>`, `github-<owner>-<repo>`, `remote-<host>`), so every run of a server lands in the same folder. Runs are never overwritten: a second run on the same day gets a `-2` suffix.
+- **Before a new assessment,** check `index.md` or run `python3 ${CLAUDE_SKILL_DIR}/scripts/library.py list --library gatecheck-reports` for an earlier decision on the same server, and mention it.
+- To answer questions such as "which servers are due for review?" or "what have we failed?", read `runs.jsonl` rather than opening every report.
+- Reports can contain internal details (systems, users, conditions). If the library is shared, give it the same access controls as other risk records.
+- A run folder left empty (for example an abandoned `start`) can be deleted.
+- The scripts still accept `--out-dir` (score.py, followup.py) for a flat folder, but use the library unless the user asks otherwise.
 
 ## Triage queue
 
@@ -190,4 +222,4 @@ Prefer concrete consequences to abstractions ("an attacker could get the agent t
 | `assets/findings-template.json` | Blank findings file |
 | `assets/request-form.md` | Intake form for requesters |
 | `assets/register-template.csv` | Starting MCP register |
-| `scripts/*.py` | Steps 3, 4, 6 and 7 (standard-library Python 3.9+) |
+| `scripts/*.py` | Steps 3, 4, 6 and 7 (standard-library Python 3.9+); `scripts/library.py` manages the report library |

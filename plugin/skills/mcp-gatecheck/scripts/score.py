@@ -37,8 +37,10 @@ import sys
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import library  # noqa: E402  (sibling module: the report library layout)
 DEFAULT_RUBRIC = os.path.join(HERE, "..", "assets", "rubric.json")
-TOOL_VERSION = "gatecheck/1.0.5"
+TOOL_VERSION = "gatecheck/1.0.6"
 ATTRIBUTION = ("Generated with Gatecheck for MCP, a free open-source skill from Metomic "
                "(metomic.io/gatecheck).")
 DISCLAIMER = ("Decision support only: this record reflects the evidence available at the time "
@@ -657,7 +659,9 @@ def render_html(f, r):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Score an MCP server against the GATECHECK rubric and render the decision record.")
     ap.add_argument("findings", nargs="?", help="findings JSON written by the assessor")
-    ap.add_argument("--out-dir", default="gatecheck-reports")
+    ap.add_argument("--out-dir", default="gatecheck-reports", help="flat output folder (used when --library is not given)")
+    ap.add_argument("--library", help="report library root: writes into servers/<server-id>/<date>_<version>_<mode>/ "
+                                      "and updates runs.jsonl, server.json and index.md")
     ap.add_argument("--rubric", default=DEFAULT_RUBRIC)
     ap.add_argument("--template", action="store_true", help="print a blank findings template and exit")
     ap.add_argument("--quiet", action="store_true")
@@ -673,18 +677,38 @@ def main(argv=None):
     findings = load_json(args.findings)
     result = score(findings, rubric)
 
-    os.makedirs(args.out_dir, exist_ok=True)
     s = findings.get("server", {})
-    slug = slugify(f"{s.get('name', 'server')}-{s.get('version', '')}")
-    out_json = os.path.join(args.out_dir, f"{slug}.scored.json")
-    out_md = os.path.join(args.out_dir, f"{slug}.report.md")
-    out_html = os.path.join(args.out_dir, f"{slug}.report.html")
+    run = None
+    if args.library:
+        # Reuse the run folder if the findings already live in one (library.py start); otherwise allocate one.
+        loc = library.run_location(args.library, os.path.dirname(os.path.abspath(args.findings)))
+        if loc:
+            sid, run_dir = loc
+        else:
+            sid = library.server_id_from_findings(findings)
+            a = findings.get("assessment") or {}
+            run_dir = library.new_run_dir(args.library, sid, a.get("date"), s.get("version"), a.get("mode"))
+        findings_copy = os.path.join(run_dir, "findings.json")
+        if os.path.realpath(findings_copy) != os.path.realpath(args.findings):
+            library.write_json(findings_copy, findings)
+        out_json, out_md, out_html = (os.path.join(run_dir, n) for n in ("scored.json", "report.md", "report.html"))
+        run = (sid, run_dir)
+    else:
+        os.makedirs(args.out_dir, exist_ok=True)
+        slug = slugify(f"{s.get('name', 'server')}-{s.get('version', '')}")
+        out_json = os.path.join(args.out_dir, f"{slug}.scored.json")
+        out_md = os.path.join(args.out_dir, f"{slug}.report.md")
+        out_html = os.path.join(args.out_dir, f"{slug}.report.html")
     with open(out_json, "w", encoding="utf-8") as fh:
         json.dump({"findings": findings, "result": result}, fh, indent=2, ensure_ascii=False)
     with open(out_md, "w", encoding="utf-8") as fh:
         fh.write(render_md(findings, result))
     with open(out_html, "w", encoding="utf-8") as fh:
         fh.write(render_html(findings, result))
+    files = {"scored": out_json, "markdown": out_md, "html": out_html}
+    if run:
+        library.record_run(args.library, run[0], run[1], findings, result)
+        files.update({"server_id": run[0], "run_dir": run[1], "index": os.path.join(args.library, library.INDEX)})
 
     if not args.quiet:
         print(json.dumps({
@@ -693,7 +717,7 @@ def main(argv=None):
             "unknown_gates": result["unknown_gates"], "capped_because": result["capped_because"],
             "required_conditions": sum(1 for c in result["conditions"] if c["priority"] == "required"),
             "next_review": result["review"]["next_review"], "warnings": result["warnings"],
-            "files": {"scored": out_json, "markdown": out_md, "html": out_html},
+            "files": files,
         }, indent=2))
     return 0
 
