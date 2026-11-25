@@ -11,6 +11,12 @@ Gatecheck is a security and GRC inspection skill for MCP (Model Context Protocol
 /plugin install metomic-gatecheck@metomic
 ```
 
+**Try it.** Open Claude Code in the folder where you want to keep reports and ask, for example:
+
+> Gatecheck mcp-remote 0.1.15. Our platform team wants it so Claude Desktop can reach our internal MCP servers; about 60 engineers; confidential Jira and Confluence data.
+
+Answer any intake questions and approve the script runs when asked. Reports go into `gatecheck-reports/`; open `gatecheck-reports/index.md` for the list of servers and links to each decision record. Ask "set up the re-inspection reminder" for the calendar invite and register entry.
+
 Community support via GitHub issues (https://github.com/metomic/gatecheck/issues), on a reasonable-efforts basis.
 
 Decision support only, provided "AS IS" under Apache-2.0. See DISCLAIMER.md. Full documentation, the no-install prompt edition and examples: https://github.com/metomic/gatecheck

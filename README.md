@@ -25,6 +25,21 @@ Security and GRC teams are being asked to connect every business system to one o
 
 See the example outputs in [`docs/examples/`](docs/examples/): a real CONDITIONAL review of a popular community Jira/Confluence server (as of 25 Nov 2026, from its public PyPI, GitHub and OSV records; the project may have changed since), a FAIL for a synthetic look-alike modelled on the 2025 postmark-mcp incident, a rug-pull drift report, a calendar reminder and a register.
 
+## Quick start (Claude Code)
+
+1. **Install.** While the repository is internal, sign in to GitHub with your Metomic account first. Then, in Claude Code:
+   ```
+   /plugin marketplace add metomic/gatecheck
+   /plugin install metomic-gatecheck@metomic
+   ```
+2. **Open Claude Code in the folder where you want to keep reports,** for example `~/gatecheck`. Reports go into `gatecheck-reports/` there.
+3. **Ask the way the request reached you,** for example:
+   > Gatecheck mcp-remote 0.1.15. Our platform team wants it so Claude Desktop can reach our internal MCP servers; about 60 engineers; confidential Jira and Confluence data.
+4. **Answer any intake questions, and approve the script runs when asked.** The scripts read public package, advisory and repository data and the package's source. Gatecheck doesn't install the server, and only starts one inside a sandbox if you agree.
+5. **Open `gatecheck-reports/index.md`,** then the report it links to. Ask *"set up the re-inspection reminder"* for the calendar invite and the register entry.
+
+To see how it treats a well-run server, try *"Gatecheck github/github-mcp-server for read-only use by 20 engineers."* in a new session.
+
 ## Three ways to use it
 
 Read everything before you run it. That's the same advice Gatecheck gives about MCP servers.
