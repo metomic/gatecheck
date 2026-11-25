@@ -1,0 +1,105 @@
+{
+  "schema": "gatecheck/findings@1",
+  "server": {
+    "name": "mcp-atlassian (community Jira/Confluence server)",
+    "version": "0.24.8",
+    "source_type": "pypi",
+    "source": "https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian)",
+    "publisher": "sooperset (individual maintainer; not affiliated with Atlassian)",
+    "archetype": "community-local",
+    "transport": "stdio",
+    "official_alternative": "Atlassian Rovo MCP Server (https://mcp.atlassian.com/v1/mcp), OAuth 2.1, admin controls"
+  },
+  "request": {
+    "requested_by": "Engineering productivity team (example)",
+    "business_owner": "Head of Engineering (example)",
+    "use_case": "Let Claude Code and Cursor read Jira issues and Confluence pages, create/update Jira issues and add comments",
+    "clients": ["Claude Code", "Cursor"],
+    "users": "~40 engineers, local install via uvx",
+    "systems": ["Jira Cloud", "Confluence Cloud"],
+    "data_tier": "confidential",
+    "write_needed": true
+  },
+  "assessment": {
+    "assessor": "Gatecheck demo run",
+    "date": "2026-11-25",
+    "mode": "new",
+    "evidence_level": "desk+source (live tool manifest not captured)"
+  },
+  "tools_summary": {
+    "captured": false,
+    "total": 98,
+    "capabilities": {"read": 0, "write": 0, "destructive": 0, "execute": 0, "egress": 0, "admin": 0},
+    "flagged": [
+      "Source shows 98 tool registrations across 25 toolsets, including delete_issue, delete_page, delete_attachment, remove_watcher, remove_issue_link",
+      "upload_attachment tools take server-local file paths (history of path-traversal advisories, fixed)"
+    ],
+    "manifest_fingerprint": ""
+  },
+  "gates": {
+    "GATE-G": {"status": "clear", "evidence": "PyPI author 'sooperset' matches the GitHub owner sooperset/mcp-atlassian (6.1k stars, 1.4k forks); no malware (MAL-) advisory. Community project, not presented as official Atlassian."},
+    "GATE-A1": {"status": "clear", "evidence": "Requested deployment is local stdio. Note: HTTP transports default to binding 0.0.0.0 (src/mcp_atlassian/servers/main.py:70); a Critical auth bypass in HTTP transport (CVE-2026-77244) was fixed in 0.22.0."},
+    "GATE-A2": {"status": "clear", "evidence": "Uses the user's own Atlassian API token/PAT or OAuth 2.0 (3LO); no admin credential required; multi-user HTTP mode replaces server credentials with per-request user tokens (docs/http-transport.mdx)."},
+    "GATE-T": {"status": "clear", "evidence": "No shell/code execution tools; tools wrap Jira/Confluence REST APIs. Past path-traversal-to-RCE (CVE-2026-77271) fixed in 0.22.0."},
+    "GATE-E": {"status": "unknown", "evidence": "Static scan of shipped source found no injection markup or concealment phrases in 98 tool registrations, but the live tools/list was not captured."},
+    "GATE-C": {"status": "clear", "evidence": "Readable Python sdist; no install hooks or obfuscation found by scan_source.py; uv.lock present."},
+    "GATE-H": {"status": "clear", "evidence": "Self-operated (runs on each engineer's machine); no third-party operator in the data path."},
+    "GATE-EG": {"status": "clear", "evidence": "Outbound hosts in code are Atlassian (api.atlassian.com, auth.atlassian.com, *.atlassian.net) or the configured instance; no telemetry SDKs found."},
+    "GATE-K": {"status": "clear", "evidence": "16 OSV/PYSEC advisories published 1 Oct 2026 (incl. Critical auth bypass, High path traversal/RCE, SSRF) are fixed (e.g. 0.22.0); PyPI lists no vulnerabilities for 0.24.8."}
+  },
+  "criteria": {
+    "GOV-1": {"rating": "partial", "evidence": "Identifiable, popular individual maintainer with linked repo; no package provenance or verified org; not Atlassian."},
+    "GOV-2": {"rating": "partial", "evidence": "Very active (0.24.8 released 23 Nov 2026, 92 releases) but contributor count unverified here; single named PyPI author; 191 open issues."},
+    "GOV-3": {"rating": "strong", "evidence": "SECURITY.md: private GitHub reporting, 72h acknowledgement, 30-day patch target; 16 advisories published with fixes."},
+    "AUT-1": {"rating": "partial", "evidence": "Per-user API token (Cloud) or PAT (DC) in local env; OAuth 2.0 3LO supported but documented as 'advanced'."},
+    "AUT-2": {"rating": "partial", "evidence": "Classic API tokens carry the user's full Jira/Confluence permissions; OAuth scopes can be narrowed (read:jira-work etc.)."},
+    "AUT-3": {"rating": "partial", "evidence": "Tokens sit in each MCP client's config/env in plaintext; earlier OAuth token-storage permission flaws (PYSEC-2026-4082/4094) fixed.", "condition": "Use OAuth with read-only scopes where possible; otherwise a dedicated, expiring API token per user stored via the client's secret mechanism, never committed to repos or dotfiles."},
+    "TOL-1": {"rating": "strong", "evidence": "READ_ONLY_MODE, TOOLSETS and ENABLED_TOOLS allow-list documented (docs/tools-reference.mdx).", "condition": "Set TOOLSETS to the minimum (e.g. default) and ENABLED_TOOLS to exclude all delete_* / remove_* tools; READ_ONLY_MODE=true for users who only need to read."},
+    "TOL-2": {"rating": "strong", "evidence": "98 tool registrations and 98 readOnlyHint/destructiveHint annotations in source; every tool documented in tools-reference."},
+    "TOL-3": {"rating": "partial", "evidence": "Delete tools exist (delete_issue, delete_page, delete_attachment); no dry-run/soft-delete beyond Atlassian's own trash; relies on client approval."},
+    "EXP-1": {"rating": "partial", "evidence": "Jira issues/comments and Confluence pages can contain text from customers or external collaborators (e.g. service-desk tickets); no content filtering."},
+    "EXP-2": {"rating": "partial", "evidence": "Private data + untrusted content present; outbound reach limited to writing into Jira/Confluence (external if service-desk/public spaces are in scope).", "condition": "Exclude Jira Service Management and public/anonymous Confluence spaces; require human approval for comment/create tools; don't combine with web-fetch or email tools in the same agent session."},
+    "COD-1": {"rating": "partial", "evidence": "Open source (MIT); no PyPI provenance/trusted-publishing attestation; package metadata lacks project URLs and licence."},
+    "COD-2": {"rating": "partial", "evidence": "uv.lock present, no install hooks; ~30 direct dependencies."},
+    "COD-3": {"rating": "partial", "evidence": "Operator option to disable TLS verification (scoped to configured origin, utils/ssl.py); HTTP default bind 0.0.0.0; SSRF allow-list and DNS-rebinding protections present after Oct 2026 fixes."},
+    "HST-1": {"rating": "na", "evidence": "Self-operated."},
+    "HST-2": {"rating": "partial", "evidence": "No server-side storage beyond optional OAuth token cache on disk; ticket content flows to the AI client's model provider per the client's terms."},
+    "EGR-1": {"rating": "strong", "evidence": "Destinations limited to Atlassian endpoints and the configured site; MCP_ALLOWED_URL_DOMAINS controls request-supplied hosts."},
+    "EGR-2": {"rating": "strong", "evidence": "No telemetry/analytics SDKs found in shipped source."},
+    "CHG-1": {"rating": "strong", "evidence": "Semantic versions on PyPI and container tags; exact version pinnable (uvx mcp-atlassian==0.24.8).", "condition": "Pin mcp-atlassian==0.24.8 (or later reviewed version) in every client config; no ':latest' container tags."},
+    "CHG-2": {"rating": "unknown", "evidence": "Tool manifest not captured in this run."},
+    "CHG-3": {"rating": "partial", "evidence": "Client-side logs only; Atlassian Cloud audit log records API actions under the user's identity."},
+    "KNV-1": {"rating": "partial", "evidence": "No advisories affect 0.24.8, but 16 advisories in 2026 incl. Critical and several incomplete fixes indicate an evolving security posture.", "condition": "Deploy only 0.24.8 or later and subscribe to the repository's security advisories."},
+    "KNV-2": {"rating": "unknown", "evidence": "Dependency-tree advisory lookup unavailable from this environment."}
+  },
+  "summary": {
+    "headline": "Usable with conditions, but Atlassian's own Rovo MCP Server is the better choice for confidential Jira/Confluence data.",
+    "plain_english": "This is a popular open-source connector written by an individual developer, not by Atlassian. It would let the AI read and change Jira and Confluence using each engineer's own login token. It is actively maintained and fixed a burst of serious security bugs in October 2026, and the current version has no known open vulnerabilities. It can be locked down to only the tools you need.\n\nThe risks: each engineer stores a powerful token on their laptop; tickets written by customers could carry hidden instructions to the AI; and it includes delete tools. Atlassian now offers an official hosted server with OAuth sign-in, admin controls and audit logs, which removes most of these concerns.",
+    "strengths": [
+      "Every tool is annotated read-only or destructive, and tools can be limited by toolset, allow-list or read-only mode",
+      "Clear security policy with published advisories and fixes",
+      "No telemetry; talks only to Atlassian endpoints"
+    ],
+    "risks": [
+      "Long-lived personal API tokens stored in plaintext client configs on ~40 laptops",
+      "Prompt injection via customer-written ticket content, with write tools available",
+      "16 advisories in 2026, including a Critical auth bypass (fixed in 0.22.0): pinning and patch tracking are essential",
+      "Live tool definitions not yet captured, so the poisoning gate is unverified"
+    ],
+    "alternatives": [
+      "Atlassian Rovo MCP Server (official, hosted by Atlassian): OAuth 2.1, admin domain allow-list, delete/manage toolsets disabled by default, audit logs; registry namespace com.atlassian"
+    ]
+  },
+  "extra_conditions": [
+    {"text": "Run only via stdio on developer machines (not the HTTP transport); if HTTP is ever needed, bind to 127.0.0.1 behind authentication.", "priority": "required"}
+  ],
+  "vendor_questions": [],
+  "evidence_links": [
+    {"label": "PyPI: mcp-atlassian", "url": "https://pypi.org/project/mcp-atlassian/"},
+    {"label": "GitHub: sooperset/mcp-atlassian", "url": "https://github.com/sooperset/mcp-atlassian"},
+    {"label": "OSV advisories for mcp-atlassian", "url": "https://osv.dev/list?q=mcp-atlassian&ecosystem=PyPI"},
+    {"label": "OSV PYSEC-2026-4103 (CVE-2026-77244, auth bypass, fixed 0.22.0)", "url": "https://osv.dev/vulnerability/PYSEC-2026-4103"},
+    {"label": "Atlassian Rovo MCP Server (official)", "url": "https://github.com/atlassian/atlassian-mcp-server"},
+    {"label": "Atlassian: control MCP server settings", "url": "https://support.atlassian.com/security-and-access-policies/docs/control-atlassian-rovo-mcp-server-settings/"}
+  ]
+}

@@ -1,0 +1,76 @@
+# Re-inspection, drift and scheduling
+
+Approval is a point-in-time decision. MCP servers change: new versions, new tools, reworded descriptions, new owners. This file covers how to keep an approval honest.
+
+## When to re-inspect
+
+1. **On the date:** `score.py` sets it from the data tier and the risk factors. That is 3, 6 or 12 months, and 3 months for any CONDITIONAL approval.
+2. **On an event:** do it immediately if any of these happen:
+   - tool definitions differ from the approved baseline (drift)
+   - a new major version, or a change of package, publisher or hosting operator
+   - a new security advisory for the server or its dependencies
+   - a maintainer or ownership change, or the repository is archived or transferred
+   - the operator announces an incident or breach
+   - the use expands: new data, more users, write access, a new AI client or agent
+   - an MCP specification or client update changes authorisation behaviour
+
+## Re-inspection mode (what to do)
+
+Inputs: the previous decision record (`.scored.json`, or the scheduled-task prompt that embeds its key facts) and the baseline (`.baseline.json` or the full manifest).
+
+1. **What changed upstream?** Run `collect_signals.py` for the same package or repository. Compare the latest version with the approved one, check for new advisories since the assessment date, and look for maintainer, publisher or archive changes. Read the changelog since the approved version.
+2. **Did the tools drift?** Capture the current manifest with `snapshot_tools.py` (remote, or a tools/list export), then run:
+   ```bash
+   python3 <skill-dir>/scripts/diff_tools.py baseline.json current.manifest.json --out drift.json
+   ```
+   | Drift severity | Meaning | Action |
+   |---|---|---|
+   | none | identical fingerprints | record "no drift" |
+   | low | tools removed, titles or annotations cosmetically changed | log in the register |
+   | medium | descriptions reworded, schemas changed, new read-only tools | a reviewer reads the diff within 5 working days. If acceptable, refresh the baseline. |
+   | high | new write/delete/execute/send/admin tool, new poisoning indicators, read-only annotation dropped, new command/URL/path parameter | restrict or suspend the server and run a full Gatecheck before continued use |
+3. **Are the conditions still in place?** Check each required condition from the last record: read-only mode still set, version still pinned, token still scoped, gateway still enforcing.
+4. **Re-score.** Start from the previous `findings.json`, update the ratings that changed with new evidence, and run `score.py`. Keep the old record; the two together are the audit trail.
+5. **Report** one of three outcomes: *unchanged*, *changed but acceptable* (baseline refreshed), or *re-review required*. Give the reasons and the owners.
+6. **Schedule the next one** with `followup.py`.
+
+If the server can't be reached from where the re-inspection runs (common for scheduled cloud runs against authenticated servers), still do steps 1, 3 and 4 from public evidence. State plainly that tool drift was **not** checked, and add an action for the owner to export tools/list.
+
+## Scheduling options
+
+Offer these to the user and don't create anything without their go-ahead. They can use more than one.
+
+### Calendar invite (works everywhere)
+`followup.py` writes `<server>.reinspect.ics`. It contains an all-day event on the due date with a reminder 7 days before, plus a 30-day "conditions in place?" event for CONDITIONAL approvals. It imports into Outlook, Google Calendar and Apple Calendar. Suggest sending it to the GRC owner and the business owner.
+
+### Agent scheduled task (e.g. Claude Cowork)
+`followup.py` writes `<server>.scheduled-task.md`. It is a self-contained prompt that embeds the approved state and the baseline fingerprints, so it works in schedulers that can't see local files. (Cowork's scheduled tasks run remotely and can't be tied to a folder on your computer.)
+- If the scheduler supports a one-off run at a date, schedule it for the review date.
+- If it only offers fixed cadences (hourly, daily, weekly, weekdays), create a **weekly** or **monthly** task whose prompt starts with: "If today is before `<due date>` and nothing in the event list has occurred, reply 'not due' and stop." This also gives cheap event-driven checks.
+- For high-risk remote servers, a separate weekly **drift watch** task, running only snapshot + diff, catches rug pulls between reviews.
+
+### CI pipeline (for engineering-owned registers)
+For remote servers you can query with a read-only test token, a scheduled pipeline gives continuous drift monitoring. Example (GitHub Actions):
+
+```yaml
+name: mcp-drift-watch
+on:
+  schedule: [{cron: "17 6 * * 1"}]   # Mondays 06:17 UTC
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 gatecheck/scripts/snapshot_tools.py --url "$MCP_URL" \
+            --header "Authorization: Bearer $MCP_TEST_TOKEN" --out current.json
+          python3 gatecheck/scripts/diff_tools.py baselines/example.baseline.json current.json --out drift.json
+        env:
+          MCP_URL: https://mcp.example.com/mcp
+          MCP_TEST_TOKEN: ${{ secrets.MCP_TEST_TOKEN }}
+```
+`diff_tools.py` exits with code 2 on high-severity drift, which fails the job and alerts its owners.
+
+## The register
+
+`followup.py --register mcp-register.csv` keeps one row per server: verdict, score, tier, owners, next review date, risky capabilities and baseline fingerprint. Review it monthly to find what's due, and reconcile it against what is actually configured in your AI clients. Shadow MCP servers (OWASP MCP09) are servers in use that never went through review.

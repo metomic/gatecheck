@@ -1,0 +1,14 @@
+Gatecheck for MCP
+Copyright 2026 Metomic
+
+This product includes software and content developed by Metomic (https://metomic.io/gatecheck).
+
+If you redistribute this work or a derivative of it, Section 4(d) of the Apache License 2.0 requires you to
+retain this NOTICE file (or its contents) in your distribution.
+
+"Metomic" and "Gatecheck" are names of Metomic. The Apache License does not grant permission to use them
+except to describe the origin of the work (Section 6).
+
+Third-party references: OWASP MCP Top 10 and OWASP Top 10 for Agentic Applications are cited by identifier
+and title only. Incident descriptions summarise the public sources listed in
+skills/mcp-gatecheck/references/threat-guide.md.

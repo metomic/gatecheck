@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Gatecheck for MCP - follow-ups after a decision: reminders, baseline, register.
+
+From a scored result (score.py) and, optionally, the tool manifest captured at
+approval time (snapshot_tools.py), writes:
+
+  <slug>.reinspect.ics         calendar invite(s): the re-inspection date (with a
+                               reminder a week before) and, for CONDITIONAL
+                               approvals, a 30-day "conditions in place?" check.
+                               Works with Outlook, Google Calendar, Apple Calendar.
+  <slug>.baseline.json         compact tool fingerprints (the drift baseline)
+  <slug>.scheduled-task.md     a self-contained prompt for an agent scheduler
+                               (e.g. Claude Cowork scheduled tasks) that re-runs
+                               the inspection and compares against the baseline
+  register.csv (upsert)        one row per server in your MCP register
+
+Usage:
+  python3 followup.py --scored out/x.scored.json --manifest x.manifest.json \
+      --out-dir out --register mcp-register.csv --owner "GRC team"
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import json
+import os
+import re
+import sys
+
+REGISTER_FIELDS = ["server", "version", "source", "archetype", "data_tier", "verdict", "score", "pass_threshold",
+                   "required_conditions_open", "business_owner", "requested_by", "clients", "assessed_on",
+                   "assessor", "next_review", "review_months", "tool_count", "risky_capabilities",
+                   "manifest_fingerprint", "report", "notes"]
+
+
+def slugify(text):
+    s = re.sub(r"[^a-z0-9]+", "-", (text or "server").lower()).strip("-")
+    return s[:60] or "server"
+
+
+def ics_escape(s):
+    return str(s).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def fold(line):
+    b = line.encode("utf-8")
+    if len(b) <= 75:
+        return line
+    out, cur = [], b""
+    for ch in line:
+        cb = ch.encode("utf-8")
+        if len(cur) + len(cb) > (75 if not out else 74):
+            out.append(cur.decode("utf-8"))
+            cur = b""
+        cur += cb
+    out.append(cur.decode("utf-8"))
+    return "\r\n ".join(out)
+
+
+def vevent(uid, date, summary, description, alarm_days=7):
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    d = date.strftime("%Y%m%d")
+    d2 = (date + dt.timedelta(days=1)).strftime("%Y%m%d")
+    lines = ["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{stamp}", f"DTSTART;VALUE=DATE:{d}", f"DTEND;VALUE=DATE:{d2}",
+             f"SUMMARY:{ics_escape(summary)}", f"DESCRIPTION:{ics_escape(description)}", "TRANSP:TRANSPARENT",
+             "BEGIN:VALARM", "ACTION:DISPLAY", f"DESCRIPTION:{ics_escape(summary)}", f"TRIGGER:-P{alarm_days}D", "END:VALARM",
+             "END:VEVENT"]
+    return lines
+
+
+def build_ics(events):
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Metomic//Gatecheck for MCP//EN", "CALSCALE:GREGORIAN",
+             "METHOD:PUBLISH"]
+    for e in events:
+        lines += e
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(fold(l) for l in lines) + "\r\n"
+
+
+def lite_baseline(manifest, prefix=16):
+    tools = manifest.get("tools") or []
+    return {
+        "schema": "gatecheck/baseline-lite@1",
+        "server": {k: (manifest.get("server") or {}).get(k) for k in ("name", "version", "protocol_version")},
+        "source": manifest.get("source"),
+        "captured_at": manifest.get("captured_at"),
+        "manifest_fingerprint": manifest.get("manifest_fingerprint"),
+        "tools": {t["name"]: t["fingerprint"][: len("sha256:") + prefix] for t in tools},
+        "capabilities": {t["name"]: t.get("capabilities") for t in tools},
+    }
+
+
+def task_prompt(f, r, base, owner):
+    s, q = f.get("server", {}), f.get("request", {})
+    conds = [c for c in r["conditions"] if c["priority"] == "required"]
+    lines = [
+        f"# Scheduled re-inspection: {s.get('name')} (MCP server)",
+        "",
+        f"Use the **mcp-gatecheck** skill in re-inspection mode for the MCP server below. If the skill is not available, "
+        f"follow the same steps manually.",
+        "",
+        "## Approved state",
+        f"- Server: {s.get('name')} version {s.get('version')} ({r['archetype']['label']})",
+        f"- Source: {s.get('source')}",
+        f"- Previous verdict: {r['verdict']} (score {r['score']}/100, {r['tier']['label']} data) on {f.get('assessment', {}).get('date')}",
+        f"- Business owner: {q.get('business_owner') or 'n/a'}; GRC owner: {owner or 'n/a'}",
+        f"- Use case: {q.get('use_case') or 'n/a'}",
+    ]
+    if conds:
+        lines.append("- Required conditions at approval:")
+        lines += [f"  - {c['text']}" for c in conds]
+    lines += ["", "## Steps",
+              "1. Check for new versions, maintainer/publisher changes, and new security advisories since the last assessment "
+              "(scripts/collect_signals.py, or web search of the package/repository, OSV.dev and GitHub advisories).",
+              "2. Capture the current tool definitions (scripts/snapshot_tools.py --url ... for remote servers, or ask the owner "
+              "for a tools/list export) and compare them with the baseline below (scripts/diff_tools.py baseline.json current.json).",
+              "3. Confirm each required condition is still in place.",
+              "4. Re-score with the GATECHECK rubric and produce an updated decision record.",
+              "5. Report: unchanged / changed-but-acceptable / re-review needed, with reasons, to the owners above.",
+              "6. If approved again, set the next reminder per the rubric's review cadence.",
+              "",
+              "If the server cannot be reached from this environment, do steps 1, 3 and 4 from public evidence and say clearly "
+              "that tool drift could not be checked."]
+    if base:
+        lines += ["", "## Baseline tool fingerprints (save as baseline.json for diff_tools.py)", "", "```json",
+                  json.dumps({"server": base["server"], "manifest_fingerprint": base["manifest_fingerprint"],
+                              "tools": base["tools"]}, indent=1), "```"]
+    else:
+        lines += ["", "No tool baseline was captured at approval time: capture one during this re-inspection."]
+    return "\n".join(lines) + "\n"
+
+
+def upsert_register(path, row):
+    rows = []
+    if os.path.exists(path):
+        with open(path, newline="", encoding="utf-8") as fh:
+            rows = list(csv.DictReader(fh))
+    key = (row["server"], row["source"])
+    rows = [x for x in rows if (x.get("server"), x.get("source")) != key]
+    rows.append(row)
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=REGISTER_FIELDS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    return len(rows)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Write reminders, drift baseline, scheduled-task prompt and register row.")
+    ap.add_argument("--scored", required=True, help="<slug>.scored.json from score.py")
+    ap.add_argument("--manifest", help="tool manifest captured at approval (snapshot_tools.py --out)")
+    ap.add_argument("--out-dir", default="gatecheck-reports")
+    ap.add_argument("--register", help="CSV register to create/update")
+    ap.add_argument("--owner", default="", help="GRC owner name/team shown in reminders")
+    ap.add_argument("--report-path", default="", help="where the decision record is stored (for the register)")
+    a = ap.parse_args(argv)
+
+    with open(a.scored, encoding="utf-8") as fh:
+        data = json.load(fh)
+    f, r = data["findings"], data["result"]
+    s, q, asm = f.get("server", {}), f.get("request", {}), f.get("assessment", {})
+    slug = slugify(f"{s.get('name', 'server')}-{s.get('version', '')}")
+    os.makedirs(a.out_dir, exist_ok=True)
+    written = {}
+
+    base = None
+    if a.manifest:
+        with open(a.manifest, encoding="utf-8") as fh:
+            base = lite_baseline(json.load(fh))
+        p = os.path.join(a.out_dir, f"{slug}.baseline.json")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(base, fh, indent=2)
+        written["baseline"] = p
+
+    events = []
+    nr = r["review"].get("next_review")
+    name = s.get("name", "MCP server")
+    req = [c["text"] for c in r["conditions"] if c["priority"] == "required"]
+    desc_common = (f"Gatecheck verdict {r['verdict']} ({r['score']}/100, {r['tier']['label']} data) on {asm.get('date')}.\n"
+                   f"Source: {s.get('source')}\nBusiness owner: {q.get('business_owner', '')}\n"
+                   + (f"Baseline fingerprint: {base['manifest_fingerprint']}\n" if base else ""))
+    if nr:
+        d = dt.date.fromisoformat(nr)
+        events.append(vevent(f"{slug}-reinspect-{nr}@gatecheck", d, f"Re-inspect MCP server: {name} ({r['review']['months']}-month review)",
+                             desc_common + "Re-run Gatecheck in re-inspection mode (see the scheduled-task prompt file) and compare tools with the baseline.\n"
+                             "Re-inspect sooner if: " + "; ".join(r["review"]["event_triggers"])))
+    if r["verdict"] == "CONDITIONAL" and req:
+        d = dt.date.fromisoformat(str(asm.get("date") or dt.date.today().isoformat())[:10]) + dt.timedelta(days=30)
+        events.append(vevent(f"{slug}-conditions-{d.isoformat()}@gatecheck", d, f"Check approval conditions are in place: {name}",
+                             desc_common + "Required conditions:\n- " + "\n- ".join(req), alarm_days=2))
+    if events:
+        p = os.path.join(a.out_dir, f"{slug}.reinspect.ics")
+        with open(p, "w", encoding="utf-8", newline="") as fh:
+            fh.write(build_ics(events))
+        written["calendar"] = p
+    if r["verdict"] != "FAIL":
+        p = os.path.join(a.out_dir, f"{slug}.scheduled-task.md")
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(task_prompt(f, r, base, a.owner))
+        written["scheduled_task_prompt"] = p
+
+    if a.register:
+        ts = f.get("tools_summary") or {}
+        row = {
+            "server": name, "version": s.get("version", ""), "source": s.get("source", ""),
+            "archetype": r["archetype"]["key"], "data_tier": r["tier"]["key"], "verdict": r["verdict"],
+            "score": r["score"], "pass_threshold": r["tier"]["pass"],
+            "required_conditions_open": sum(1 for c in r["conditions"] if c["priority"] == "required"),
+            "business_owner": q.get("business_owner", ""), "requested_by": q.get("requested_by", ""),
+            "clients": "; ".join(q.get("clients") or []), "assessed_on": asm.get("date", ""),
+            "assessor": asm.get("assessor", ""), "next_review": nr or "on resubmission",
+            "review_months": r["review"].get("months") or "", "tool_count": ts.get("total", ""),
+            "risky_capabilities": "; ".join(r.get("risky_capabilities") or []),
+            "manifest_fingerprint": (base or {}).get("manifest_fingerprint") or ts.get("manifest_fingerprint", ""),
+            "report": a.report_path or os.path.join(a.out_dir, f"{slug}.report.html"),
+            "notes": (f.get("summary") or {}).get("headline", ""),
+        }
+        n = upsert_register(a.register, row)
+        written["register"] = f"{a.register} ({n} servers)"
+    print(json.dumps({"written": written, "next_review": nr, "verdict": r["verdict"]}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

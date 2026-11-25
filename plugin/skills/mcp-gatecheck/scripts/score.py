@@ -1,0 +1,652 @@
+#!/usr/bin/env python3
+"""Gatecheck for MCP - deterministic scorer and report renderer.
+
+Reads a findings JSON file (gates + criteria ratings + context, written by the
+assessor), applies the GATECHECK rubric in ../assets/rubric.json, and writes:
+
+  <out>/<slug>.scored.json   machine-readable result (verdict, score, conditions...)
+  <out>/<slug>.report.md     decision record in Markdown
+  <out>/<slug>.report.html   one-page printable decision record
+
+The verdict logic is deliberately simple and transparent so that two reviewers
+with the same evidence get the same answer:
+
+  * any hard-fail gate tripped                         -> FAIL (blocked)
+  * score below the 'conditional' threshold for tier   -> FAIL
+  * score >= 'pass' threshold, no unknown gates, no
+    required conditions outstanding                     -> PASS
+  * otherwise                                           -> CONDITIONAL
+
+Unknown evidence scores zero ("fail closed") and becomes a question for the
+vendor/maintainer. Standard library only; no network access.
+
+Usage:
+  python3 score.py findings.json --out-dir ./gatecheck-reports
+  python3 score.py --template > findings.json      # blank findings skeleton
+"""
+from __future__ import annotations
+
+import argparse
+import calendar
+import datetime as dt
+import html
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_RUBRIC = os.path.join(HERE, "..", "assets", "rubric.json")
+TOOL_VERSION = "gatecheck/1.0.0"
+ATTRIBUTION = ("Generated with Gatecheck for MCP, a free open-source skill from Metomic "
+               "(metomic.io/gatecheck).")
+DISCLAIMER = ("Decision support only: this record reflects the evidence available at the time "
+              "of assessment and is not a guarantee of security.")
+VALID_RATINGS = {"strong", "partial", "weak", "unknown", "na"}
+VALID_GATE = {"clear", "tripped", "unknown"}
+RISKY_CAPS = ("write", "destructive", "execute", "egress", "admin")
+
+
+# --------------------------------------------------------------------------- helpers
+def load_json(path):
+    with open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def slugify(text: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", (text or "server").lower()).strip("-")
+    return s[:60] or "server"
+
+
+def add_months(d: dt.date, months: int) -> dt.date:
+    m = d.month - 1 + months
+    y = d.year + m // 12
+    m = m % 12 + 1
+    day = min(d.day, calendar.monthrange(y, m)[1])
+    return dt.date(y, m, day)
+
+
+def parse_date(s):
+    if not s:
+        return dt.date.today()
+    try:
+        return dt.date.fromisoformat(str(s)[:10])
+    except ValueError:
+        return dt.date.today()
+
+
+# --------------------------------------------------------------------------- template
+def make_template(rubric):
+    return {
+        "schema": "gatecheck/findings@1",
+        "server": {
+            "name": "", "version": "", "source_type": "npm|pypi|github|docker|remote|binary|other",
+            "source": "", "publisher": "",
+            "archetype": "|".join(rubric["archetypes"].keys()),
+            "transport": "stdio|streamable-http|sse", "official_alternative": ""
+        },
+        "request": {
+            "requested_by": "", "business_owner": "", "use_case": "", "clients": [],
+            "users": "", "systems": [], "data_tier": "public|internal|confidential|restricted",
+            "write_needed": False
+        },
+        "assessment": {
+            "assessor": "", "date": dt.date.today().isoformat(), "mode": "new|reinspection",
+            "evidence_level": "desk|desk+source|desk+source+live-tools"
+        },
+        "tools_summary": {
+            "captured": False, "total": 0,
+            "capabilities": {"read": 0, "write": 0, "destructive": 0, "execute": 0, "egress": 0, "admin": 0},
+            "flagged": [], "manifest_fingerprint": ""
+        },
+        "gates": {g["id"]: {"status": "clear|tripped|unknown", "evidence": ""} for g in rubric["gates"]},
+        "criteria": {c["id"]: {"rating": "strong|partial|weak|unknown|na", "evidence": "", "condition": ""}
+                     for c in rubric["criteria"]},
+        "summary": {
+            "headline": "", "plain_english": "", "strengths": [], "risks": [], "alternatives": []
+        },
+        "extra_conditions": [],
+        "vendor_questions": [],
+        "evidence_links": [{"label": "", "url": ""}]
+    }
+
+
+# --------------------------------------------------------------------------- scoring
+def score(findings, rubric):
+    warnings = []
+    server = findings.get("server", {})
+    request = findings.get("request", {})
+    assess = findings.get("assessment", {})
+    tier_key = str(request.get("data_tier", "confidential")).lower().strip()
+    if tier_key not in rubric["tiers"]:
+        warnings.append(f"Unknown data_tier '{tier_key}', assuming 'confidential'.")
+        tier_key = "confidential"
+    tier = rubric["tiers"][tier_key]
+    arch_key = str(server.get("archetype", "")).lower().strip()
+    arch = rubric["archetypes"].get(arch_key)
+    if arch is None:
+        warnings.append(f"Unknown archetype '{arch_key}', treating as third-party (not self-operated).")
+        arch = {"label": arch_key or "Unspecified", "self_operated": False}
+    self_operated = bool(arch.get("self_operated"))
+
+    # ---- gates
+    gate_results = []
+    for g in rubric["gates"]:
+        raw = (findings.get("gates") or {}).get(g["id"], {}) or {}
+        status = str(raw.get("status", "unknown")).lower().strip()
+        if status not in VALID_GATE:
+            warnings.append(f"{g['id']}: invalid status '{status}', treated as unknown.")
+            status = "unknown"
+        gate_results.append({**g, "status": status, "evidence": raw.get("evidence", "")})
+    tripped = [g for g in gate_results if g["status"] == "tripped"]
+    unknown_gates = [g for g in gate_results if g["status"] == "unknown"]
+
+    # ---- criteria
+    crit_results = []
+    for c in rubric["criteria"]:
+        raw = (findings.get("criteria") or {}).get(c["id"], {}) or {}
+        rating = str(raw.get("rating", "unknown")).lower().strip()
+        if rating not in VALID_RATINGS:
+            warnings.append(f"{c['id']}: invalid rating '{rating}', treated as unknown.")
+            rating = "unknown"
+        if c.get("na_for_local") and self_operated and rating != "na":
+            # Operator assurance is about a third party; when you run it yourself it does not apply.
+            rating = "na"
+        value = rubric["ratings"][rating]
+        crit_results.append({
+            **c, "rating": rating, "value": value,
+            "earned": None if value is None else c["weight"] * value,
+            "evidence": raw.get("evidence", ""),
+            "custom_condition": (raw.get("condition") or "").strip(),
+            "custom_priority": (raw.get("condition_priority") or "").strip(),
+        })
+
+    applicable = [c for c in crit_results if c["value"] is not None]
+    max_pts = sum(c["weight"] for c in applicable) or 1
+    earned = sum(c["earned"] for c in applicable)
+    total = round(100.0 * earned / max_pts)
+    unknown_pts = round(100.0 * sum(c["weight"] for c in applicable if c["rating"] == "unknown") / max_pts)
+
+    # ---- areas
+    areas = []
+    for a in rubric["areas"]:
+        cs = [c for c in applicable if c["area"] == a["code"]]
+        gs = [g for g in gate_results if g["area"] == a["code"]]
+        mx = sum(c["weight"] for c in cs)
+        ea = sum(c["earned"] for c in cs)
+        pct = round(100.0 * ea / mx) if mx else None
+        all_unknown = bool(cs) and all(c["rating"] == "unknown" for c in cs)
+        if any(g["status"] == "tripped" for g in gs):
+            status = "blocked"
+        elif not cs:
+            status = "n/a"
+        elif all_unknown:
+            status = "unknown"
+        elif pct >= 80:
+            status = "good"
+        elif pct >= 50:
+            status = "attention"
+        else:
+            status = "poor"
+        areas.append({**a, "pct": pct, "earned": ea, "max": mx, "status": status,
+                      "gate_unknown": any(g["status"] == "unknown" for g in gs),
+                      "has_unknown": any(g["status"] == "unknown" for g in gs) or any(c["rating"] == "unknown" for c in cs)})
+
+    # ---- conditions
+    conditions = []
+    seen = set()
+
+    def add_cond(text, priority, source):
+        key = text.strip().lower()
+        if not text or key in seen:
+            return
+        seen.add(key)
+        conditions.append({"text": text.strip(), "priority": priority, "source": source})
+
+    for g in unknown_gates:
+        add_cond(g["condition_if_unknown"], "required", g["id"])
+    for c in sorted(applicable, key=lambda x: -x["weight"]):
+        custom = c["custom_condition"]
+        prio_custom = (c.get("custom_priority") or "required").lower()
+        if c["rating"] == "weak":
+            add_cond(custom or c["condition"], "required" if (custom or c["weight"] >= 4 or c.get("key")) else "recommended", c["id"])
+        elif c["rating"] == "unknown":
+            prio = "required" if (c["weight"] >= 5 or c.get("key")) else "recommended"
+            text = c.get("if_unknown") or f"Obtain evidence for {c['title'].lower()} ({c['id']}): {c['vendor_question']}"
+            add_cond(custom or text, prio, c["id"])
+        elif custom:
+            # The assessor rated this criterion assuming a specific control: it is a condition of approval.
+            add_cond(custom, prio_custom if prio_custom in ("required", "recommended") else "required", c["id"])
+        elif c["rating"] == "partial":
+            add_cond(c["condition"], "recommended", c["id"])
+    for extra in findings.get("extra_conditions") or []:
+        if isinstance(extra, str):
+            add_cond(extra, "required", "assessor")
+        elif isinstance(extra, dict):
+            add_cond(extra.get("text", ""), extra.get("priority", "required"), "assessor")
+    conditions.sort(key=lambda x: 0 if x["priority"] == "required" else 1)  # stable: keeps weight order within each group
+    required = [c for c in conditions if c["priority"] == "required"]
+
+    # ---- capability / risk flags
+    ts = findings.get("tools_summary") or {}
+    caps = ts.get("capabilities") or {}
+    risky_caps = [k for k in RISKY_CAPS if (caps.get(k) or 0) > 0]
+    if not ts.get("captured") and request.get("write_needed"):
+        risky_caps = risky_caps or ["write"]
+    key_weak = [c for c in applicable if c.get("key") and c["rating"] == "weak"]
+    exp2 = next((c for c in crit_results if c["id"] == "EXP-2"), None)
+
+    # ---- verdict
+    caps_reasons = []
+    if tripped:
+        verdict, reason = "FAIL", "blocked"
+    elif total < tier["conditional"]:
+        verdict = "FAIL"
+        reason = "insufficient-evidence" if unknown_pts >= 30 else "below-threshold"
+    else:
+        if total < tier["pass"]:
+            caps_reasons.append(f"score {total} is below the PASS threshold of {tier['pass']} for {tier['label']} data")
+        if unknown_gates:
+            caps_reasons.append("hard-fail gate(s) could not be checked: " + ", ".join(g["id"] for g in unknown_gates))
+        if key_weak:
+            caps_reasons.append("key least-privilege control(s) weak: " + ", ".join(c["id"] for c in key_weak))
+        if exp2 and exp2["rating"] == "weak" and tier_key in ("confidential", "restricted"):
+            caps_reasons.append("lethal trifecta present with sensitive data")
+        if required:
+            caps_reasons.append(f"{len(required)} required condition(s) outstanding")
+        verdict = "PASS" if not caps_reasons else "CONDITIONAL"
+        reason = "meets-threshold" if verdict == "PASS" else "conditions-required"
+
+    if verdict == "FAIL" and reason == "blocked":
+        conditions = [{"text": f"{g['title']}: {g['clears_when']}", "priority": "required", "source": g["id"]} for g in tripped]
+        vendor_qs_blocked = True
+    else:
+        vendor_qs_blocked = False
+
+    # ---- review cadence
+    a_date = parse_date(assess.get("date"))
+    review_reasons = []
+    if verdict == "FAIL":
+        months = None
+        review_reasons.append("Not approved: re-assess when the requester resubmits with the blocking issues resolved.")
+    else:
+        months = tier["base_review_months"]
+        review_reasons.append(f"{tier['label']} data: baseline {months}-month review.")
+
+        def cap(m, why):
+            nonlocal months
+            if m < months:
+                months = m
+                review_reasons.append(why)
+        if verdict == "CONDITIONAL":
+            cap(3, "Conditional approval: confirm the conditions are in place after 3 months.")
+        if risky_caps and tier_key in ("confidential", "restricted"):
+            cap(3, "Write/delete/execute/send capability over sensitive data: 3-month review.")
+        if risky_caps:
+            cap(6, "Write/delete/execute/send capability: at most 6 months between reviews.")
+        if arch_key in ("community-local", "third-party-remote"):
+            cap(6, "Not maintained by the system vendor: at most 6 months between reviews.")
+        if exp2 and exp2["rating"] in ("weak", "partial"):
+            cap(6, "Prompt-injection exposure (two or more trifecta legs): at most 6 months between reviews.")
+    next_review = add_months(a_date, months).isoformat() if months else None
+
+    vendor_qs = []
+    for c in ([] if vendor_qs_blocked else applicable):
+        if c["rating"] == "weak" or (c["rating"] == "unknown" and not c.get("if_unknown")):
+            vendor_qs.append(c["vendor_question"])
+    for q in ([] if vendor_qs_blocked else (findings.get("vendor_questions") or [])):
+        if q and q not in vendor_qs:
+            vendor_qs.append(q)
+
+    return {
+        "tool": TOOL_VERSION,
+        "rubric_version": rubric.get("rubric_version"),
+        "scored_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+        "verdict": verdict,
+        "verdict_reason": reason,
+        "capped_because": caps_reasons,
+        "score": total,
+        "unknown_share": unknown_pts,
+        "tier": {"key": tier_key, **tier},
+        "archetype": {"key": arch_key, **arch},
+        "gates": [{k: g[k] for k in ("id", "area", "title", "status", "evidence", "trips_when", "clears_when")}
+                  for g in gate_results],
+        "tripped_gates": [g["id"] for g in tripped],
+        "unknown_gates": [g["id"] for g in unknown_gates],
+        "areas": areas,
+        "criteria": [{k: c.get(k) for k in ("id", "area", "title", "weight", "rating", "earned", "evidence")}
+                     for c in crit_results],
+        "conditions": conditions,
+        "vendor_questions": vendor_qs,
+        "risky_capabilities": risky_caps,
+        "review": {"months": months, "next_review": next_review, "reasons": review_reasons,
+                   "event_triggers": rubric.get("event_triggers", [])},
+        "warnings": warnings,
+    }
+
+
+# --------------------------------------------------------------------------- rendering
+VERDICT_TEXT = {
+    "PASS": "Approve",
+    "CONDITIONAL": "Approve only with the conditions below",
+    "FAIL": "Do not approve",
+}
+REASON_TEXT = {
+    "blocked": "A hard-fail gate was tripped.",
+    "below-threshold": "The score is below the minimum for this data classification.",
+    "insufficient-evidence": "Too much could not be verified; resubmit with the answers to the questions below.",
+    "meets-threshold": "Meets the bar for this data classification with no outstanding required controls.",
+    "conditions-required": "Acceptable only once the required conditions are in place.",
+}
+AREA_ICON = {"good": "✔", "attention": "!", "poor": "✖", "blocked": "✖", "unknown": "?", "n/a": "–"}
+GATE_ICON = {"clear": "✔ Clear", "tripped": "✖ TRIPPED", "unknown": "? Not verified"}
+
+
+def split_conditions(conds, max_recommended=6):
+    req = [c for c in conds if c["priority"] == "required"]
+    rec = [c for c in conds if c["priority"] != "required"]
+    return req + rec[:max_recommended], rec[max_recommended:]
+
+
+def render_md(f, r):
+    s = f.get("server", {})
+    q = f.get("request", {})
+    a = f.get("assessment", {})
+    sm = f.get("summary", {})
+    ts = f.get("tools_summary", {})
+    L = []
+    title = f"{s.get('name', 'MCP server')} {s.get('version', '')}".strip()
+    L.append(f"# Gatecheck decision record: {title}")
+    L.append("")
+    L.append(f"**Verdict: {r['verdict']}** ({VERDICT_TEXT[r['verdict']]}). {REASON_TEXT.get(r['verdict_reason'], '')}")
+    if r["verdict_reason"] == "blocked":
+        L.append(f"Blocked by hard-fail gate(s): **{', '.join(r['tripped_gates'])}**. Scoring is not meaningful once a gate trips.")
+    L.append(f"Score **{r['score']}/100** against PASS {r['tier']['pass']} / CONDITIONAL {r['tier']['conditional']} "
+             f"for **{r['tier']['label']}** data. Unverified evidence: {r['unknown_share']}% of points.")
+    if r["capped_because"]:
+        L.append("Not a full PASS because: " + "; ".join(r["capped_because"]) + ".")
+    if r["review"]["next_review"]:
+        L.append(f"Next re-inspection: **{r['review']['next_review']}** ({r['review']['months']} months).")
+    L.append("")
+    L.append(f"Assessed {a.get('date', '')} by {a.get('assessor', 'n/a')} | evidence level: {a.get('evidence_level', 'n/a')} | "
+             f"server type: {r['archetype']['label']} | source: {s.get('source', '')}")
+    L.append("")
+    if sm.get("headline") or sm.get("plain_english"):
+        L.append("## In plain English")
+        if sm.get("headline"):
+            L.append(f"**{sm['headline']}**")
+            L.append("")
+        if sm.get("plain_english"):
+            L.append(sm["plain_english"])
+        L.append("")
+    L.append("## GATECHECK scorecard")
+    L.append("")
+    L.append("| | Area | Status | Score |")
+    L.append("|---|---|---|---|")
+    for ar in r["areas"]:
+        pct = "n/a" if ar["pct"] is None else f"{ar['pct']}%"
+        flag = " (some evidence not verified)" if ar["has_unknown"] and ar["status"] not in ("blocked", "unknown") else ""
+        L.append(f"| **{ar['letter']}** | {ar['title']} | {AREA_ICON[ar['status']]} {ar['status']}{flag} | {pct} |")
+    L.append("")
+    L.append("## Hard-fail gates")
+    L.append("")
+    L.append("| Gate | Check | Result | Evidence |")
+    L.append("|---|---|---|---|")
+    for g in r["gates"]:
+        ev = (g["evidence"] or "").replace("\n", " ").replace("|", "/")
+        L.append(f"| {g['id']} | {g['title']} | {GATE_ICON[g['status']]} | {ev} |")
+    L.append("")
+    if r["conditions"]:
+        main, extra = split_conditions(r["conditions"])
+        L.append("## Conditions of approval" if r["verdict"] != "FAIL" else "## What would need to change")
+        L.append("")
+        L.append("| # | Priority | Condition | Ref | Owner | Due |")
+        L.append("|---|---|---|---|---|---|")
+        for i, c in enumerate(main, 1):
+            L.append(f"| {i} | {c['priority']} | {c['text']} | {c['source']} | | |")
+        L.append("")
+        if extra:
+            L.append("Further hardening (optional):")
+            L += [f"- {c['text']} ({c['source']})" for c in extra]
+            L.append("")
+    if r["tripped_gates"]:
+        L.append("### Blocking issues")
+        for g in r["gates"]:
+            if g["status"] == "tripped":
+                L.append(f"- **{g['id']} {g['title']}**: {g['evidence']} To clear: {g['clears_when']}")
+        L.append("")
+    if sm.get("risks"):
+        L.append("## Key risks")
+        L += [f"- {x}" for x in sm["risks"]]
+        L.append("")
+    if sm.get("strengths"):
+        L.append("## Strengths")
+        L += [f"- {x}" for x in sm["strengths"]]
+        L.append("")
+    if sm.get("alternatives"):
+        L.append("## Safer alternatives")
+        L += [f"- {x}" for x in sm["alternatives"]]
+        L.append("")
+    L.append("## Tool inventory")
+    if ts.get("captured"):
+        caps = ts.get("capabilities", {})
+        L.append(f"{ts.get('total', 0)} tools captured. " + ", ".join(f"{k}: {v}" for k, v in caps.items()) + ".")
+        if ts.get("manifest_fingerprint"):
+            L.append(f"Baseline fingerprint: `{ts['manifest_fingerprint']}`")
+        for fl in ts.get("flagged") or []:
+            L.append(f"- {fl}")
+    else:
+        L.append("Tool definitions were not captured. Gate E and drift monitoring depend on capturing them.")
+    L.append("")
+    if r["vendor_questions"]:
+        L.append("## Questions for the vendor or maintainer")
+        L += [f"{i}. {x}" for i, x in enumerate(r["vendor_questions"], 1)]
+        L.append("")
+    L.append("## Re-inspection plan")
+    for x in r["review"]["reasons"]:
+        L.append(f"- {x}")
+    L.append("- Re-inspect immediately if any of these happen:")
+    L += [f"  - {x}" for x in r["review"]["event_triggers"]]
+    L.append("")
+    L.append("## Criteria detail")
+    L.append("")
+    L.append("| ID | Criterion | Weight | Rating | Evidence |")
+    L.append("|---|---|---|---|---|")
+    for c in r["criteria"]:
+        ev = (c["evidence"] or "").replace("\n", " ").replace("|", "/")
+        L.append(f"| {c['id']} | {c['title']} | {c['weight']} | {c['rating']} | {ev} |")
+    L.append("")
+    links = [l for l in (f.get("evidence_links") or []) if l.get("url")]
+    if links:
+        L.append("## Evidence")
+        L += [f"- [{l.get('label') or l['url']}]({l['url']})" for l in links]
+        L.append("")
+    L.append("## Request context")
+    L.append(f"- Requested by: {q.get('requested_by', '')}; business owner: {q.get('business_owner', '')}")
+    L.append(f"- Use case: {q.get('use_case', '')}")
+    L.append(f"- AI clients: {', '.join(q.get('clients') or [])}; users: {q.get('users', '')}")
+    L.append(f"- Systems/data: {', '.join(q.get('systems') or [])}; write access needed: {q.get('write_needed')}")
+    L.append("")
+    L.append("---")
+    L.append(f"Method: GATECHECK rubric v{r['rubric_version']} ({r['tool']}). {DISCLAIMER}")
+    L.append("")
+    L.append(f"_{ATTRIBUTION}_")
+    return "\n".join(L) + "\n"
+
+
+CSS = """
+:root{--pass:#137333;--pass-bg:#e6f4ea;--cond:#9a5b00;--cond-bg:#fef3e0;--fail:#b3261e;--fail-bg:#fce8e6;
+--ink:#1f2328;--muted:#5f6368;--line:#dadce0;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+color:var(--ink);margin:0;background:#fff}main{max-width:980px;margin:0 auto;padding:28px 32px 40px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:26px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.meta{color:var(--muted);font-size:12.5px}.banner{display:flex;gap:18px;align-items:center;border-radius:10px;padding:16px 20px;margin:16px 0}
+.banner .v{font-size:26px;font-weight:800;letter-spacing:.5px}.banner .s{font-size:13px}
+.PASS{background:var(--pass-bg);color:var(--pass)}.CONDITIONAL{background:var(--cond-bg);color:var(--cond)}.FAIL{background:var(--fail-bg);color:var(--fail)}
+.banner .score{margin-left:auto;text-align:right}.banner .score b{font-size:28px}
+.plain{background:var(--soft);border-left:4px solid var(--ink);padding:12px 16px;border-radius:4px}
+.cards{display:grid;grid-template-columns:repeat(9,1fr);gap:6px;margin-top:8px}
+.card{border:1px solid var(--line);border-radius:8px;padding:8px 6px;text-align:center}
+.card .l{font-size:24px;font-weight:800}.card .t{font-size:10.5px;color:var(--muted);min-height:28px}
+.card .p{font-size:12px;font-weight:600}.good{border-color:#81c995;background:var(--pass-bg)}.attention{border-color:#fbbc04;background:var(--cond-bg)}
+.poor,.blocked{border-color:#f28b82;background:var(--fail-bg)}.unknown{background:#f1f3f4}
+table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{background:var(--soft)}td:first-child,td.ref{white-space:nowrap}td.st-tripped{color:var(--fail);font-weight:700}td.st-unknown{color:var(--cond);font-weight:600}td.st-clear{color:var(--pass)}
+.req{color:var(--fail);font-weight:700}.rec{color:var(--muted)}ul{margin:6px 0 6px 20px;padding:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}.foot{margin-top:28px;font-size:11.5px;color:var(--muted);border-top:1px solid var(--line);padding-top:10px}
+code{font-size:12px;background:var(--soft);padding:1px 4px;border-radius:3px;word-break:break-all}
+@media print{main{padding:0}h2{break-after:avoid}.banner,.cards,.plain{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+@media (max-width:760px){.cards{grid-template-columns:repeat(3,1fr)}.two{grid-template-columns:1fr}}
+"""
+
+
+def esc(x):
+    return html.escape(str(x if x is not None else ""))
+
+
+def ul(items):
+    return "<ul>" + "".join(f"<li>{esc(i)}</li>" for i in items) + "</ul>" if items else "<p class='meta'>None recorded.</p>"
+
+
+def render_html(f, r):
+    s = f.get("server", {})
+    q = f.get("request", {})
+    a = f.get("assessment", {})
+    sm = f.get("summary", {})
+    ts = f.get("tools_summary", {})
+    title = f"{s.get('name', 'MCP server')} {s.get('version', '')}".strip()
+    v = r["verdict"]
+    H = [f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+         f"<title>Gatecheck: {esc(title)} - {v}</title><style>{CSS}</style></head><body><main>"]
+    H.append(f"<h1>Gatecheck decision record: {esc(title)}</h1>")
+    H.append(f"<div class='meta'>Assessed {esc(a.get('date', ''))} by {esc(a.get('assessor', 'n/a'))} · "
+             f"{esc(r['archetype']['label'])} · source: {esc(s.get('source', ''))} · evidence level: {esc(a.get('evidence_level', 'n/a'))}</div>")
+    nxt = (f"Next re-inspection <b>{esc(r['review']['next_review'])}</b> ({r['review']['months']} months)"
+           if r["review"]["next_review"] else "Re-assess on resubmission")
+    capped = ("<div class='s'>Not a full PASS because: " + esc("; ".join(r["capped_because"])) + "</div>") if r["capped_because"] else ""
+    H.append(f"<div class='banner {v}'><div><div class='v'>{v}</div><div class='s'><b>{esc(VERDICT_TEXT[v])}.</b> "
+             f"{esc(REASON_TEXT.get(r['verdict_reason'], ''))}</div>{capped}<div class='s'>{nxt}</div></div>"
+             + (f"<div class='score'><b>BLOCKED</b><div class='s'>Hard-fail gate(s): {esc(', '.join(r['tripped_gates']))}</div>"
+                if r["verdict_reason"] == "blocked" else f"<div class='score'><b>{r['score']}</b>/100")
+             + f"<div class='s'>{esc(r['tier']['label'])} data: PASS ≥ {r['tier']['pass']}, "
+             f"CONDITIONAL ≥ {r['tier']['conditional']}</div><div class='s'>Unverified: {r['unknown_share']}% of points</div></div></div>")
+    if sm.get("headline") or sm.get("plain_english"):
+        H.append("<h2>In plain English</h2><div class='plain'>")
+        if sm.get("headline"):
+            H.append(f"<p><b>{esc(sm['headline'])}</b></p>")
+        if sm.get("plain_english"):
+            H.append("".join(f"<p>{esc(p)}</p>" for p in str(sm["plain_english"]).split("\n\n")))
+        H.append("</div>")
+    H.append("<h2>GATECHECK scorecard</h2><div class='cards'>")
+    for ar in r["areas"]:
+        pct = "n/a" if ar["pct"] is None else f"{ar['pct']}%"
+        if ar["status"] == "blocked":
+            pct = "GATE"
+        mark = AREA_ICON[ar["status"]] + ("?" if ar["has_unknown"] and ar["status"] not in ("blocked", "unknown") else "")
+        H.append(f"<div class='card {ar['status']}' title='{esc(ar['question'])}'><div class='l'>{ar['letter']}</div>"
+                 f"<div class='t'>{esc(ar['title'])}</div><div class='p'>{mark} {pct}</div></div>")
+    H.append("</div><p class='meta'>✔ good (≥80%) · ! needs attention (50-79%) · ✖ poor or blocked by a gate · "
+             "? not verified (a trailing ? means some evidence in that area is missing and was scored as zero)</p>")
+    if r["conditions"]:
+        main, extra = split_conditions(r["conditions"])
+        H.append("<h2>" + ("Conditions of approval" if v != "FAIL" else "What would need to change") + "</h2>")
+        H.append("<table><tr><th>#</th><th>Priority</th><th>Condition</th><th>Ref</th><th>Owner</th><th>Due</th></tr>")
+        for i, c in enumerate(main, 1):
+            cls = "req" if c["priority"] == "required" else "rec"
+            H.append(f"<tr><td>{i}</td><td class='{cls}'>{esc(c['priority'])}</td><td>{esc(c['text'])}</td>"
+                     f"<td class='ref'>{esc(c['source'])}</td><td></td><td></td></tr>")
+        H.append("</table>")
+        if extra:
+            H.append("<p class='meta'><b>Further hardening (optional):</b></p><ul class='meta'>" +
+                     "".join(f"<li>{esc(c['text'])} ({esc(c['source'])})</li>" for c in extra) + "</ul>")
+    H.append("<h2>Hard-fail gates</h2><table><tr><th>Gate</th><th>Check</th><th>Result</th><th>Evidence</th></tr>")
+    for g in r["gates"]:
+        H.append(f"<tr><td>{esc(g['id'])}</td><td>{esc(g['title'])}</td><td class='st-{g['status']}'>{esc(GATE_ICON[g['status']])}</td>"
+                 f"<td>{esc(g['evidence'])}</td></tr>")
+    H.append("</table>")
+    H.append("<div class='two'><div><h2>Key risks</h2>" + ul(sm.get("risks") or []) + "</div>"
+             "<div><h2>Strengths</h2>" + ul(sm.get("strengths") or []) + "</div></div>")
+    if sm.get("alternatives"):
+        H.append("<h2>Safer alternatives</h2>" + ul(sm["alternatives"]))
+    H.append("<h2>Tool inventory</h2>")
+    if ts.get("captured"):
+        caps = ts.get("capabilities", {})
+        H.append(f"<p>{esc(ts.get('total', 0))} tools captured · " + " · ".join(f"{esc(k)}: <b>{esc(n)}</b>" for k, n in caps.items()) + "</p>")
+        if ts.get("manifest_fingerprint"):
+            H.append(f"<p class='meta'>Baseline fingerprint <code>{esc(ts['manifest_fingerprint'])}</code></p>")
+        if ts.get("flagged"):
+            H.append(ul(ts["flagged"]))
+    else:
+        H.append("<p>Tool definitions were not captured, so poisoning (gate E) and future drift cannot be checked until they are.</p>")
+    if r["vendor_questions"]:
+        H.append("<h2>Questions for the vendor or maintainer</h2><ol>" +
+                 "".join(f"<li>{esc(x)}</li>" for x in r["vendor_questions"]) + "</ol>")
+    H.append("<h2>Re-inspection plan</h2>" + ul(r["review"]["reasons"]) +
+             "<p><b>Re-inspect immediately if:</b></p>" + ul(r["review"]["event_triggers"]))
+    H.append("<h2>Criteria detail</h2><table><tr><th>ID</th><th>Criterion</th><th>Wt</th><th>Rating</th><th>Evidence</th></tr>")
+    for c in r["criteria"]:
+        H.append(f"<tr><td>{esc(c['id'])}</td><td>{esc(c['title'])}</td><td>{c['weight']}</td><td>{esc(c['rating'])}</td>"
+                 f"<td>{esc(c['evidence'])}</td></tr>")
+    H.append("</table>")
+    links = [l for l in (f.get("evidence_links") or []) if l.get("url")]
+    if links:
+        H.append("<h2>Evidence</h2><ul>" + "".join(
+            f"<li><a href='{esc(l['url'])}'>{esc(l.get('label') or l['url'])}</a></li>" for l in links) + "</ul>")
+    H.append("<h2>Request context</h2><table>"
+             f"<tr><th>Requested by</th><td>{esc(q.get('requested_by'))}</td><th>Business owner</th><td>{esc(q.get('business_owner'))}</td></tr>"
+             f"<tr><th>Use case</th><td colspan='3'>{esc(q.get('use_case'))}</td></tr>"
+             f"<tr><th>AI clients</th><td>{esc(', '.join(q.get('clients') or []))}</td><th>Users</th><td>{esc(q.get('users'))}</td></tr>"
+             f"<tr><th>Systems / data</th><td>{esc(', '.join(q.get('systems') or []))}</td><th>Write needed</th><td>{esc(q.get('write_needed'))}</td></tr>"
+             "</table>")
+    H.append(f"<div class='foot'>Method: GATECHECK rubric v{esc(r['rubric_version'])} ({esc(r['tool'])}), scored {esc(r['scored_at'])}. "
+             f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</div></main></body></html>")
+    return "".join(H)
+
+
+# --------------------------------------------------------------------------- main
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Score an MCP server against the GATECHECK rubric and render the decision record.")
+    ap.add_argument("findings", nargs="?", help="findings JSON written by the assessor")
+    ap.add_argument("--out-dir", default="gatecheck-reports")
+    ap.add_argument("--rubric", default=DEFAULT_RUBRIC)
+    ap.add_argument("--template", action="store_true", help="print a blank findings template and exit")
+    ap.add_argument("--quiet", action="store_true")
+    args = ap.parse_args(argv)
+
+    rubric = load_json(args.rubric)
+    if args.template:
+        json.dump(make_template(rubric), sys.stdout, indent=2)
+        print()
+        return 0
+    if not args.findings:
+        ap.error("findings file required (or --template)")
+    findings = load_json(args.findings)
+    result = score(findings, rubric)
+
+    os.makedirs(args.out_dir, exist_ok=True)
+    s = findings.get("server", {})
+    slug = slugify(f"{s.get('name', 'server')}-{s.get('version', '')}")
+    out_json = os.path.join(args.out_dir, f"{slug}.scored.json")
+    out_md = os.path.join(args.out_dir, f"{slug}.report.md")
+    out_html = os.path.join(args.out_dir, f"{slug}.report.html")
+    with open(out_json, "w", encoding="utf-8") as fh:
+        json.dump({"findings": findings, "result": result}, fh, indent=2, ensure_ascii=False)
+    with open(out_md, "w", encoding="utf-8") as fh:
+        fh.write(render_md(findings, result))
+    with open(out_html, "w", encoding="utf-8") as fh:
+        fh.write(render_html(findings, result))
+
+    if not args.quiet:
+        print(json.dumps({
+            "verdict": result["verdict"], "reason": result["verdict_reason"], "score": result["score"],
+            "tier": result["tier"]["key"], "tripped_gates": result["tripped_gates"],
+            "unknown_gates": result["unknown_gates"], "capped_because": result["capped_because"],
+            "required_conditions": sum(1 for c in result["conditions"] if c["priority"] == "required"),
+            "next_review": result["review"]["next_review"], "warnings": result["warnings"],
+            "files": {"scored": out_json, "markdown": out_md, "html": out_html},
+        }, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

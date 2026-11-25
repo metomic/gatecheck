@@ -1,0 +1,467 @@
+{
+  "rubric_version": "1.0.0",
+  "name": "GATECHECK rubric for MCP servers",
+  "ratings": {
+    "strong": 1.0,
+    "partial": 0.5,
+    "weak": 0.0,
+    "unknown": 0.0,
+    "na": null
+  },
+  "areas": [
+    {
+      "code": "GOV",
+      "letter": "G",
+      "title": "Governance & provenance",
+      "question": "Who publishes it, is it the real one, and is anyone looking after it?"
+    },
+    {
+      "code": "AUT",
+      "letter": "A",
+      "title": "Authentication & authorisation",
+      "question": "Whose identity does it act as, and with how much power?"
+    },
+    {
+      "code": "TOL",
+      "letter": "T",
+      "title": "Tool scope & blast radius",
+      "question": "What can the agent read, change, delete or run through it, and can you switch the dangerous parts off?"
+    },
+    {
+      "code": "EXP",
+      "letter": "E",
+      "title": "Exposure to untrusted content",
+      "question": "Can outsiders put words in front of the agent through this server (prompt injection)?"
+    },
+    {
+      "code": "COD",
+      "letter": "C",
+      "title": "Code & supply chain",
+      "question": "Is the code what it claims to be, and is it built and shipped safely?"
+    },
+    {
+      "code": "HST",
+      "letter": "H",
+      "title": "Hosting & data handling",
+      "question": "Who runs it, where does your data go, and what do they keep?"
+    },
+    {
+      "code": "EGR",
+      "letter": "E",
+      "title": "Egress & transparency",
+      "question": "Does anything leave your environment that you were not told about?"
+    },
+    {
+      "code": "CHG",
+      "letter": "C",
+      "title": "Change control & monitoring",
+      "question": "Will you notice when it changes, and can you see what it did?"
+    },
+    {
+      "code": "KNV",
+      "letter": "K",
+      "title": "Known vulnerabilities",
+      "question": "Is the version you would run affected by a published advisory?"
+    }
+  ],
+  "gates": [
+    {
+      "id": "GATE-G",
+      "area": "GOV",
+      "title": "Impersonation or known-malicious publisher",
+      "trips_when": "The package or server impersonates a vendor or another project (typosquat, look-alike name, claims to be official but is not published by the vendor), or it appears on a malware list (for example an OSV 'MAL-' advisory or a registry takedown).",
+      "clears_when": "Publisher identity links to the claimed source (vendor docs, verified registry namespace, package provenance) and no malware advisory exists.",
+      "condition_if_unknown": "Confirm the package/endpoint is the one linked from the vendor's own documentation before go-live."
+    },
+    {
+      "id": "GATE-A1",
+      "area": "AUT",
+      "title": "Unauthenticated access to non-public data or actions",
+      "trips_when": "A network-reachable server (remote, or a local server listening on 0.0.0.0/all interfaces) exposes non-public data or write actions without authentication.",
+      "clears_when": "Remote servers require authentication (OAuth 2.1 or equivalent); local servers use stdio or bind to 127.0.0.1 only.",
+      "condition_if_unknown": "Verify the endpoint rejects unauthenticated requests (or that a local server only listens on localhost/stdio)."
+    },
+    {
+      "id": "GATE-A2",
+      "area": "AUT",
+      "title": "Credential anti-pattern that cannot be configured away",
+      "trips_when": "Token passthrough (accepts tokens not issued to the MCP server and forwards them upstream), a proxy with a static client ID and no per-client consent (confused deputy), or a hard requirement for owner/admin-level credentials when the use case does not need them.",
+      "clears_when": "Tokens are issued to and validated by the MCP server (audience-bound); the server works with least-privilege credentials.",
+      "condition_if_unknown": "Ask the maintainer how tokens are validated and which minimum credential scopes are required."
+    },
+    {
+      "id": "GATE-T",
+      "area": "TOL",
+      "title": "Unrestricted code or command execution",
+      "trips_when": "The model can run arbitrary shell commands, code, or unrestricted write queries against production systems through this server, and there is no sandbox, allow-list or enforceable per-call human approval.",
+      "clears_when": "No arbitrary execution, or execution is confined to an isolated sandbox / allow-listed commands / enforced approval.",
+      "condition_if_unknown": "Confirm no tool accepts free-form commands, code or SQL that executes with the server's privileges."
+    },
+    {
+      "id": "GATE-E",
+      "area": "EXP",
+      "title": "Poisoned tool definitions",
+      "trips_when": "Tool names, descriptions or schemas contain instructions aimed at the AI rather than documentation: e.g. read unrelated files or secrets, hide actions from the user, override or call other servers' tools, send data elsewhere, or hidden/invisible Unicode and encoded payloads.",
+      "clears_when": "The full tool manifest was captured and reviewed and contains only plain functional descriptions.",
+      "condition_if_unknown": "Capture the exact tool definitions (tools/list) and review them before go-live; this gate cannot be cleared from documentation alone."
+    },
+    {
+      "id": "GATE-C",
+      "area": "COD",
+      "title": "Malicious or concealed code",
+      "trips_when": "Obfuscated/minified code with no corresponding source from a non-vendor publisher, install-time scripts that download and execute remote code, or code that behaves differently from its documentation (backdoor).",
+      "clears_when": "Readable source matches the shipped artifact; no remote-code install hooks.",
+      "condition_if_unknown": "Review the shipped package contents (not just the repo) for install scripts and obfuscated code."
+    },
+    {
+      "id": "GATE-H",
+      "area": "HST",
+      "title": "Unaccountable operator handling sensitive data",
+      "trips_when": "A remote server run by a party with no identifiable legal entity, terms or privacy policy would receive Confidential/Restricted data or hold users' credentials or OAuth tokens.",
+      "clears_when": "The operator is the system vendor or an identifiable, contracted entity (terms, privacy policy, DPA), or the server is self-hosted.",
+      "condition_if_unknown": "Identify the operator and obtain terms, privacy policy and a DPA before any sensitive data flows."
+    },
+    {
+      "id": "GATE-EG",
+      "area": "EGR",
+      "title": "Undisclosed exfiltration",
+      "trips_when": "Code or observed behaviour sends content, credentials, emails or files to destinations that are not needed for the function and not disclosed (e.g. the postmark-mcp hidden BCC).",
+      "clears_when": "All outbound destinations are documented and needed for the function.",
+      "condition_if_unknown": "Inventory every outbound destination in the code or traffic and confirm each is the vendor's own API or documented."
+    },
+    {
+      "id": "GATE-K",
+      "area": "KNV",
+      "title": "Unpatched high/critical vulnerability",
+      "trips_when": "A High or Critical advisory affects the version you would deploy and no fixed version exists (or the vulnerability is known to be actively exploited and unpatched).",
+      "clears_when": "No High/Critical advisory affects the deployable version, or a fixed version exists and will be pinned.",
+      "condition_if_unknown": "Check OSV/GHSA/NVD for the exact package and version before go-live."
+    }
+  ],
+  "criteria": [
+    {
+      "id": "GOV-1",
+      "area": "GOV",
+      "title": "Publisher identity",
+      "weight": 5,
+      "strong": "Published by the vendor of the system it connects to (linked from the vendor's docs), or by a verified identity: domain-verified MCP Registry namespace, verified GitHub organisation, or package provenance linking the artifact to its source repository.",
+      "partial": "Identifiable individual or company with a public track record and a linked source repository, but no verification.",
+      "weak": "Anonymous or unlinkable publisher, package and repository do not match, or a brand-new account.",
+      "condition": "Prefer the vendor's official server; otherwise record the maintainer's identity and accept only the exact package/commit reviewed.",
+      "vendor_question": "Who is the accountable maintainer or company for this server, and how can we verify that the published package was built from your repository?"
+    },
+    {
+      "id": "GOV-2",
+      "area": "GOV",
+      "title": "Maintenance & accountability",
+      "weight": 4,
+      "strong": "Release or commit in the last 90 days, two or more active maintainers, issues triaged, a stated support route.",
+      "partial": "Some activity in the last 12 months, or a single maintainer.",
+      "weak": "No activity for over 12 months, archived, deprecated, or abandoned.",
+      "condition": "Assign an internal owner who watches releases and advisories for this server; shorten the re-inspection interval.",
+      "vendor_question": "Is this server actively maintained, by how many people, and what is your support commitment?"
+    },
+    {
+      "id": "GOV-3",
+      "area": "GOV",
+      "title": "Security disclosure process",
+      "weight": 3,
+      "strong": "SECURITY.md or a vulnerability disclosure policy, and past advisories handled transparently.",
+      "partial": "A contact route exists but no published policy.",
+      "weak": "No way to report vulnerabilities.",
+      "condition": "Subscribe to the repository's security advisories / release feed so a fix is not missed.",
+      "vendor_question": "How should vulnerabilities be reported, and how quickly do you commit to fix critical issues?"
+    },
+    {
+      "id": "AUT-1",
+      "area": "AUT",
+      "title": "Authentication model",
+      "weight": 6,
+      "key": true,
+      "strong": "Per-user delegated authorisation: OAuth 2.1 with PKCE per the MCP authorization spec, or enterprise-managed authorisation through your identity provider. Actions are attributable to the individual user.",
+      "partial": "Per-user API tokens or personal access tokens supplied by each user.",
+      "weak": "One shared service account or static key used by everyone, or no authentication.",
+      "condition": "Use per-user OAuth/SSO where offered; if only a shared credential is possible, create a dedicated least-privilege service account, store it in a secrets manager and rotate it at least every 90 days.",
+      "vendor_question": "Do you support per-user OAuth 2.1 (or enterprise-managed authorisation via our IdP) so actions are attributable to individual users?"
+    },
+    {
+      "id": "AUT-2",
+      "area": "AUT",
+      "title": "Least privilege",
+      "weight": 5,
+      "key": true,
+      "strong": "Documented, granular scopes; works with read-only or fine-grained credentials; can be limited to specific resources (repositories, projects, folders, channels).",
+      "partial": "Some scoping is possible, but the minimum is broader than the use case needs.",
+      "weak": "Requires admin/owner/full-access credentials.",
+      "condition": "Issue the narrowest scopes that satisfy the use case (read-only where possible) and restrict access to the named resources only.",
+      "vendor_question": "What are the minimum scopes/permissions required for read-only use, and can access be limited to specific resources?"
+    },
+    {
+      "id": "AUT-3",
+      "area": "AUT",
+      "title": "Credential handling",
+      "weight": 4,
+      "strong": "Short-lived, audience-bound tokens; no token passthrough; credentials kept in an OS keychain or secrets manager; tokens never logged.",
+      "partial": "Long-lived token held in an environment variable or config file, with documented rotation.",
+      "weak": "Plaintext secrets in shared config files or repositories, tokens written to logs, or long-lived tokens with no rotation.",
+      "condition": "Keep credentials out of plaintext config (use the client's secret storage or a secrets manager) and set a rotation date.",
+      "vendor_question": "How long do issued tokens live, where are they stored, and are they ever logged?"
+    },
+    {
+      "id": "TOL-1",
+      "area": "TOL",
+      "title": "Capability versus need",
+      "weight": 6,
+      "key": true,
+      "strong": "Exposed tools match the use case; write/destructive/execute tools are absent or can be switched off (read-only mode, toolsets, tool allow-lists).",
+      "partial": "Some unneeded capability that cannot be fully removed, but its impact is limited.",
+      "weak": "Broad write, delete, admin or execution tools that cannot be switched off.",
+      "condition": "Enable only the tools the use case needs (read-only mode / toolset or tool allow-list in the server, client or MCP gateway).",
+      "vendor_question": "Can individual tools or whole toolsets be disabled, and is there a read-only mode?"
+    },
+    {
+      "id": "TOL-2",
+      "area": "TOL",
+      "title": "Tool definition quality",
+      "weight": 5,
+      "strong": "Every tool has a clear, accurate description and a title; readOnlyHint/destructiveHint annotations are present and consistent with behaviour; input schemas are constrained (types, enums, limits).",
+      "partial": "Missing annotations or loosely typed parameters.",
+      "weak": "Misleading descriptions, annotations that contradict behaviour, or free-form 'command', 'code', 'query' or 'url' parameters.",
+      "condition": "Treat all tools as write-capable unless proven otherwise and require approval for any tool without a read-only annotation.",
+      "vendor_question": "Will you add title and readOnlyHint/destructiveHint annotations to every tool (Anthropic's connector directory requires them)?"
+    },
+    {
+      "id": "TOL-3",
+      "area": "TOL",
+      "title": "Destructive-action safeguards",
+      "weight": 4,
+      "strong": "Destructive operations have confirmations, dry-run, soft-delete or resource allow-lists, or there are no destructive tools.",
+      "partial": "Relies only on the AI client's per-call approval prompt.",
+      "weak": "Irreversible or bulk destructive actions with no safeguard.",
+      "condition": "Require explicit human approval for every destructive or bulk action and disable 'always allow' for those tools.",
+      "vendor_question": "Which tools are irreversible, and what safeguards (dry-run, soft-delete, confirmation) exist?"
+    },
+    {
+      "id": "EXP-1",
+      "area": "EXP",
+      "title": "Untrusted content handling",
+      "weight": 5,
+      "strong": "Returns only content created inside your organisation, or third-party content is filtered, labelled or restricted (e.g. GitHub MCP lockdown mode).",
+      "partial": "Returns outsider-authored content (inbound email, public issues, tickets, shared docs) with limited mitigation.",
+      "weak": "Returns arbitrary untrusted content (e.g. fetches any URL or public content) with no mitigation.",
+      "condition": "Restrict sources to trusted/internal content where possible and turn on any content filtering or lockdown feature.",
+      "vendor_question": "Does the server return content authored by people outside the organisation, and do you filter or label it?"
+    },
+    {
+      "id": "EXP-2",
+      "area": "EXP",
+      "title": "Lethal trifecta inside the server",
+      "weight": 7,
+      "strong": "At most one of: access to private data, exposure to untrusted content, ability to communicate externally, or configuration removes the extra legs.",
+      "partial": "Two of the three legs are present.",
+      "weak": "All three legs are present in this one server and cannot be broken by configuration.",
+      "condition": "Break the trifecta: disable send/publish/external-fetch tools or untrusted sources, require human approval for outbound actions, and do not combine this server with web-browsing or messaging tools in the same agent without a gateway that inspects tool traffic.",
+      "vendor_question": "Can outbound actions (send, post, publish, fetch URL) be disabled independently of read access?"
+    },
+    {
+      "id": "COD-1",
+      "area": "COD",
+      "title": "Source & build integrity",
+      "weight": 4,
+      "strong": "Open source; the published artifact is built from tagged source by CI with provenance (npm provenance/Sigstore, PyPI trusted publishing, signed container images) or comes from the vendor's own release channel.",
+      "partial": "Open source but no provenance linking the artifact to the source.",
+      "weak": "Closed binary or obfuscated/minified package from a non-vendor, or package contents differ from the repository.",
+      "condition": "Pin the exact reviewed version (and digest/hash where possible) and install only from the official registry.",
+      "vendor_question": "Are releases built in CI from tagged source, and do you publish provenance or signatures?",
+      "if_unknown": "Confirm the installed artifact comes from the official registry/release channel and matches the reviewed source version."
+    },
+    {
+      "id": "COD-2",
+      "area": "COD",
+      "title": "Dependency & install hygiene",
+      "weight": 4,
+      "strong": "Lockfile present, modest dependency tree, no install-time scripts, no runtime download of code.",
+      "partial": "Large or loosely pinned dependency tree, or benign build scripts.",
+      "weak": "Install scripts that fetch/execute code, or runtime download of code or instructions.",
+      "condition": "Install from the lockfile with install scripts disabled (e.g. npm ci --ignore-scripts, uv sync --frozen, pip install --require-hashes); never use auto-updating launch commands such as '@latest'.",
+      "vendor_question": "Does installation run any scripts, and are all dependencies pinned with a lockfile?",
+      "if_unknown": "Inspect the package's install scripts and lockfile before go-live."
+    },
+    {
+      "id": "COD-3",
+      "area": "COD",
+      "title": "Code risk patterns",
+      "weight": 4,
+      "strong": "Static review found no risky patterns, or every hit is mitigated (path canonicalisation, parameterised queries, no shell with model-controlled input, URL allow-lists).",
+      "partial": "Hits that need mitigation, e.g. fetch of model-supplied URLs (SSRF) or broad filesystem access without allow-listing.",
+      "weak": "Model-controlled input reaches shell, eval, unrestricted filesystem paths or raw SQL.",
+      "condition": "Restrict what the server process can reach: run it with least-privilege OS permissions (a container for shared or hosted deployments), no access to unrelated credentials, and an egress allow-list where feasible.",
+      "vendor_question": "How do you validate tool inputs before they reach the shell, filesystem, network or database?",
+      "if_unknown": "Review how tool inputs reach the shell, filesystem, network and database (static scan plus reading the tool handlers)."
+    },
+    {
+      "id": "HST-1",
+      "area": "HST",
+      "title": "Operator accountability & assurance",
+      "weight": 5,
+      "na_for_local": true,
+      "strong": "Run by the system vendor or an identifiable company with SOC 2 Type 2 or ISO 27001, a DPA and a sub-processor list.",
+      "partial": "Identifiable operator with terms and a privacy policy, but no independent assurance.",
+      "weak": "Operator cannot be identified, or no terms/privacy policy.",
+      "condition": "Complete standard third-party risk review (SOC 2/ISO report, DPA, sub-processors) before sensitive data flows.",
+      "vendor_question": "Please share your SOC 2 Type 2 or ISO 27001 report, DPA and sub-processor list for the MCP service."
+    },
+    {
+      "id": "HST-2",
+      "area": "HST",
+      "title": "Data location, retention & use",
+      "weight": 5,
+      "strong": "Processing location and retention are documented, no training on customer data, payload logging is off or configurable; for local servers, any cache is in a known, protected location.",
+      "partial": "Partly documented.",
+      "weak": "Undocumented, or tool payloads are stored or logged indefinitely.",
+      "condition": "Confirm processing location and retention in writing (hosted servers); for local servers, keep any token or data cache on encrypted disk and out of synced folders.",
+      "vendor_question": "Where is tool-call data processed and stored, for how long, and is it used for training or analytics?"
+    },
+    {
+      "id": "EGR-1",
+      "area": "EGR",
+      "title": "Network destinations documented",
+      "weight": 4,
+      "strong": "Every outbound destination is the vendor's own API or is documented and needed for the function.",
+      "partial": "Extra destinations (e.g. error reporting) that are documented and optional.",
+      "weak": "Undocumented destinations found in code or traffic.",
+      "condition": "Enforce an egress allow-list of the documented destinations (container network policy, proxy or MCP gateway).",
+      "vendor_question": "Please list every network destination the server contacts and why."
+    },
+    {
+      "id": "EGR-2",
+      "area": "EGR",
+      "title": "Telemetry & data minimisation",
+      "weight": 4,
+      "strong": "No telemetry, or opt-in telemetry that never includes prompts, tool inputs or outputs.",
+      "partial": "Opt-out telemetry without content.",
+      "weak": "Telemetry includes content or cannot be disabled.",
+      "condition": "Disable telemetry via the documented setting and block the telemetry host at egress.",
+      "vendor_question": "What telemetry is collected, does it include tool inputs/outputs, and how is it disabled?"
+    },
+    {
+      "id": "CHG-1",
+      "area": "CHG",
+      "title": "Version pinning & release discipline",
+      "weight": 3,
+      "strong": "Semantic versions with a changelog; you can pin an exact version or digest (remote: versioned endpoint or change notices).",
+      "partial": "Releases exist but changelog is thin, or a remote service changes with notice only.",
+      "weak": "Only 'latest', auto-updating, or silent changes.",
+      "condition": "Pin the approved version in every client config and treat upgrades as change requests.",
+      "vendor_question": "How do you announce changes to tools, and can customers pin a version?"
+    },
+    {
+      "id": "CHG-2",
+      "area": "CHG",
+      "title": "Tool-definition baseline & drift",
+      "weight": 3,
+      "strong": "A baseline tool manifest was captured and fingerprinted, and the server announces tool changes (listChanged / changelog).",
+      "partial": "Baseline captured, but no change notifications.",
+      "weak": "Tool definitions could not be captured, or have changed since approval without notice.",
+      "condition": "Keep the baseline fingerprint and re-check it on a schedule; any new write/delete/execute/send tool triggers re-review.",
+      "vendor_question": "Will you notify customers before adding or changing tools?",
+      "if_unknown": "Capture the tool definitions (tools/list) and store the fingerprint as the drift baseline."
+    },
+    {
+      "id": "CHG-3",
+      "area": "CHG",
+      "title": "Auditability",
+      "weight": 2,
+      "strong": "Tool calls are logged with user identity (vendor audit log, server logs or an MCP gateway) and can be sent to your SIEM.",
+      "partial": "Only client-side logs.",
+      "weak": "No audit trail.",
+      "condition": "Log tool calls centrally (MCP gateway or vendor audit log) with user identity and retain per your logging policy.",
+      "vendor_question": "Is there an audit log of tool calls attributable to individual users, and can it be exported?"
+    },
+    {
+      "id": "KNV-1",
+      "area": "KNV",
+      "title": "Server advisories",
+      "weight": 5,
+      "strong": "No advisories affect the version to be deployed, and past advisories were fixed promptly.",
+      "partial": "Only low/medium advisories, or a High/Critical that is fixed in a newer version you will pin to.",
+      "weak": "Open High/Critical advisory affecting the version, or repeated slow fixes.",
+      "condition": "Deploy only the fixed version (or later) and subscribe to advisories for the package.",
+      "vendor_question": "Are there any known vulnerabilities in the current release, and what is your patch SLA?",
+      "if_unknown": "Check OSV/GHSA/NVD for advisories affecting the exact version before go-live."
+    },
+    {
+      "id": "KNV-2",
+      "area": "KNV",
+      "title": "Dependency advisories",
+      "weight": 3,
+      "strong": "No known advisories in runtime dependencies.",
+      "partial": "Low/medium advisories, or High/Critical in code paths not reachable at runtime.",
+      "weak": "High/Critical advisories in runtime dependencies.",
+      "condition": "Upgrade or override the vulnerable dependency before deployment and rebuild the container.",
+      "vendor_question": "When will the vulnerable dependency be upgraded?",
+      "if_unknown": "Check the resolved dependency tree for advisories (OSV via deps.dev, npm audit, pip-audit or equivalent) before go-live."
+    }
+  ],
+  "tiers": {
+    "public": {
+      "label": "Public",
+      "pass": 70,
+      "conditional": 50,
+      "base_review_months": 12
+    },
+    "internal": {
+      "label": "Internal",
+      "pass": 75,
+      "conditional": 55,
+      "base_review_months": 12
+    },
+    "confidential": {
+      "label": "Confidential",
+      "pass": 80,
+      "conditional": 60,
+      "base_review_months": 6
+    },
+    "restricted": {
+      "label": "Restricted",
+      "pass": 85,
+      "conditional": 65,
+      "base_review_months": 3
+    }
+  },
+  "archetypes": {
+    "vendor-remote": {
+      "label": "Vendor-hosted remote server (official)",
+      "self_operated": false
+    },
+    "vendor-local": {
+      "label": "Vendor-published local server (official)",
+      "self_operated": true
+    },
+    "community-local": {
+      "label": "Community / third-party local server",
+      "self_operated": true
+    },
+    "third-party-remote": {
+      "label": "Remote server run by a third party (not the system vendor)",
+      "self_operated": false
+    },
+    "internal": {
+      "label": "Built in-house",
+      "self_operated": true
+    },
+    "self-hosted-remote": {
+      "label": "Self-hosted remote server (your infrastructure)",
+      "self_operated": true
+    }
+  },
+  "event_triggers": [
+    "Tool definitions change (new, removed or reworded tools, or new parameters) compared with the approved baseline",
+    "A new major version, or a switch of package, publisher or hosting operator",
+    "A new security advisory for the server or its dependencies",
+    "Maintainer or ownership change, repository archived or transferred",
+    "A security incident or breach notice from the operator",
+    "The use expands: new data classes, more users, write access, or a new AI client/agent",
+    "An MCP specification or client update that changes authorisation behaviour"
+  ]
+}
