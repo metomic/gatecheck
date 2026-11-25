@@ -141,6 +141,6 @@ Tool definitions were not captured. Gate E and drift monitoring depend on captur
 - Systems/data: Jira Cloud, Confluence Cloud; write access needed: True
 
 ---
-Method: GATECHECK rubric v1.0.0 (gatecheck/1.0.0). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security.
+Method: GATECHECK rubric v1.0.0 (gatecheck/1.0.3). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security.
 
 _Generated with Gatecheck for MCP, a free open-source skill from Metomic (metomic.io/gatecheck)._

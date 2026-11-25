@@ -45,6 +45,8 @@ S=plugin/skills/mcp-gatecheck/scripts
 python3 $S/collect_signals.py --npm <package>@<version> --out signals.json   # provenance, advisories, malware, Scorecard, MCP Registry
 python3 $S/scan_source.py <package>.tgz --out scan.json                     # static triage of the shipped package (reads only)
 python3 $S/snapshot_tools.py --url https://<server>/mcp --out manifest.json # fingerprint tools + poisoning checks (list calls only)
+#   authenticated server: put "Authorization: Bearer <test token>" in a chmod-600 file and add --header-file <file>
+#   GitHub rate limit: add --github-token-file <file> (or --github-token - to be prompted) to collect_signals.py
 python3 $S/diff_tools.py baseline.json manifest.json                        # drift since approval (exit 2 = high)
 python3 $S/score.py findings.json --out-dir reports                         # deterministic verdict + HTML/MD decision record
 python3 $S/followup.py --scored reports/<x>.scored.json --manifest manifest.json --register register.csv

@@ -71,8 +71,8 @@ class DiffMarkdownAndTerminal(unittest.TestCase):
     def manifests(self):
         base = {"tools": [{"name": "read_x", "fingerprint": "sha256:" + "a" * 64, "capabilities": ["read"], "flags": []}]}
         cur = {"tools": [{"name": "read_x", "fingerprint": "sha256:" + "a" * 64, "capabilities": ["read"], "flags": []},
-                         {"name": "send`|" + XSS + "‮", "fingerprint": "sha256:" + "b" * 64,
-                          "capabilities": ["egress"], "description": "<script>x</script> | ⁦", "flags": []}]}
+                         {"name": "send`|" + XSS + "\u202e", "fingerprint": "sha256:" + "b" * 64,
+                          "capabilities": ["egress"], "description": "<script>x</script> | \u2066", "flags": []}]}
         return write_json(base), write_json(cur)
 
     def test_markdown_neutralised(self):

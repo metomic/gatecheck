@@ -21,12 +21,16 @@ Usage:
   python3 collect_signals.py --npm @modelcontextprotocol/server-filesystem --version 1.0.0 --out signals.json
   python3 collect_signals.py --pypi mcp-server-fetch --github modelcontextprotocol/servers --out signals.json
   python3 collect_signals.py --github github/github-mcp-server --registry-search github-mcp-server
-Optional: --github-token TOKEN to avoid GitHub's 60 requests/hour anonymous limit (pass it explicitly).
+Optional: a GitHub token avoids the 60 requests/hour anonymous limit. Pass it with
+--github-token-file FILE or --github-token - (prompts without echo). Credentials are never read
+from environment variables; --github-token TOKEN works but leaves it in shell history and the process list.
 """
 from __future__ import annotations
 
 import argparse
 import datetime as dt
+import getpass
+import os
 import io
 import json
 import re
@@ -35,7 +39,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-UA = "gatecheck-signals/1.0.2 (+https://metomic.io/gatecheck)"
+UA = "gatecheck-signals/1.0.3 (+https://metomic.io/gatecheck)"
 NOW = dt.datetime.now(dt.timezone.utc)
 
 
@@ -413,6 +417,29 @@ def hints(sig):
     return h
 
 
+def resolve_token(a):
+    """GitHub token from --github-token-file, a no-echo prompt (--github-token -), or the literal value.
+    Never from environment variables."""
+    if a.github_token_file:
+        if os.name == "posix":
+            try:
+                if os.stat(a.github_token_file).st_mode & 0o077:
+                    print(f"note: {a.github_token_file} is readable by other users; consider chmod 600", file=sys.stderr)
+            except OSError:
+                pass
+        with open(a.github_token_file, encoding="utf-8") as fh:
+            token = next((l.strip() for l in fh if l.strip()), "")
+        if not token:
+            raise ValueError(f"{a.github_token_file} is empty")
+        return token
+    if a.github_token == "-":
+        token = getpass.getpass("GitHub token (input hidden): ").strip()
+        if not token:
+            raise ValueError("no token entered")
+        return token
+    return a.github_token or None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Collect public provenance/vulnerability signals for an MCP server.")
     ap.add_argument("--npm", help="npm package name (optionally name@version)")
@@ -420,10 +447,18 @@ def main(argv=None):
     ap.add_argument("--github", help="owner/repo or GitHub URL")
     ap.add_argument("--version", help="version to assess (default: latest)")
     ap.add_argument("--registry-search", help="search term for the official MCP Registry")
-    ap.add_argument("--github-token", help="optional GitHub token passed explicitly (raises rate limit)")
+    tok = ap.add_mutually_exclusive_group()
+    tok.add_argument("--github-token", help="GitHub token (raises the rate limit). Use '-' to be prompted without echo; "
+                                            "a literal token is visible in shell history and the process list")
+    tok.add_argument("--github-token-file", help="file whose first non-empty line is a GitHub token")
     ap.add_argument("--no-deps", action="store_true", help="skip dependency-tree vulnerability lookup")
     ap.add_argument("--out", help="write JSON here")
     a = ap.parse_args(argv)
+    try:
+        token = resolve_token(a)
+    except (OSError, ValueError, EOFError, KeyboardInterrupt) as e:
+        print(f"error: GitHub token: {e or type(e).__name__}", file=sys.stderr)
+        return 2
     sig = {"collected_at": NOW.replace(microsecond=0).isoformat()}
     version = a.version
     repo = None
@@ -451,7 +486,7 @@ def main(argv=None):
         if not a.no_deps and version:
             sig["dependencies"] = dependency_vulns("npm" if eco == "npm" else "pypi", pkgname, version)
     if repo:
-        sig["github"] = github_signals(repo, a.github_token)
+        sig["github"] = github_signals(repo, token)
         sig["scorecard"] = scorecard_signals(repo)
     term = a.registry_search or (pkgname.split("/")[-1] if pkgname else (repo.split("/")[-1] if repo else None))
     if term:

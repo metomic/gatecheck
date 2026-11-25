@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.3 (2026-11-25)
+- Credentials from files or a prompt: `snapshot_tools.py --header-file FILE` (one `Name: value` per line) and `collect_signals.py --github-token-file FILE` or `--github-token -` (hidden prompt). Credentials are never read from environment variables. SKILL.md, the evidence playbook and the README now use these options.
+- `snapshot_tools.py --stdio --allow-exec` prints a prominent warning that the server runs as your user and can read your files, then waits 3 seconds unless `--yes` is passed.
+- SECURITY.md: new "Known limitations" section (DNS rebinding in the SSRF check, #1; `--stdio` servers run as your user, #2). Fixed the scripts path in its scope section.
+- Literal bidi-control and invisible characters in the scripts' source (the `INVISIBLE` regex) and tests are now `\u` escapes, with a test that keeps them out. The regex matches exactly the same characters.
+- Markdown outputs escape `<` only, so `->` in drift reports reads normally again; raw HTML is still neutralised.
+- `docs/examples/` regenerated with the current scripts, including new screenshots. The FAIL demo now ships its `findings.json`, rebuilt from the published report and checked by re-rendering it.
+- 10 new regression tests (45 in total).
+
 ## 1.0.2 (2026-11-25)
 
 ### Security hardening

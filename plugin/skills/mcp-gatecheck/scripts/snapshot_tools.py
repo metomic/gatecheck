@@ -17,8 +17,11 @@ Three ways to get the tool list, safest first:
   --from-json FILE   a saved tools/list result (or JSON-RPC response, or array)
   --url URL          a remote Streamable HTTP endpoint. Read-only calls only:
                      server/discover or initialize, tools/list, prompts/list.
-                     Add --header 'Authorization: Bearer <token>' if needed
-                     (use a low-privilege test credential, never a production one).
+                     If it needs auth, put 'Authorization: Bearer <token>' in a file
+                     and pass --header-file FILE (use a low-privilege test credential,
+                     never a production one). Credentials are never read from
+                     environment variables, and --header puts them in your shell
+                     history and the process list, so prefer the file.
   --stdio "CMD ..."  launches a LOCAL server process. This executes untrusted
                      code, so it refuses to run without --allow-exec and starts
                      the process with an empty environment (no inherited
@@ -29,6 +32,7 @@ No tool is ever *called*; only list methods are used.
 
 Usage:
   python3 snapshot_tools.py --url https://mcp.example.com/mcp --out example.manifest.json
+  python3 snapshot_tools.py --url https://mcp.example.com/mcp --header-file ./mcp-auth.headers --out example.manifest.json
   python3 snapshot_tools.py --from-json tools.json --out example.manifest.json
   python3 snapshot_tools.py --stdio "npx -y @scope/server@1.2.3" --allow-exec --out x.manifest.json
 """
@@ -55,10 +59,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_INFO = {"name": "gatecheck-snapshot", "version": "1.0.2"}
+CLIENT_INFO = {"name": "gatecheck-snapshot", "version": "1.0.3"}
 LEGACY_VERSION = "2025-11-25"
 MODERN_VERSION = "2026-07-28"
-UA = "gatecheck-snapshot/1.0.2 (+https://metomic.io/gatecheck)"
+UA = "gatecheck-snapshot/1.0.3 (+https://metomic.io/gatecheck)"
 
 # Everything a server sends is untrusted. These caps stop a hostile or broken server from
 # exhausting memory or the interpreter stack.
@@ -614,7 +618,7 @@ EGRESS_PARAMS = {"url", "uri", "endpoint", "webhook", "webhook_url", "callback",
 EXEC_PARAMS = {"command", "cmd", "script", "code", "sql", "shell", "expression", "program", "bash", "query_sql"}
 PATH_PARAMS = {"path", "paths", "file", "filepath", "file_path", "filename", "directory", "dir", "folder"}
 
-INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤⁦-⁩﻿­᠎]")
+INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u00ad\u180e]")
 TAG_CHARS = re.compile("[\U000E0000-\U000E007F]")
 VARIATION_SUPP = re.compile("[\U000E0100-\U000E01EF]")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
@@ -899,10 +903,46 @@ def load_tools_json(path):
 
 
 # =========================================================================== main
+STDIO_WARNING = """
+!!! WARNING: --stdio starts the server as YOUR user account !!!
+The server's code (and anything npx/uvx downloads) can read every file you can read, including SSH keys,
+cloud credentials and other AI clients' configuration, and can use your network access. The empty
+environment and temporary home directory are not a sandbox.
+Only continue inside a disposable VM or container that holds no real credentials.
+"""
+_pause = time.sleep  # replaced in tests
+
+
+def parse_header_lines(lines, origin):
+    """Parse 'Name: value' lines. Blank lines and lines starting with # are ignored."""
+    headers = {}
+    for n, line in enumerate(lines, 1):
+        line = line.rstrip("\r\n")
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        k, sep, v = line.partition(":")
+        k, v = k.strip(), v.strip()
+        if not sep or not k or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", k) or any(c in v for c in "\r\n\x00"):
+            raise ValueError(f"{origin} line {n}: expected 'Name: value'")
+        headers[k] = v
+    return headers
+
+
+def read_header_file(path):
+    if os.name == "posix":
+        try:
+            if os.stat(path).st_mode & 0o077:
+                print(f"note: {path} is readable by other users; consider chmod 600", file=sys.stderr)
+        except OSError:
+            pass
+    with open(path, encoding="utf-8") as fh:
+        return parse_header_lines(fh.readlines(), path)
+
+
 def md_text(x):
     """Make untrusted text inert in Markdown: no raw HTML, no table breaks, no code-span escapes."""
     s = str(x if x is not None else "")
-    s = s.replace("<", "&lt;").replace(">", "&gt;")
+    s = s.replace("<", "&lt;")  # "<" is what opens raw HTML; a lone ">" is harmless
     s = s.replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
     return s
 
@@ -926,9 +966,14 @@ def main(argv=None):
     src.add_argument("--url", help="remote Streamable HTTP MCP endpoint")
     src.add_argument("--stdio", help="command line that starts a LOCAL server (requires --allow-exec)")
     src.add_argument("--from-json", help="saved tools/list JSON")
-    ap.add_argument("--header", action="append", default=[], help="extra HTTP header 'Name: value' (repeatable)")
+    ap.add_argument("--header", action="append", default=[],
+                    help="extra HTTP header 'Name: value' (repeatable). Visible in shell history and the process "
+                         "list, so put credentials in --header-file instead")
+    ap.add_argument("--header-file", help="file with one 'Name: value' header per line (# comments allowed); "
+                                          "use this for Authorization headers")
     ap.add_argument("--env", action="append", default=[], help="KEY=VALUE for the stdio server (repeatable)")
     ap.add_argument("--allow-exec", action="store_true", help="acknowledge that --stdio runs untrusted code")
+    ap.add_argument("--yes", action="store_true", help="skip the 3-second pause after the --stdio warning")
     ap.add_argument("--no-auth-probe", action="store_true")
     ap.add_argument("--timeout", type=float, default=30.0)
     ap.add_argument("--name", help="label for the server in the manifest")
@@ -947,10 +992,13 @@ def main(argv=None):
             manifest["method"] = "http"
             if not args.no_auth_probe:
                 manifest["auth_probe"] = probe_auth(args.url, min(args.timeout, 15))
-            headers = {}
-            for h in args.header:
-                k, _, v = h.partition(":")
-                headers[k.strip()] = v.strip()
+            try:
+                headers = parse_header_lines(args.header, "--header")
+                if args.header_file:
+                    headers.update(read_header_file(args.header_file))
+            except (OSError, ValueError) as e:
+                print(f"error: {e}", file=sys.stderr)
+                return 2
             session = HttpSession(args.url, headers, args.timeout)
             session.connect()
         else:
@@ -958,6 +1006,11 @@ def main(argv=None):
                 print("Refusing to start a local server without --allow-exec. This runs untrusted code: "
                       "use a disposable sandbox, VM or container with no access to real credentials.", file=sys.stderr)
                 return 2
+            print(STDIO_WARNING, file=sys.stderr)
+            if not args.yes:
+                print("Starting in 3 seconds (Ctrl-C to stop; --yes skips this pause)...", file=sys.stderr)
+                sys.stderr.flush()
+                _pause(3)
             manifest["method"] = "stdio"
             env = {}
             for e in args.env:

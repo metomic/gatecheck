@@ -401,7 +401,7 @@ def scan(root, archive_skipped=None):
 def md_text(x):
     """Make untrusted text inert in Markdown: no raw HTML, no table breaks, no code-span escapes."""
     s = str(x if x is not None else "")
-    s = s.replace("<", "&lt;").replace(">", "&gt;")
+    s = s.replace("<", "&lt;")  # "<" is what opens raw HTML; a lone ">" is harmless
     return s.replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
 
 
