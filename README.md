@@ -27,7 +27,7 @@ See the example outputs in [`docs/examples/`](docs/examples/): a real CONDITIONA
 
 ## Quick start (Claude Code)
 
-1. **Install.** While the repository is internal, sign in to GitHub with your Metomic account first. Then, in Claude Code:
+1. **Install.** Sign in to your GitHub account first, then in Claude Code:
    ```
    /plugin marketplace add metomic/gatecheck
    /plugin install metomic-gatecheck@metomic
