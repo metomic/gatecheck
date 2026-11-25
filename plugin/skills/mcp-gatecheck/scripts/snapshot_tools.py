@@ -59,10 +59,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_INFO = {"name": "gatecheck-snapshot", "version": "1.0.4"}
+CLIENT_INFO = {"name": "gatecheck-snapshot", "version": "1.0.5"}
 LEGACY_VERSION = "2025-11-25"
 MODERN_VERSION = "2026-07-28"
-UA = "gatecheck-snapshot/1.0.4 (+https://metomic.io/gatecheck)"
+UA = "gatecheck-snapshot/1.0.5 (+https://metomic.io/gatecheck)"
 
 # Everything a server sends is untrusted. These caps stop a hostile or broken server from
 # exhausting memory or the interpreter stack.
