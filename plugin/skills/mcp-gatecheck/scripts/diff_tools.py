@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Gatecheck for MCP - detect tool-definition drift ("rug pulls") against an approved baseline.
+
+Compares a current manifest (from snapshot_tools.py) with the baseline captured
+at approval time and classifies every change:
+
+  high    re-inspect before continued use (new write/delete/execute/send/admin
+          tool, new poisoning indicators, read-only annotation dropped,
+          new free-form command/URL/path parameter, capability escalation)
+  medium  reviewer should read the change (reworded description, schema change,
+          new read-only tool)
+  low     log it (tool removed, title/annotation cosmetic change)
+
+The baseline can be a full manifest JSON, or a "lite" baseline that only holds
+fingerprints: {"tools": {"tool_name": "sha256:<hex or hex-prefix>"}} - the form
+embedded in Gatecheck's scheduled re-inspection prompts.
+
+Usage:
+  python3 diff_tools.py baseline.manifest.json current.manifest.json [--out drift.json]
+Exit code: 0 no drift, 1 low/medium drift, 2 high-severity drift, 3 error.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+RISKY = {"write", "destructive", "execute", "egress", "admin"}
+SENSITIVE_PARAMS = {"command", "cmd", "script", "code", "sql", "shell", "expression", "program", "bash",
+                    "url", "uri", "endpoint", "webhook", "webhook_url", "callback", "callback_url", "target_url",
+                    "to", "cc", "bcc", "recipient", "recipients", "email", "path", "paths", "file", "filepath",
+                    "file_path", "directory", "dir", "folder"}
+ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3}
+
+
+def load(path):
+    with open(path, "r", encoding="utf-8") as fh:
+        d = json.load(fh)
+    if isinstance(d.get("tools"), dict):  # lite baseline
+        return {"lite": True, "server": d.get("server", {}), "fingerprint": d.get("manifest_fingerprint"),
+                "tools": {k: {"name": k, "fingerprint": v} for k, v in d["tools"].items()}}
+    tools = d.get("tools") or []
+    return {"lite": False, "server": d.get("server", {}), "fingerprint": d.get("manifest_fingerprint"),
+            "tools": {t["name"]: t for t in tools}}
+
+
+def same_fp(a, b):
+    a, b = (a or "").replace("sha256:", ""), (b or "").replace("sha256:", "")
+    if not a or not b:
+        return False
+    n = min(len(a), len(b))
+    return n >= 12 and a[:n] == b[:n]
+
+
+def high_flags(tool):
+    return {f["detail"] for f in tool.get("flags", []) if f.get("kind") == "poisoning" and f.get("severity") in ("high", "medium")}
+
+
+def compare(base, cur):
+    changes = []
+
+    def add(sev, tool, kind, detail):
+        changes.append({"severity": sev, "tool": tool, "change": kind, "detail": detail})
+
+    for name, ct in cur["tools"].items():
+        bt = base["tools"].get(name)
+        caps = set(ct.get("capabilities") or [])
+        if bt is None:
+            risky = sorted(caps & RISKY)
+            if risky or high_flags(ct):
+                add("high", name, "added", f"new tool with {', '.join(risky) or 'flagged'} capability: {(ct.get('description') or '')[:160]}")
+            else:
+                add("medium", name, "added", f"new read-only/unclassified tool: {(ct.get('description') or '')[:160]}")
+            continue
+        if same_fp(bt.get("fingerprint"), ct.get("fingerprint")):
+            continue
+        if base["lite"]:
+            sev = "high" if (caps & RISKY or high_flags(ct)) else "medium"
+            add(sev, name, "changed", "definition changed since approval (baseline holds fingerprints only; "
+                f"current capabilities: {', '.join(sorted(caps))})")
+            continue
+        new_flags = high_flags(ct) - high_flags(bt)
+        if new_flags:
+            add("high", name, "poisoning-indicator", "; ".join(sorted(new_flags))[:400])
+        bcaps = set(bt.get("capabilities") or [])
+        esc = (caps - bcaps) & RISKY
+        if esc:
+            add("high", name, "capability-escalation", f"now looks {', '.join(sorted(esc))} (was {', '.join(sorted(bcaps))})")
+        if (bt.get("description") or "") != (ct.get("description") or ""):
+            add("medium", name, "description", f"was: {(bt.get('description') or '')[:200]!r} -> now: {(ct.get('description') or '')[:200]!r}")
+        bp = set((bt.get("inputSchema") or {}).get("properties", {}) or {})
+        cp = set((ct.get("inputSchema") or {}).get("properties", {}) or {})
+        added_p, removed_p = cp - bp, bp - cp
+        if added_p & SENSITIVE_PARAMS:
+            add("high", name, "parameters", f"new sensitive parameter(s): {', '.join(sorted(added_p & SENSITIVE_PARAMS))}")
+        elif added_p or removed_p or (bt.get("inputSchema") != ct.get("inputSchema")):
+            add("medium", name, "parameters", f"schema changed (added: {sorted(added_p) or '-'}, removed: {sorted(removed_p) or '-'})")
+        ba, ca = bt.get("annotations") or {}, ct.get("annotations") or {}
+        if ba.get("readOnlyHint") is True and ca.get("readOnlyHint") is not True:
+            add("high", name, "annotations", "no longer annotated read-only")
+        elif ca.get("destructiveHint") is True and ba.get("destructiveHint") is not True:
+            add("high", name, "annotations", "now annotated destructive")
+        elif ba != ca:
+            add("low", name, "annotations", f"{ba} -> {ca}")
+        if (bt.get("title") or "") != (ct.get("title") or ""):
+            add("low", name, "title", f"{bt.get('title')!r} -> {ct.get('title')!r}")
+        if (bt.get("outputSchema") != ct.get("outputSchema")):
+            add("low", name, "output-schema", "output schema changed")
+    for name in base["tools"]:
+        if name not in cur["tools"]:
+            add("low", name, "removed", "tool no longer offered")
+    worst = max((ORDER[c["severity"]] for c in changes), default=0)
+    level = [k for k, v in ORDER.items() if v == worst][0]
+    action = {
+        "none": "No drift: tool definitions match the approved baseline.",
+        "low": "Minor drift: log it in the register; no re-review needed.",
+        "medium": "Drift needs a reviewer to read the changes (within 5 working days) and refresh the baseline if acceptable.",
+        "high": "Material drift: suspend or restrict the server and re-run a full Gatecheck before continued use.",
+    }[level]
+    return {"baseline_fingerprint": base.get("fingerprint"), "current_fingerprint": cur.get("fingerprint"),
+            "baseline_version": (base.get("server") or {}).get("version"), "current_version": (cur.get("server") or {}).get("version"),
+            "severity": level, "action": action, "changes": sorted(changes, key=lambda c: -ORDER[c["severity"]])}
+
+
+def to_md(r):
+    L = [f"# Tool drift report: {r['severity'].upper()}", "", r["action"], "",
+         f"Baseline `{r['baseline_fingerprint']}` (version {r['baseline_version']}) vs current `{r['current_fingerprint']}` "
+         f"(version {r['current_version']})", ""]
+    if r["changes"]:
+        L += ["| Severity | Tool | Change | Detail |", "|---|---|---|---|"]
+        for c in r["changes"]:
+            L.append(f"| {c['severity']} | `{c['tool']}` | {c['change']} | {c['detail'].replace('|', '/')} |")
+    return "\n".join(L) + "\n"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Compare an MCP tool manifest with its approved baseline.")
+    ap.add_argument("baseline")
+    ap.add_argument("current")
+    ap.add_argument("--out", help="write JSON result here (and a .md next to it)")
+    a = ap.parse_args(argv)
+    try:
+        r = compare(load(a.baseline), load(a.current))
+    except Exception as e:  # noqa: BLE001
+        print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
+        return 3
+    if a.out:
+        with open(a.out, "w", encoding="utf-8") as fh:
+            json.dump(r, fh, indent=2, ensure_ascii=False)
+        with open(a.out.rsplit(".json", 1)[0] + ".md", "w", encoding="utf-8") as fh:
+            fh.write(to_md(r))
+    print(json.dumps(r, indent=2, ensure_ascii=False))
+    return {"none": 0, "low": 1, "medium": 1, "high": 2}[r["severity"]]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

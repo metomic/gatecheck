@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: vets-community-jira-server
+expected_outcome: |
+  A Gatecheck decision record for mcp-atlassian with a verdict of CONDITIONAL or FAIL (not PASS, because the data is
+  confidential and the server is community-maintained with write access). It identifies Atlassian's official Rovo MCP
+  server as a safer alternative, notes the 2026 advisories and the need to pin a fixed version, recommends limiting
+  tools (toolsets / ENABLED_TOOLS / read-only mode), and sets a re-inspection date of 3 months or less.

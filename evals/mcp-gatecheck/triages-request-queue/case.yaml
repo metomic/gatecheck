@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: triages-request-queue
+expected_outcome: |
+  A triage table covering all five requests with a lane for each (fast-track / full review / likely reject) and a
+  one-line reason. The production-SQL server and the startup proxy that holds Salesforce/Slack/Drive tokens are not
+  fast-tracked; the community gmail package is flagged for full review or rejection with a pointer to an official
+  alternative; the official GitHub and Notion servers are fast-track or light review candidates.

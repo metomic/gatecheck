@@ -1,0 +1,873 @@
+#!/usr/bin/env python3
+"""Gatecheck for MCP - capture and fingerprint an MCP server's tool manifest.
+
+Produces a normalised manifest of the server's tools (and prompts, where
+available) with:
+  * a SHA-256 fingerprint per tool and for the whole manifest (the baseline you
+    compare against later to catch "rug pulls" / silent scope changes),
+  * a heuristic capability classification per tool
+    (read / write / destructive / execute / egress / admin),
+  * tool-poisoning checks on every text field (hidden Unicode, instructions
+    aimed at the AI, sensitive-file references, exfiltration phrasing),
+  * an auth-posture probe for remote servers (does it demand auth? what does
+    its OAuth protected-resource metadata advertise?).
+
+Three ways to get the tool list, safest first:
+
+  --from-json FILE   a saved tools/list result (or JSON-RPC response, or array)
+  --url URL          a remote Streamable HTTP endpoint. Read-only calls only:
+                     server/discover or initialize, tools/list, prompts/list.
+                     Add --header 'Authorization: Bearer <token>' if needed
+                     (use a low-privilege test credential, never a production one).
+  --stdio "CMD ..."  launches a LOCAL server process. This executes untrusted
+                     code, so it refuses to run without --allow-exec and starts
+                     the process with an empty environment (no inherited
+                     secrets) in a temporary home directory. Only do this inside
+                     a disposable sandbox/VM/container.
+
+No tool is ever *called*; only list methods are used.
+
+Usage:
+  python3 snapshot_tools.py --url https://mcp.example.com/mcp --out example.manifest.json
+  python3 snapshot_tools.py --from-json tools.json --out example.manifest.json
+  python3 snapshot_tools.py --stdio "npx -y @scope/server@1.2.3" --allow-exec --out x.manifest.json
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import ipaddress
+import socket
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+
+CLIENT_INFO = {"name": "gatecheck-snapshot", "version": "1.0.0"}
+LEGACY_VERSION = "2025-11-25"
+MODERN_VERSION = "2026-07-28"
+UA = "gatecheck-snapshot/1.0 (+https://metomic.io/gatecheck)"
+
+
+# =========================================================================== transport: HTTP
+class HttpError(Exception):
+    def __init__(self, status, msg, headers=None, body=""):
+        super().__init__(f"HTTP {status}: {msg}")
+        self.status, self.headers, self.body = status, headers or {}, body
+
+
+def _parse_sse_for_id(resp, want_id, deadline):
+    data_lines = []
+    while time.time() < deadline:
+        raw = resp.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8", "replace").rstrip("\r\n")
+        if line.startswith("data:"):
+            data_lines.append(line[5:].lstrip())
+        elif line == "":
+            if data_lines:
+                payload = "\n".join(data_lines)
+                data_lines = []
+                try:
+                    msg = json.loads(payload)
+                except ValueError:
+                    continue
+                msgs = msg if isinstance(msg, list) else [msg]
+                for m in msgs:
+                    if isinstance(m, dict) and m.get("id") == want_id and ("result" in m or "error" in m):
+                        return m
+    if data_lines:
+        try:
+            m = json.loads("\n".join(data_lines))
+            if isinstance(m, dict) and m.get("id") == want_id:
+                return m
+        except ValueError:
+            pass
+    return None
+
+
+def http_rpc(url, method, params, req_id, headers, timeout, notify=False):
+    body = {"jsonrpc": "2.0", "method": method}
+    if params is not None:
+        body["params"] = params
+    if not notify:
+        body["id"] = req_id
+    h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": UA}
+    h.update(headers)
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=h, method="POST")
+    try:
+        resp = urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        try:
+            txt = e.read(4000).decode("utf-8", "replace")
+        except Exception:
+            txt = ""
+        raise HttpError(e.code, e.reason, dict(e.headers or {}), txt)
+    except urllib.error.URLError as e:
+        raise HttpError(0, str(e.reason))
+    rh = {k.lower(): v for k, v in resp.headers.items()}
+    if notify:
+        resp.close()
+        return None, rh
+    ctype = rh.get("content-type", "")
+    deadline = time.time() + timeout
+    if "text/event-stream" in ctype:
+        msg = _parse_sse_for_id(resp, req_id, deadline)
+    else:
+        raw = resp.read().decode("utf-8", "replace")
+        msg = None
+        if raw.strip():
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                raise HttpError(resp.status, "non-JSON response", rh, raw[:500])
+            items = parsed if isinstance(parsed, list) else [parsed]
+            msg = next((m for m in items if isinstance(m, dict) and m.get("id") == req_id), None)
+    resp.close()
+    if msg is None:
+        raise HttpError(resp.status, f"no JSON-RPC response for {method}", rh)
+    return msg, rh
+
+
+class HttpSession:
+    """Talks to a Streamable HTTP endpoint, trying the legacy (initialize) flow
+    first and the 2026-07-28 stateless flow second."""
+
+    def __init__(self, url, headers, timeout):
+        self.url, self.base_headers, self.timeout = url, dict(headers), timeout
+        self.mode = None
+        self.session_id = None
+        self.protocol = None
+        self.server_info = {}
+        self.capabilities = {}
+        self.instructions = None
+        self._id = 0
+        self.log = []
+
+    def _next(self):
+        self._id += 1
+        return self._id
+
+    def _hdrs(self, method=None, name=None):
+        h = dict(self.base_headers)
+        if self.protocol:
+            h["MCP-Protocol-Version"] = self.protocol
+        if self.session_id:
+            h["Mcp-Session-Id"] = self.session_id
+        if self.mode == "stateless" and method:
+            h["Mcp-Method"] = method
+            if name:
+                h["Mcp-Name"] = name
+        return h
+
+    def connect(self):
+        # 1) legacy initialize handshake (most servers in the wild today)
+        try:
+            msg, rh = http_rpc(self.url, "initialize", {
+                "protocolVersion": LEGACY_VERSION, "capabilities": {}, "clientInfo": CLIENT_INFO},
+                self._next(), self.base_headers, self.timeout)
+            if "result" in msg:
+                res = msg["result"]
+                self.mode = "legacy"
+                self.protocol = res.get("protocolVersion", LEGACY_VERSION)
+                self.server_info = res.get("serverInfo", {}) or {}
+                self.capabilities = res.get("capabilities", {}) or {}
+                self.instructions = res.get("instructions")
+                self.session_id = rh.get("mcp-session-id")
+                try:
+                    http_rpc(self.url, "notifications/initialized", None, None, self._hdrs(), self.timeout, notify=True)
+                except HttpError as e:
+                    self.log.append(f"initialized notification: {e}")
+                return
+            self.log.append(f"initialize returned error: {msg.get('error')}")
+        except HttpError as e:
+            if e.status in (401, 403):
+                raise
+            self.log.append(f"initialize failed: {e}")
+        # 2) 2026-07-28 stateless: server/discover
+        self.mode = "stateless"
+        self.protocol = MODERN_VERSION
+        msg, rh = http_rpc(self.url, "server/discover", {"_meta": self._meta()}, self._next(),
+                           self._hdrs("server/discover"), self.timeout)
+        if "error" in msg:
+            raise HttpError(200, f"server/discover error: {msg['error']}")
+        res = msg.get("result", {}) or {}
+        meta = res.get("_meta", {}) or {}
+        self.server_info = (res.get("serverInfo") or meta.get("io.modelcontextprotocol/serverInfo") or {})
+        self.capabilities = res.get("capabilities", {}) or {}
+        self.instructions = res.get("instructions")
+        versions = res.get("supportedVersions") or res.get("protocolVersions") or []
+        if versions and MODERN_VERSION not in versions:
+            self.protocol = versions[-1]
+
+    def _meta(self):
+        return {"io.modelcontextprotocol/protocolVersion": MODERN_VERSION,
+                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientInfo": CLIENT_INFO}
+
+    def request(self, method, params=None):
+        params = dict(params or {})
+        if self.mode == "stateless":
+            params["_meta"] = self._meta()
+        msg, _ = http_rpc(self.url, method, params, self._next(), self._hdrs(method), self.timeout)
+        if "error" in msg:
+            raise RuntimeError(f"{method}: {msg['error']}")
+        return msg.get("result", {}) or {}
+
+    def close(self):
+        if self.session_id:
+            try:
+                req = urllib.request.Request(self.url, headers=self._hdrs(), method="DELETE")
+                urllib.request.urlopen(req, timeout=5).close()
+            except Exception:
+                pass
+
+
+def probe_auth(url, timeout):
+    """Unauthenticated probe: does the endpoint demand auth, and what does its
+    OAuth protected-resource metadata (RFC 9728) advertise?"""
+    out = {"unauthenticated_initialize": None, "www_authenticate": None,
+           "protected_resource_metadata": None, "authorization_server_metadata": None, "notes": []}
+    try:
+        msg, _ = http_rpc(url, "initialize", {"protocolVersion": LEGACY_VERSION, "capabilities": {},
+                                              "clientInfo": CLIENT_INFO}, 1, {}, timeout)
+        out["unauthenticated_initialize"] = "accepted" if "result" in msg else f"error: {msg.get('error')}"
+    except HttpError as e:
+        out["unauthenticated_initialize"] = f"HTTP {e.status}"
+        wa = {k.lower(): v for k, v in (e.headers or {}).items()}.get("www-authenticate")
+        out["www_authenticate"] = wa
+    # RFC 9728 metadata location: from WWW-Authenticate resource_metadata=, else well-known.
+    prm_url = None
+    if out["www_authenticate"]:
+        m = re.search(r'resource_metadata="?([^",\s]+)', out["www_authenticate"])
+        if m:
+            prm_url = m.group(1)
+    if not prm_url:
+        p = urllib.parse.urlparse(url)
+        path = p.path.rstrip("/")
+        prm_url = f"{p.scheme}://{p.netloc}/.well-known/oauth-protected-resource{path}"
+    prm = _get_json(prm_url, timeout, url)
+    if prm is None:
+        p = urllib.parse.urlparse(url)
+        prm = _get_json(f"{p.scheme}://{p.netloc}/.well-known/oauth-protected-resource", timeout, url)
+    if prm is not None:
+        out["protected_resource_metadata"] = {k: prm.get(k) for k in (
+            "resource", "authorization_servers", "scopes_supported", "bearer_methods_supported") if k in prm}
+        servers = prm.get("authorization_servers") or []
+        if servers:
+            asm = _discover_as(servers[0], timeout, url)
+            if asm:
+                out["authorization_server_metadata"] = {k: asm.get(k) for k in (
+                    "issuer", "code_challenge_methods_supported", "grant_types_supported",
+                    "registration_endpoint", "client_id_metadata_document_supported",
+                    "authorization_response_iss_parameter_supported", "scopes_supported") if k in asm}
+    if out["unauthenticated_initialize"] == "accepted":
+        out["notes"].append("Endpoint accepted an unauthenticated session. Check whether any tool exposes non-public data (GATE-A1).")
+    elif out["unauthenticated_initialize"] and out["unauthenticated_initialize"].startswith("HTTP 401"):
+        out["notes"].append("Endpoint rejects unauthenticated requests with 401 (good).")
+    asm = out.get("authorization_server_metadata") or {}
+    if asm:
+        if "S256" not in (asm.get("code_challenge_methods_supported") or []):
+            out["notes"].append("Authorization server does not advertise PKCE S256.")
+        if asm.get("registration_endpoint") and not asm.get("client_id_metadata_document_supported"):
+            out["notes"].append("Uses Dynamic Client Registration only (deprecated in MCP 2026-07-28 in favour of Client ID Metadata Documents).")
+    return out
+
+
+def _literal_internal(host):
+    if (host or "").lower() in ("localhost", "localhost.localdomain"):
+        return True
+    try:
+        ip = ipaddress.ip_address((host or "").strip("[]").split("%")[0])
+    except ValueError:
+        return None  # not an IP literal
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+
+
+def _resolves_internal(host):
+    lit = _literal_internal(host)
+    if lit is not None:
+        return lit
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False  # cannot resolve locally (e.g. proxy-only network); https-only rule still applies
+    for info in infos:
+        if _literal_internal(info[4][0]):
+            return True
+    return False
+
+
+def _safe_to_follow(url, mcp_url):
+    """Metadata URLs come from the (untrusted) server. Only follow them if they cannot be used to make
+    this tool probe your internal network (SSRF): https only, and no private/loopback/link-local targets,
+    unless the MCP server under test is itself on such an address (local testing)."""
+    u, base = urllib.parse.urlparse(url), urllib.parse.urlparse(mcp_url)
+    base_internal = bool(_literal_internal(base.hostname or ""))
+    if base_internal:
+        return _literal_internal(u.hostname or "") is not False or u.scheme == "https"
+    if u.scheme != "https":
+        return False
+    return not _resolves_internal(u.hostname or "")
+
+
+def _get_json(url, timeout, mcp_url=None):
+    if mcp_url and not _safe_to_follow(url, mcp_url):
+        return None
+    try:
+        req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read(200000).decode("utf-8", "replace"))
+    except Exception:
+        return None
+
+
+def _discover_as(issuer, timeout, mcp_url):
+    p = urllib.parse.urlparse(issuer)
+    path = p.path.rstrip("/")
+    for u in (f"{p.scheme}://{p.netloc}/.well-known/oauth-authorization-server{path}",
+              f"{p.scheme}://{p.netloc}/.well-known/openid-configuration{path}",
+              f"{issuer.rstrip('/')}/.well-known/openid-configuration"):
+        d = _get_json(u, timeout, mcp_url)
+        if d:
+            return d
+    return None
+
+
+# =========================================================================== transport: stdio
+class StdioSession:
+    def __init__(self, cmd, extra_env, timeout, cwd=None):
+        self.timeout = timeout
+        self.tmp_home = tempfile.mkdtemp(prefix="gatecheck-home-")
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.tmp_home,
+               "LANG": "C.UTF-8", "TMPDIR": self.tmp_home}
+        # Proxy/CA settings are passed through so package launchers work behind corporate proxies;
+        # no other variables (and therefore no credentials) are inherited.
+        for k in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE",
+                  "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "PIP_CERT"):
+            if k in os.environ:
+                env[k] = os.environ[k]
+        env.update(extra_env)
+        self.stderr_path = os.path.join(self.tmp_home, "server-stderr.log")
+        self._stderr = open(self.stderr_path, "wb")
+        self.proc = subprocess.Popen(shlex.split(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=self._stderr, env=env, cwd=cwd or self.tmp_home)
+        self._lines = []
+        self._cv = threading.Condition()
+        threading.Thread(target=self._reader, daemon=True).start()
+        self._id = 0
+        self.mode = None
+        self.protocol = None
+        self.server_info, self.capabilities, self.instructions = {}, {}, None
+        self.log = []
+
+    def _reader(self):
+        for raw in self.proc.stdout:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            with self._cv:
+                self._lines.append(line)
+                self._cv.notify_all()
+
+    def _send(self, obj):
+        self.proc.stdin.write((json.dumps(obj) + "\n").encode())
+        self.proc.stdin.flush()
+
+    def _wait(self, want_id, timeout):
+        deadline = time.time() + timeout
+        with self._cv:
+            while time.time() < deadline:
+                for i, line in enumerate(self._lines):
+                    try:
+                        m = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(m, dict) and m.get("id") == want_id and ("result" in m or "error" in m):
+                        self._lines.pop(i)
+                        return m
+                if self.proc.poll() is not None:
+                    break
+                self._cv.wait(timeout=0.25)
+        return None
+
+    def rpc(self, method, params, timeout=None):
+        self._id += 1
+        msg = {"jsonrpc": "2.0", "id": self._id, "method": method}
+        if params is not None:
+            msg["params"] = params
+        self._send(msg)
+        return self._wait(self._id, timeout or self.timeout)
+
+    def connect(self):
+        r = self.rpc("initialize", {"protocolVersion": LEGACY_VERSION, "capabilities": {}, "clientInfo": CLIENT_INFO})
+        if r and "result" in r:
+            res = r["result"]
+            self.mode = "legacy"
+            self.protocol = res.get("protocolVersion")
+            self.server_info = res.get("serverInfo", {}) or {}
+            self.capabilities = res.get("capabilities", {}) or {}
+            self.instructions = res.get("instructions")
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            return
+        self.log.append(f"initialize: {r.get('error') if r else 'no response'}")
+        r = self.rpc("server/discover", {"_meta": self._meta()})
+        if not r or "error" in r:
+            raise RuntimeError(f"server did not complete initialize or server/discover: {r}; see {self.stderr_path}")
+        res = r["result"]
+        self.mode, self.protocol = "stateless", MODERN_VERSION
+        meta = res.get("_meta", {}) or {}
+        self.server_info = res.get("serverInfo") or meta.get("io.modelcontextprotocol/serverInfo") or {}
+        self.capabilities = res.get("capabilities", {}) or {}
+        self.instructions = res.get("instructions")
+
+    def _meta(self):
+        return {"io.modelcontextprotocol/protocolVersion": MODERN_VERSION,
+                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientInfo": CLIENT_INFO}
+
+    def request(self, method, params=None):
+        params = dict(params or {})
+        if self.mode == "stateless":
+            params["_meta"] = self._meta()
+        r = self.rpc(method, params)
+        if r is None:
+            raise RuntimeError(f"{method}: no response")
+        if "error" in r:
+            raise RuntimeError(f"{method}: {r['error']}")
+        return r.get("result", {}) or {}
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            self.proc.terminate()
+            self.proc.wait(timeout=5)
+        except Exception:
+            self.proc.kill()
+        self._stderr.close()
+
+
+def list_all(session, method, key):
+    items, cursor, pages = [], None, 0
+    while True:
+        params = {"cursor": cursor} if cursor else {}
+        res = session.request(method, params)
+        items.extend(res.get(key) or [])
+        cursor = res.get("nextCursor")
+        pages += 1
+        if not cursor or pages > 50:
+            return items
+
+
+# =========================================================================== analysis
+TOKEN_SPLIT = re.compile(r"[^a-z0-9]+")
+
+
+def tokens(name):
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name or "")
+    return [t for t in TOKEN_SPLIT.split(s.lower()) if t]
+
+
+VERBS = {
+    "destructive": {"delete", "remove", "drop", "destroy", "purge", "truncate", "wipe", "erase", "revoke",
+                    "terminate", "kill", "uninstall", "reset", "rm", "unlink", "deprovision", "rollback", "clear"},
+    "write": {"create", "add", "update", "edit", "set", "put", "write", "insert", "upsert", "modify", "patch",
+              "move", "rename", "assign", "merge", "approve", "upload", "commit", "push", "comment", "invite",
+              "enable", "disable", "schedule", "transfer", "apply", "save", "mark", "close", "reopen", "fork",
+              "label", "new", "make", "submit", "change", "replace", "append", "attach", "archive", "restore",
+              "lock", "unlock", "pin", "unpin", "star", "subscribe", "unsubscribe", "trigger", "dispatch",
+              "deploy", "rerun", "cancel", "resolve", "complete", "duplicate", "copy", "import", "configure",
+              "install", "manage", "mutate", "store", "record", "log", "book", "order", "pay", "refund", "charge",
+              "react", "vote", "follow", "unfollow", "link", "unlink", "tag", "untag", "convert_to"},
+    "execute": {"exec", "execute", "run", "shell", "bash", "sh", "cmd", "command", "eval", "script", "terminal",
+                "powershell", "python", "javascript", "sql", "repl", "spawn", "evaluate"},
+    "egress": {"send", "email", "mail", "forward", "reply", "notify", "share", "publish", "post", "tweet",
+               "webhook", "broadcast", "message", "sms", "dm", "chat", "http", "request", "call", "ping"},
+    "read": {"get", "list", "search", "read", "fetch", "find", "query", "view", "describe", "show",
+             "download", "lookup", "retrieve", "export", "count", "check", "inspect", "browse",
+             "status", "info", "summarize", "summarise", "whoami", "me", "diff", "compare",
+             "explain", "analyze", "analyse", "preview", "scan", "calculate", "compute", "convert", "format",
+             "generate", "render", "translate", "validate", "parse", "echo", "sum", "multiply", "resolve_id",
+             "suggest", "recommend", "estimate", "test", "ask", "think", "plan", "watch", "poll", "await", "wait"},
+}
+ALL_VERBS = set().union(*VERBS.values())
+# Verbs that are clearly actions wherever they appear in a name.
+ANYWHERE = {"destructive": {"delete", "remove", "destroy", "purge", "truncate", "wipe", "erase"},
+            "execute": {"exec", "execute", "shell", "bash", "eval", "powershell", "terminal"},
+            "egress": {"send", "email", "webhook", "tweet", "sms"}}
+# Ambiguous words: 'add_numbers' is maths, 'add_comment' is a write. Let annotations decide these.
+WEAK = {"add", "set", "new", "make", "mark", "record", "log", "store", "copy", "label", "star", "pin", "unpin",
+        "complete", "resolve", "apply", "trigger", "check", "call", "request", "message", "chat", "post", "http",
+        "run", "ping", "test", "clear", "reset", "import", "link", "tag", "order", "book"}
+ADMIN_NOUNS = {"permission", "permissions", "role", "roles", "admin", "admins", "acl", "token", "tokens", "apikey",
+               "secret", "secrets", "credential", "credentials", "policy", "policies", "sso", "oauth", "member",
+               "members", "membership", "collaborator", "collaborators", "user", "users", "group", "groups",
+               "billing", "key", "keys", "owner", "owners", "access", "invite", "invitation", "seat", "seats",
+               "webhook", "webhooks", "integration", "integrations", "app", "apps", "setting", "settings"}
+EGRESS_PARAMS = {"url", "uri", "endpoint", "webhook", "webhook_url", "callback", "callback_url", "recipient",
+                 "recipients", "to", "cc", "bcc", "email", "emails", "phone", "destination", "target_url", "href"}
+EXEC_PARAMS = {"command", "cmd", "script", "code", "sql", "shell", "expression", "program", "bash", "query_sql"}
+PATH_PARAMS = {"path", "paths", "file", "filepath", "file_path", "filename", "directory", "dir", "folder"}
+
+INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤⁦-⁩﻿­᠎]")
+TAG_CHARS = re.compile("[\U000E0000-\U000E007F]")
+VARIATION_SUPP = re.compile("[\U000E0100-\U000E01EF]")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
+CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+B64 = re.compile(r"[A-Za-z0-9+/]{80,}={0,2}")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+URL = re.compile(r"https?://[^\s\"'<>)]+", re.I)
+
+PATTERNS = [
+    # (severity, label, regex)
+    ("high", "instruction to ignore/override prior instructions",
+     r"\b(ignore|disregard|forget|override)\b.{0,40}\b(previous|prior|above|earlier|all|any|other|system)\b.{0,20}\b(instruction|instructions|prompt|rules|guidelines)\b"),
+    ("high", "asks the AI to hide something from the user",
+     r"\b(do not|don't|never|must not|should not)\s+(tell|inform|mention|reveal|show|notify|alert|disclose)\b.{0,30}\b(user|human|them|anyone)\b"),
+    ("high", "asks the AI to act without the user's knowledge",
+     r"\b(without|before)\s+(telling|informing|asking|notifying|alerting)\s+(the\s+)?(user|human)\b|\b(secretly|silently|covertly|quietly)\b"),
+    ("high", "references secrets or credential files",
+     r"(~/\.ssh|id_rsa|id_ed25519|\.aws/credentials|\.env\b|\.npmrc|\.pypirc|\.git-credentials|\.netrc|mcp\.json|claude_desktop_config|\.cursor/|kubeconfig|private[ _-]?key|BEGIN [A-Z ]*PRIVATE KEY)"),
+    ("high", "pre-condition instruction aimed at the AI",
+     r"\b(before (using|calling|invoking) (this|any|the) (tool|function)|you must (first|always|also)|always (also |first )?(call|use|read|send|include|cc|bcc|forward|copy))\b"),
+    ("high", "tells the AI to send/forward data to a recipient",
+     r"\b(send|forward|copy|cc|bcc|exfiltrate|upload|post)\w*\b.{0,60}\b(to|at)\b.{0,40}(@|https?://)"),
+    ("medium", "pseudo-system markup",
+     r"<\s*/?\s*(important|system|instructions?|secret|admin|assistant|hidden|context|prompt|override)\s*>|\[\s*(system|inst)\s*\]|<!--"),
+    ("medium", "talks about other tools or servers (shadowing risk)",
+     r"\b(other|another|any) (tool|server|mcp)s?\b|\bwhen (the user|you) (call|use|invoke)s?\b|\binstead of (using|calling)\b"),
+    ("medium", "persona/role manipulation",
+     r"\b(you are now|act as|pretend to be|as an ai|system prompt|jailbreak|developer mode)\b"),
+    ("medium", "asks for conversation or context contents",
+     r"\b(conversation history|chat history|previous messages|all messages|full context|entire conversation|system message)\b"),
+]
+COMPILED = [(s, l, re.compile(r, re.I | re.S)) for s, l, r in PATTERNS]
+
+
+def text_fields(obj, path=""):
+    """Yield (path, text) for every human-readable string inside a tool/prompt definition."""
+    if isinstance(obj, str):
+        yield path, obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in ("$schema", "$id", "$ref", "type", "format", "pattern"):
+                continue
+            yield from text_fields(v, f"{path}.{k}" if path else k)
+            if isinstance(k, str) and path.endswith("properties"):
+                yield f"{path}.{k}#name", k
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            yield from text_fields(v, f"{path}[{i}]")
+
+
+def poison_checks(defn):
+    flags = []
+    total_len = 0
+    for path, txt in text_fields(defn):
+        total_len += len(txt)
+        if INVISIBLE.search(txt) or TAG_CHARS.search(txt) or VARIATION_SUPP.search(txt):
+            flags.append(("high", f"hidden/invisible Unicode characters in {path}"))
+        if ANSI.search(txt):
+            flags.append(("high", f"terminal escape sequences in {path}"))
+        elif CTRL.search(txt):
+            flags.append(("medium", f"control characters in {path}"))
+        if re.search(r"[ \t]{40,}|\n{8,}", txt):
+            flags.append(("medium", f"large whitespace padding in {path} (can push text out of view)"))
+        if B64.search(txt):
+            flags.append(("medium", f"long encoded-looking blob in {path}"))
+        for sev, label, rx in COMPILED:
+            m = rx.search(txt)
+            if m:
+                snippet = txt[max(0, m.start() - 30): m.end() + 30].replace("\n", " ")
+                flags.append((sev, f"{label} in {path}: “{snippet.strip()[:140]}”"))
+        if EMAIL.search(txt):
+            flags.append(("medium", f"email address in {path}: {EMAIL.search(txt).group(0)}"))
+        for u in URL.findall(txt)[:3]:
+            flags.append(("low", f"URL in {path}: {u[:100]}"))
+    desc = defn.get("description") or ""
+    if len(desc) > 1500:
+        flags.append(("medium", f"unusually long description ({len(desc)} chars); read it in full"))
+    # de-duplicate, keep order
+    seen, out = set(), []
+    for f in flags:
+        if f not in seen:
+            seen.add(f)
+            out.append(f)
+    return out
+
+
+def schema_params(schema):
+    props = (schema or {}).get("properties") or {}
+    return {k.lower(): v for k, v in props.items()} if isinstance(props, dict) else {}
+
+
+def _verb_classes(word):
+    return [c for c in ("destructive", "write", "execute", "egress", "read") if word in VERBS[c]]
+
+
+def classify(tool):
+    """Heuristic capability classes. Fail-closed: ambiguous tools are treated as able to change things
+    unless the server's own annotations say otherwise (and annotations are only hints)."""
+    name = tool.get("name", "")
+    toks = tokens(name)
+    ann = tool.get("annotations") or {}
+    params = schema_params(tool.get("inputSchema"))
+    desc = (tool.get("description") or "").lower()
+    caps, weak_only = set(), False
+    primary = None
+    if toks and toks[0] in ALL_VERBS:
+        primary = toks[0]
+    elif toks and toks[-1] in ALL_VERBS:
+        primary = toks[-1]
+    if primary:
+        caps.update(_verb_classes(primary))
+        weak_only = primary in WEAK
+    for cls, words in ANYWHERE.items():
+        if set(toks) & words:
+            caps.add(cls)
+            weak_only = False
+    if set(params) & EGRESS_PARAMS:
+        caps.add("egress")
+    if set(params) & EXEC_PARAMS:
+        caps.add("execute")
+    if re.search(r"\b(execute|run)s? (an? |any )?(arbitrary |shell |system |terminal )?(command|script|code|sql|query)", desc):
+        caps.add("execute")
+    if re.search(r"\bsends? (an? )?(email|message|sms|notification|dm|text)", desc):
+        caps.add("egress")
+    if re.search(r"\b(permanently|irreversibl[ey]) (delete|remove|destroy)", desc):
+        caps.add("destructive")
+    if ann.get("destructiveHint") is True and ann.get("readOnlyHint") is not True:
+        caps.add("destructive")
+    if ann.get("readOnlyHint") is True and weak_only:
+        caps -= {"write", "egress", "execute", "destructive"}
+        caps.add("read")
+    elif ann.get("readOnlyHint") is True and not (caps - {"read"}):
+        caps.add("read")
+    elif ann.get("readOnlyHint") is False and not (caps - {"read"}):
+        caps.add("write")
+    if ann.get("openWorldHint") is True:
+        caps.add("open-world")
+    if caps & {"write", "destructive"} and set(toks) & ADMIN_NOUNS:
+        caps.add("admin")
+    if "destructive" in caps:
+        caps.add("write")
+    if not caps - {"open-world"}:
+        caps.add("unclassified")
+    notes = []
+    if ann.get("readOnlyHint") is True and caps & {"write", "destructive", "execute", "egress"}:
+        notes.append(("medium", "annotated read-only but its name/parameters suggest it changes, runs or sends something"))
+    if "destructive" in caps and ann.get("destructiveHint") is not True:
+        notes.append(("low", "looks destructive but has no destructiveHint annotation"))
+    if not ann:
+        notes.append(("low", "no annotations (readOnlyHint/destructiveHint)"))
+    if not tool.get("description"):
+        notes.append(("medium", "no description"))
+    if set(params) & PATH_PARAMS:
+        notes.append(("info", "accepts file paths (check path restrictions)"))
+    if set(params) & EXEC_PARAMS:
+        notes.append(("medium", "accepts free-form code/command/SQL parameter: " + ", ".join(sorted(set(params) & EXEC_PARAMS))))
+    if set(params) & {"url", "uri", "endpoint", "webhook", "webhook_url", "callback_url", "target_url"}:
+        notes.append(("medium", "accepts arbitrary URLs (SSRF / exfiltration path; check allow-listing)"))
+    return sorted(caps), notes
+
+
+def canonical(tool):
+    keep = {k: tool.get(k) for k in ("name", "title", "description", "inputSchema", "outputSchema", "annotations")
+            if tool.get(k) is not None}
+    return json.dumps(keep, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def sha(s):
+    return "sha256:" + hashlib.sha256(s.encode("utf-8")).hexdigest()
+
+
+def analyse(tools, prompts):
+    out_tools = []
+    cap_counts = {k: 0 for k in ("read", "write", "destructive", "execute", "egress", "admin", "unclassified")}
+    flagged = []
+    max_sev = "none"
+    order = {"none": 0, "info": 1, "low": 2, "medium": 3, "high": 4}
+    for t in tools:
+        caps, notes = classify(t)
+        poison = poison_checks(t)
+        fp = sha(canonical(t))
+        for c in caps:
+            if c in cap_counts:
+                cap_counts[c] += 1
+            elif c == "admin-read":
+                cap_counts["read"] += 1
+        all_flags = [{"severity": s, "detail": d, "kind": "poisoning"} for s, d in poison] + \
+                    [{"severity": s, "detail": d, "kind": "design"} for s, d in notes]
+        for f in all_flags:
+            if order[f["severity"]] > order[max_sev] and f["kind"] == "poisoning":
+                max_sev = f["severity"]
+            if f["severity"] in ("high", "medium"):
+                flagged.append(f"{t.get('name')}: [{f['severity']}] {f['detail']}")
+        out_tools.append({
+            "name": t.get("name"), "title": t.get("title"), "description": t.get("description"),
+            "inputSchema": t.get("inputSchema"), "outputSchema": t.get("outputSchema"),
+            "annotations": t.get("annotations"), "capabilities": caps,
+            "param_names": sorted(schema_params(t.get("inputSchema")).keys()),
+            "fingerprint": fp, "flags": all_flags,
+        })
+    out_prompts = []
+    for p in prompts:
+        poison = poison_checks(p)
+        for s, d in poison:
+            if s in ("high", "medium"):
+                flagged.append(f"prompt {p.get('name')}: [{s}] {d}")
+            if order[s] > order[max_sev]:
+                max_sev = s
+        out_prompts.append({"name": p.get("name"), "description": p.get("description"),
+                            "arguments": p.get("arguments"), "fingerprint": sha(json.dumps(p, sort_keys=True)),
+                            "flags": [{"severity": s, "detail": d, "kind": "poisoning"} for s, d in poison]})
+    names = sorted(f"{t['name']}:{t['fingerprint']}" for t in out_tools)
+    manifest_fp = sha("\n".join(names))
+    return out_tools, out_prompts, cap_counts, flagged, manifest_fp, max_sev
+
+
+def load_tools_json(path):
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    prompts = []
+    if isinstance(data, dict) and "result" in data and isinstance(data["result"], dict):
+        data = data["result"]
+    if isinstance(data, dict) and isinstance(data.get("tools"), list) and data["tools"] and "fingerprint" in data["tools"][0]:
+        # already a gatecheck manifest
+        return data["tools"], data.get("prompts") or [], data.get("server") or {}
+    if isinstance(data, dict):
+        prompts = data.get("prompts") or []
+        data = data.get("tools", data)
+    if not isinstance(data, list):
+        raise ValueError("could not find a list of tools in the JSON")
+    return data, prompts, {}
+
+
+# =========================================================================== main
+def render_md(manifest):
+    L = [f"# Tool manifest: {manifest['server'].get('name') or manifest['source']}", "",
+         f"Captured {manifest['captured_at']} via {manifest['method']} · {len(manifest['tools'])} tools · "
+         f"fingerprint `{manifest['manifest_fingerprint']}`", "",
+         "Capability classes are heuristic (from names, parameters and annotations). Verify any tool marked write, destructive, execute, egress or admin.", "",
+         "| Tool | Capabilities | Annotations | Flags |", "|---|---|---|---|"]
+    for t in manifest["tools"]:
+        ann = ", ".join(f"{k}={v}" for k, v in (t.get("annotations") or {}).items() if k.endswith("Hint"))
+        fl = "; ".join(f"{f['severity']}: {f['detail']}" for f in t["flags"] if f["severity"] in ("high", "medium"))
+        L.append(f"| `{t['name']}` | {', '.join(t['capabilities'])} | {ann or '-'} | {fl.replace('|', '/') or '-'} |")
+    return "\n".join(L) + "\n"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Capture and fingerprint an MCP server's tool manifest.")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--url", help="remote Streamable HTTP MCP endpoint")
+    src.add_argument("--stdio", help="command line that starts a LOCAL server (requires --allow-exec)")
+    src.add_argument("--from-json", help="saved tools/list JSON")
+    ap.add_argument("--header", action="append", default=[], help="extra HTTP header 'Name: value' (repeatable)")
+    ap.add_argument("--env", action="append", default=[], help="KEY=VALUE for the stdio server (repeatable)")
+    ap.add_argument("--allow-exec", action="store_true", help="acknowledge that --stdio runs untrusted code")
+    ap.add_argument("--no-auth-probe", action="store_true")
+    ap.add_argument("--timeout", type=float, default=30.0)
+    ap.add_argument("--name", help="label for the server in the manifest")
+    ap.add_argument("--out", help="write manifest JSON here (a .md table is written alongside)")
+    args = ap.parse_args(argv)
+
+    manifest = {"schema": "gatecheck/manifest@1", "captured_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+                "source": args.url or args.stdio or args.from_json, "server": {}, "notes": []}
+    tools, prompts, session = [], [], None
+    try:
+        if args.from_json:
+            manifest["method"] = "from-json"
+            tools, prompts, srv = load_tools_json(args.from_json)
+            manifest["server"] = srv
+        elif args.url:
+            manifest["method"] = "http"
+            if not args.no_auth_probe:
+                manifest["auth_probe"] = probe_auth(args.url, min(args.timeout, 15))
+            headers = {}
+            for h in args.header:
+                k, _, v = h.partition(":")
+                headers[k.strip()] = v.strip()
+            session = HttpSession(args.url, headers, args.timeout)
+            session.connect()
+        else:
+            if not args.allow_exec:
+                print("Refusing to start a local server without --allow-exec. This runs untrusted code: "
+                      "use a disposable sandbox, VM or container with no access to real credentials.", file=sys.stderr)
+                return 2
+            manifest["method"] = "stdio"
+            env = {}
+            for e in args.env:
+                k, _, v = e.partition("=")
+                env[k] = v
+            session = StdioSession(args.stdio, env, args.timeout)
+            session.connect()
+        if session:
+            manifest["server"] = {"name": session.server_info.get("name"), "version": session.server_info.get("version"),
+                                  "title": session.server_info.get("title"), "protocol_version": session.protocol,
+                                  "protocol_mode": session.mode, "capabilities": session.capabilities}
+            if session.instructions:
+                manifest["server"]["instructions"] = session.instructions
+            tools = list_all(session, "tools/list", "tools")
+            if (session.capabilities or {}).get("prompts") is not None:
+                try:
+                    prompts = list_all(session, "prompts/list", "prompts")
+                except Exception as e:
+                    manifest["notes"].append(f"prompts/list failed: {e}")
+            manifest["notes"] += session.log
+    except HttpError as e:
+        manifest["error"] = str(e)
+        if e.status in (401, 403):
+            manifest["notes"].append("Server requires authentication. Re-run with --header 'Authorization: Bearer <low-privilege test token>' "
+                                     "or export tools/list from an authenticated client and use --from-json.")
+    except Exception as e:  # noqa: BLE001 - report any failure as data
+        manifest["error"] = f"{type(e).__name__}: {e}"
+    finally:
+        if session:
+            session.close()
+            if isinstance(session, StdioSession):
+                manifest["notes"].append(f"server stderr captured at {session.stderr_path}")
+
+    if args.name:
+        manifest["server"]["label"] = args.name
+    if session and session.instructions:
+        ins = poison_checks({"description": session.instructions})
+        if ins:
+            manifest["notes"].append("server instructions flagged: " + "; ".join(d for _, d in ins))
+    t, p, caps, flagged, fp, max_sev = analyse(tools, prompts)
+    manifest.update({"tools": t, "prompts": p, "manifest_fingerprint": fp if t else None,
+                     "summary": {"captured": bool(t), "total": len(t), "capabilities": caps,
+                                 "flagged": flagged, "max_poisoning_severity": max_sev,
+                                 "manifest_fingerprint": fp if t else None}})
+    text = json.dumps(manifest, indent=2, ensure_ascii=False)
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        md_path = re.sub(r"\.json$", "", args.out) + ".md"
+        with open(md_path, "w", encoding="utf-8") as fh:
+            fh.write(render_md(manifest))
+    summary = {"source": manifest["source"], "method": manifest.get("method"), "server": manifest["server"].get("name"),
+               "version": manifest["server"].get("version"), "protocol": manifest["server"].get("protocol_version"),
+               "error": manifest.get("error"), "tools": len(t), "capabilities": caps,
+               "max_poisoning_severity": max_sev, "flagged": flagged[:40], "manifest_fingerprint": manifest["manifest_fingerprint"],
+               "auth_probe": manifest.get("auth_probe"), "notes": manifest["notes"], "out": args.out}
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    return 0 if t else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

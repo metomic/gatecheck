@@ -1,0 +1,15 @@
+{
+  "name": "metomic",
+  "owner": {
+    "name": "Metomic",
+    "url": "https://metomic.io"
+  },
+  "description": "Metomic's open-source Claude plugins. Gatecheck for MCP: vet MCP servers before you connect them to AI agents.",
+  "plugins": [
+    {
+      "name": "metomic-gatecheck",
+      "source": "./plugin",
+      "description": "Gatecheck for MCP: vet MCP servers before you connect them to AI agents, and re-inspect them on a schedule."
+    }
+  ]
+}

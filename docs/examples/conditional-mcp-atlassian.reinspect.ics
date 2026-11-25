@@ -1,0 +1,69 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Metomic//Gatecheck for MCP//EN
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+BEGIN:VEVENT
+UID:mcp-atlassian-community-jira-confluence-server-0-24-8-reinspect-2027-02
+ -25@gatecheck
+DTSTAMP:20261125T154019Z
+DTSTART;VALUE=DATE:20270225
+DTEND;VALUE=DATE:20270226
+SUMMARY:Re-inspect MCP server: mcp-atlassian (community Jira/Confluence ser
+ ver) (3-month review)
+DESCRIPTION:Gatecheck verdict CONDITIONAL (60/100\, Confidential data) on 2
+ 026-11-25.\nSource: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo g
+ ithub.com/sooperset/mcp-atlassian)\nBusiness owner: Head of Engineering (e
+ xample)\nRe-run Gatecheck in re-inspection mode (see the scheduled-task pr
+ ompt file) and compare tools with the baseline.\nRe-inspect sooner if: Too
+ l definitions change (new\, removed or reworded tools\, or new parameters)
+  compared with the approved baseline\; A new major version\, or a switch o
+ f package\, publisher or hosting operator\; A new security advisory for th
+ e server or its dependencies\; Maintainer or ownership change\, repository
+  archived or transferred\; A security incident or breach notice from the o
+ perator\; The use expands: new data classes\, more users\, write access\, 
+ or a new AI client/agent\; An MCP specification or client update that chan
+ ges authorisation behaviour
+TRANSP:TRANSPARENT
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Re-inspect MCP server: mcp-atlassian (community Jira/Confluence
+  server) (3-month review)
+TRIGGER:-P7D
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:mcp-atlassian-community-jira-confluence-server-0-24-8-conditions-2026-1
+ 2-25@gatecheck
+DTSTAMP:20261125T154019Z
+DTSTART;VALUE=DATE:20261225
+DTEND;VALUE=DATE:20261226
+SUMMARY:Check approval conditions are in place: mcp-atlassian (community Ji
+ ra/Confluence server)
+DESCRIPTION:Gatecheck verdict CONDITIONAL (60/100\, Confidential data) on 2
+ 026-11-25.\nSource: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo g
+ ithub.com/sooperset/mcp-atlassian)\nBusiness owner: Head of Engineering (e
+ xample)\nRequired conditions:\n- Capture the exact tool definitions (tools
+ /list) and review them before go-live\; this gate cannot be cleared from d
+ ocumentation alone.\n- Exclude Jira Service Management and public/anonymou
+ s Confluence spaces\; require human approval for comment/create tools\; do
+ n't combine with web-fetch or email tools in the same agent session.\n- Se
+ t TOOLSETS to the minimum (e.g. default) and ENABLED_TOOLS to exclude all 
+ delete_* / remove_* tools\; READ_ONLY_MODE=true for users who only need to
+  read.\n- Deploy only 0.24.8 or later and subscribe to the repository's se
+ curity advisories.\n- Use OAuth with read-only scopes where possible\; oth
+ erwise a dedicated\, expiring API token per user stored via the client's s
+ ecret mechanism\, never committed to repos or dotfiles.\n- Pin mcp-atlassi
+ an==0.24.8 (or later reviewed version) in every client config\; no ':lates
+ t' container tags.\n- Run only via stdio on developer machines (not the HT
+ TP transport)\; if HTTP is ever needed\, bind to 127.0.0.1 behind authenti
+ cation.
+TRANSP:TRANSPARENT
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Check approval conditions are in place: mcp-atlassian (communit
+ y Jira/Confluence server)
+TRIGGER:-P2D
+END:VALARM
+END:VEVENT
+END:VCALENDAR

@@ -1,0 +1,18 @@
+# Privacy
+
+**Gatecheck does not collect, store or send any data to Metomic.** It has no telemetry, analytics, accounts or remote configuration.
+
+When you, or your AI agent on your instruction, run the optional helper scripts, they contact these public services directly from your environment to fetch public information about the MCP server under review:
+
+| Service | Why | What is sent |
+|---|---|---|
+| registry.npmjs.org, api.npmjs.org | Package metadata and download counts | Package name |
+| pypi.org | Package metadata and provenance | Package name and version |
+| api.osv.dev | Vulnerability and malware advisories | Package name, version and dependency names/versions |
+| api.deps.dev | Dependency graph | Package name and version |
+| api.github.com | Repository activity, releases, security policy, advisories | Repository name (and your token, only if you pass one explicitly) |
+| api.scorecard.dev / api.securityscorecards.dev | OpenSSF Scorecard results | Repository name |
+| registry.modelcontextprotocol.io | Official MCP Registry listing | Search term |
+| The MCP server URL you specify | Read-only tool listing and OAuth metadata | Standard MCP list requests, plus any header you supply |
+
+Reports, manifests, calendar files and the register are written only to the output paths you choose. The AI agent you run Gatecheck in has its own data-handling terms, and those govern your conversation with it.

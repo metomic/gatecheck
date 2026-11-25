@@ -1,0 +1,213 @@
+{
+  "schema": "gatecheck/findings@1",
+  "server": {
+    "name": "",
+    "version": "",
+    "source_type": "npm|pypi|github|docker|remote|binary|other",
+    "source": "",
+    "publisher": "",
+    "archetype": "vendor-remote|vendor-local|community-local|third-party-remote|internal|self-hosted-remote",
+    "transport": "stdio|streamable-http|sse",
+    "official_alternative": ""
+  },
+  "request": {
+    "requested_by": "",
+    "business_owner": "",
+    "use_case": "",
+    "clients": [],
+    "users": "",
+    "systems": [],
+    "data_tier": "public|internal|confidential|restricted",
+    "write_needed": false
+  },
+  "assessment": {
+    "assessor": "",
+    "date": "2026-11-25",
+    "mode": "new|reinspection",
+    "evidence_level": "desk|desk+source|desk+source+live-tools"
+  },
+  "tools_summary": {
+    "captured": false,
+    "total": 0,
+    "capabilities": {
+      "read": 0,
+      "write": 0,
+      "destructive": 0,
+      "execute": 0,
+      "egress": 0,
+      "admin": 0
+    },
+    "flagged": [],
+    "manifest_fingerprint": ""
+  },
+  "gates": {
+    "GATE-G": {
+      "status": "clear|tripped|unknown",
+      "evidence": ""
+    },
+    "GATE-A1": {
+      "status": "clear|tripped|unknown",
+      "evidence": ""
+    },
+    "GATE-A2": {
+      "status": "clear|tripped|unknown",
+      "evidence": ""
+    },
+    "GATE-T": {
+      "status": "clear|tripped|unknown",
+      "evidence": ""
+    },
+    "GATE-E": {
+      "status": "clear|tripped|unknown",
+      "evidence": ""
+    },
+    "GATE-C": {
+      "status": "clear|tripped|unknown",
+      "evidence": ""
+    },
+    "GATE-H": {
+      "status": "clear|tripped|unknown",
+      "evidence": ""
+    },
+    "GATE-EG": {
+      "status": "clear|tripped|unknown",
+      "evidence": ""
+    },
+    "GATE-K": {
+      "status": "clear|tripped|unknown",
+      "evidence": ""
+    }
+  },
+  "criteria": {
+    "GOV-1": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "GOV-2": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "GOV-3": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "AUT-1": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "AUT-2": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "AUT-3": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "TOL-1": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "TOL-2": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "TOL-3": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "EXP-1": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "EXP-2": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "COD-1": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "COD-2": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "COD-3": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "HST-1": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "HST-2": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "EGR-1": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "EGR-2": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "CHG-1": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "CHG-2": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "CHG-3": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "KNV-1": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    },
+    "KNV-2": {
+      "rating": "strong|partial|weak|unknown|na",
+      "evidence": "",
+      "condition": ""
+    }
+  },
+  "summary": {
+    "headline": "",
+    "plain_english": "",
+    "strengths": [],
+    "risks": [],
+    "alternatives": []
+  },
+  "extra_conditions": [],
+  "vendor_questions": [],
+  "evidence_links": [
+    {
+      "label": "",
+      "url": ""
+    }
+  ]
+}

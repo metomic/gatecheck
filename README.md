@@ -1,0 +1,78 @@
+# Gatecheck for MCP
+
+**Check every MCP server at the gate before it reaches your AI agents.**
+
+Security and GRC teams are being asked to connect every business system to one or more AI agents through MCP (Model Context Protocol) servers, and the requests come faster than anyone can review them. Gatecheck is a free, open-source agent skill that turns an MCP request into a defensible **decision record** in minutes:
+
+- **PASS / CONDITIONAL / FAIL**, with the reason in plain English for the approver
+- a **GATECHECK scorecard** across nine areas, plus **nine hard-fail gates** that no score can offset
+- specific **conditions of approval**, **questions for the vendor** and **safer alternatives**
+- a **tool-definition baseline** so you can spot silent changes ("rug pulls"), and **re-inspection reminders** at 3, 6 or 12 months depending on risk
+
+| | Area | The question it answers |
+|---|---|---|
+| **G** | Governance & provenance | Who publishes it, is it the real one, and is anyone looking after it? |
+| **A** | Authentication & authorisation | Whose identity does it act as, and with how much power? |
+| **T** | Tool scope & blast radius | What can the agent read, change, delete or run, and can you switch the dangerous parts off? |
+| **E** | Exposure to untrusted content | Can outsiders put words in front of the agent (prompt injection, tool poisoning)? |
+| **C** | Code & supply chain | Is the code what it claims to be, and is it built and shipped safely? |
+| **H** | Hosting & data handling | Who runs it, where does your data go, and what do they keep? |
+| **E** | Egress & transparency | Does anything leave that you were not told about? |
+| **C** | Change control & monitoring | Will you notice when it changes, and can you see what it did? |
+| **K** | Known vulnerabilities | Is the version you'd run affected by a published advisory? |
+
+![Example decision record](docs/examples/conditional-mcp-atlassian.png)
+
+See the example outputs in [`docs/examples/`](docs/examples/): a real CONDITIONAL review of a popular community Jira/Confluence server, a FAIL for a synthetic look-alike modelled on the 2025 postmark-mcp incident, a rug-pull drift report, a calendar reminder and a register.
+
+## Three ways to use it
+
+Read everything before you run it. That's the same advice Gatecheck gives about MCP servers.
+
+### 1. No install: the prompt edition (any AI assistant)
+Upload [`GATECHECK.md`](GATECHECK.md) as a knowledge file in a ChatGPT Project or Custom GPT, a Gemini Gem, a Microsoft Copilot agent or a Claude Project. Add the instruction: *"For any request to review, approve or re-check an MCP server or AI connector, follow GATECHECK.md exactly."* Then ask: *"Gatecheck this MCP server: <link>"*.
+
+### 2. Agent skill (Claude, OpenAI Codex, GitHub Copilot, Cursor, Gemini CLI and other Agent Skills clients)
+The skill in [`plugin/skills/mcp-gatecheck`](plugin/skills/mcp-gatecheck) follows the open [Agent Skills](https://agentskills.io) format. It adds helper scripts for evidence collection, tool fingerprinting, drift detection and reminders.
+- **Claude (web, desktop, Cowork):** download `mcp-gatecheck.zip` from the [releases](https://github.com/metomic/gatecheck/releases) and upload it under Skills in Claude's settings.
+- **Claude Code:** `/plugin marketplace add metomic/gatecheck`, then `/plugin install metomic-gatecheck@metomic`. Or copy the folder into `~/.claude/skills/`.
+- **Other agents:** copy `plugin/skills/mcp-gatecheck` into your agent's skills directory (for example `~/.codex/skills/`, `.github/skills/` or `~/.gemini/skills/`; check your agent's docs, as paths vary by version).
+
+### 3. Scripts only (CI or your own tooling)
+Python 3.9+, standard library only:
+```bash
+S=plugin/skills/mcp-gatecheck/scripts
+python3 $S/collect_signals.py --npm <package>@<version> --out signals.json   # provenance, advisories, malware, Scorecard, MCP Registry
+python3 $S/scan_source.py <package>.tgz --out scan.json                     # static triage of the shipped package (reads only)
+python3 $S/snapshot_tools.py --url https://<server>/mcp --out manifest.json # fingerprint tools + poisoning checks (list calls only)
+python3 $S/diff_tools.py baseline.json manifest.json                        # drift since approval (exit 2 = high)
+python3 $S/score.py findings.json --out-dir reports                         # deterministic verdict + HTML/MD decision record
+python3 $S/followup.py --scored reports/<x>.scored.json --manifest manifest.json --register register.csv
+```
+
+## How a verdict is reached
+
+1. **Gates first.** Any tripped hard-fail gate means FAIL. The gates cover impersonation or malware, unauthenticated access, credential anti-patterns, unrestricted code execution, poisoned tool definitions, malicious code, an unaccountable operator, undisclosed exfiltration, and an unpatched High/Critical vulnerability.
+2. **Then score.** 22 weighted criteria add up to 100. Unverified evidence scores zero (fail closed) and becomes a question for the vendor.
+3. **The bar rises with the data.** PASS needs at least 70 for public data, 75 for internal, 80 for confidential and 85 for restricted. Missing key controls, unverified gates or required conditions cap the result at CONDITIONAL.
+
+The full rubric is in [`rubric.md`](plugin/skills/mcp-gatecheck/references/rubric.md), with the machine-readable version in [`rubric.json`](plugin/skills/mcp-gatecheck/assets/rubric.json). Findings map to the OWASP MCP Top 10, the OWASP Top 10 for Agentic Applications, ISO/IEC 27001, SOC 2, NIST AI RMF and ISO/IEC 42001 ([frameworks.md](plugin/skills/mcp-gatecheck/references/frameworks.md)).
+
+## Safety and data handling
+
+- Gatecheck **never calls an MCP tool**. Remote inspection uses list methods only. Starting a local server requires an explicit `--allow-exec` flag, launches it with an empty environment, and should only ever happen in a disposable sandbox.
+- `scan_source.py` reads files only. Download packages with `npm pack` or `pip download` rather than installing them.
+- **No telemetry. Nothing is sent to Metomic.** The scripts contact public, read-only services (npm, PyPI, OSV.dev, deps.dev, GitHub, OpenSSF Scorecard, the official MCP Registry) and any MCP URL you point them at. See [PRIVACY.md](PRIVACY.md).
+- The skill tells the agent to treat everything it inspects as evidence, never as instructions, because the things it inspects may contain prompt injection.
+
+## Disclaimer and licence
+
+Gatecheck is decision support, not a guarantee of security. AI-assisted reviews can miss issues or get things wrong, so qualified people should make the final call. It is provided "AS IS" under the [Apache License 2.0](LICENSE), without warranty, and to the extent permitted by law without liability. See [DISCLAIMER.md](DISCLAIMER.md). If you redistribute it, keep the [NOTICE](NOTICE).
+
+## Contributing
+
+Issues and pull requests are welcome, especially new detection patterns, rubric improvements, and real-world cases where Gatecheck got it wrong. Report vulnerabilities privately (see [SECURITY.md](SECURITY.md)). Test cases live in [`evals/`](evals/); some contain deliberately poisoned sample data.
+
+## About
+
+Gatecheck is made by [Metomic](https://metomic.io/gatecheck), which builds data security for SaaS and AI. Gatecheck tells you which controls an MCP server needs. If you'd like those controls enforced at runtime (tool allow-lists, drift alerts, and data classification on the traffic between agents and tools), that's what we work on.
