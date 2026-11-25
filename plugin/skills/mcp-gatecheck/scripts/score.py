@@ -38,7 +38,7 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_RUBRIC = os.path.join(HERE, "..", "assets", "rubric.json")
-TOOL_VERSION = "gatecheck/1.0.3"
+TOOL_VERSION = "gatecheck/1.0.4"
 ATTRIBUTION = ("Generated with Gatecheck for MCP, a free open-source skill from Metomic "
                "(metomic.io/gatecheck).")
 DISCLAIMER = ("Decision support only: this record reflects the evidence available at the time "

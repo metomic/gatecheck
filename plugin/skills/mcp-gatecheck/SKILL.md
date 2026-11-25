@@ -4,7 +4,7 @@ description: Security and GRC inspection of MCP (Model Context Protocol) servers
 license: Apache-2.0
 metadata:
   author: Metomic
-  version: 1.0.3
+  version: 1.0.4
   homepage: https://metomic.io/gatecheck
 ---
 

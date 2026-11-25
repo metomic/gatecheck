@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.4 (2026-11-25)
+- Opt-in live tests (`tests/test_live.py`), skipped unless `GATECHECK_LIVE=1`. They check against the real services that:
+  - `mcp-remote@0.1.15` is flagged with CVE-2025-6514 (Critical, fixed in 0.1.16) and 0.1.16 is not
+  - a renamed GitHub repository (`geelen/mcp-remote`) still resolves through GitHub's same-origin redirect (skipped when GitHub's anonymous rate limit is reached)
+  - a capture of DeepWiki's public MCP server is well formed and fingerprints consistently, and the auth probe completes. The fingerprint isn't pinned, so DeepWiki changing its tools doesn't fail the test.
+- snapshot_tools: HTTP error responses are now closed (found by the live tests: the auth probe left them open).
+
 ## 1.0.3 (2026-11-25)
 - Credentials from files or a prompt: `snapshot_tools.py --header-file FILE` (one `Name: value` per line) and `collect_signals.py --github-token-file FILE` or `--github-token -` (hidden prompt). Credentials are never read from environment variables. SKILL.md, the evidence playbook and the README now use these options.
 - `snapshot_tools.py --stdio --allow-exec` prints a prominent warning that the server runs as your user and can read your files, then waits 3 seconds unless `--yes` is passed.
