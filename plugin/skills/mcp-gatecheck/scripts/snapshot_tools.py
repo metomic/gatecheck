@@ -59,10 +59,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_INFO = {"name": "gatecheck-snapshot", "version": "1.0.3"}
+CLIENT_INFO = {"name": "gatecheck-snapshot", "version": "1.0.4"}
 LEGACY_VERSION = "2025-11-25"
 MODERN_VERSION = "2026-07-28"
-UA = "gatecheck-snapshot/1.0.3 (+https://metomic.io/gatecheck)"
+UA = "gatecheck-snapshot/1.0.4 (+https://metomic.io/gatecheck)"
 
 # Everything a server sends is untrusted. These caps stop a hostile or broken server from
 # exhausting memory or the interpreter stack.
@@ -167,6 +167,8 @@ def http_rpc(url, method, params, req_id, headers, timeout, notify=False):
             txt = e.read(4000).decode("utf-8", "replace")
         except Exception:
             txt = ""
+        finally:
+            e.close()
         raise HttpError(e.code, e.reason, dict(e.headers or {}), txt)
     except urllib.error.URLError as e:
         raise HttpError(0, str(e.reason))
@@ -383,6 +385,9 @@ def _get_json(url, timeout, mcp_url=None):
         req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": UA})
         with _open(req, timeout) as r:
             return json.loads(_read_capped(r, 200000).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        e.close()
+        return None
     except Exception:
         return None
 

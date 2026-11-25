@@ -39,7 +39,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-UA = "gatecheck-signals/1.0.3 (+https://metomic.io/gatecheck)"
+UA = "gatecheck-signals/1.0.4 (+https://metomic.io/gatecheck)"
 NOW = dt.datetime.now(dt.timezone.utc)
 
 
