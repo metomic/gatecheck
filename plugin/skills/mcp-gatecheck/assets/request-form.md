@@ -1,6 +1,6 @@
 # MCP server connection request
 
-*Send this to anyone asking to connect an MCP server, connector or AI integration. Complete requests can be reviewed in minutes; incomplete ones wait.*
+*Send this to anyone asking to connect an MCP server, connector or AI integration. Complete requests can be reviewed faster; incomplete ones wait for answers.*
 
 **1. Which server?**
 - Name:
@@ -31,4 +31,4 @@
 - Accountable business owner:
 - Needed by (date) and why:
 
-*Requests are assessed with the GATECHECK rubric (Governance, Authentication, Tool scope, Exposure, Code, Hosting, Egress, Change control, Known vulnerabilities). Outcomes are PASS, CONDITIONAL (approved with named controls) or FAIL, with a re-inspection date.*
+*Requests are assessed with the GATECHECK rubric (Governance, Authentication, Tool scope, Exposure, Code, Hosting, Egress, Change control, Known vulnerabilities). Outcomes are recommendations: PASS, CONDITIONAL (approve only with named controls) or FAIL, with a re-inspection date. The decision rests with the organisation.*

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.5 (2026-11-25)
+- Decision records make recommendations: "Recommendation: approve", "Recommendation: approve only with the conditions below", "Recommendation: do not approve" (PASS / CONDITIONAL / FAIL unchanged). The report footer adds "The decision rests with your organisation." Same wording in GATECHECK.md.
+- score.py: optional `assessment.note`, shown under the "Assessed…" line; both example records carry an "as of 25 Nov 2026" note.
+- SECURITY.md: no fixed response or fix times.
+- Wording: "consistent, evidence-based decision record" replaces "defensible" and "auditors can follow"; framework mapping marked indicative; compatibility described as built on the open Agent Skills format and tested with Claude; time claims removed; dated and sourced statements about third parties; Anthropic's connector pre-submission checklist cited with its URL.
+- NOTICE names only "Metomic". README: community support via GitHub issues on a reasonable-efforts basis. The "About" section now says Gatecheck is independent and doesn't need or connect to any Metomic product; it no longer describes Metomic product capabilities.
+- reinspection.md: the CI example writes the token to a header file instead of the command line; Gatecheck doesn't send alerts itself.
+- New tests pin the safety statements to behaviour (list methods only, documented hosts only, scan_source runs nothing, --allow-exec required) and the recommendation wording (59 tests in total, 5 of them opt-in live tests).
+
 ## 1.0.4 (2026-11-25)
 - Opt-in live tests (`tests/test_live.py`), skipped unless `GATECHECK_LIVE=1`. They check against the real services that:
   - `mcp-remote@0.1.15` is flagged with CVE-2025-6514 (Critical, fixed in 0.1.16) and 0.1.16 is not
@@ -37,7 +46,7 @@ The helper scripts now treat every MCP server response, package archive, reposit
 - Both READMEs use the same install commands
 
 ## 1.0.1 (2026-11-25)
-- Plugin icon, plus documentation, support and privacy policy URLs in plugin.json for the Claude plugin directory listing
+- Plugin icon, plus documentation, support and privacy policy URLs in plugin.json
 - SKILL.md: script paths use `${CLAUDE_SKILL_DIR}` instead of the `<skill-dir>` placeholder, with a fallback note for agents that don't substitute it
 - Evidence playbook: a repository OpenSSF Scorecard hasn't scored is neutral, not a weakness, when rating COD-1 and COD-2
 

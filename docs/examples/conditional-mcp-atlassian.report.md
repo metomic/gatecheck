@@ -1,11 +1,13 @@
 # Gatecheck decision record: mcp-atlassian (community Jira/Confluence server) 0.24.8
 
-**Verdict: CONDITIONAL** (Approve only with the conditions below). Acceptable only once the required conditions are in place.
+**Verdict: CONDITIONAL** (Recommendation: approve only with the conditions below). Acceptable only once the required conditions are in place.
 Score **60/100** against PASS 80 / CONDITIONAL 60 for **Confidential** data. Unverified evidence: 6% of points.
 Not a full PASS because: score 60 is below the PASS threshold of 80 for Confidential data; hard-fail gate(s) could not be checked: GATE-E; 7 required condition(s) outstanding.
 Next re-inspection: **2027-02-25** (3 months).
 
 Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source (live tool manifest not captured) | server type: Community / third-party local server | source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian)
+
+_Note: Example assessment as of 25 Nov 2026; the project may have changed since._
 
 ## In plain English
 **Usable with conditions, but Atlassian's own Rovo MCP Server is the better choice for confidential Jira/Confluence data.**
@@ -141,6 +143,6 @@ Tool definitions were not captured. Gate E and drift monitoring depend on captur
 - Systems/data: Jira Cloud, Confluence Cloud; write access needed: True
 
 ---
-Method: GATECHECK rubric v1.0.0 (gatecheck/1.0.3). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security.
+Method: GATECHECK rubric v1.0.0 (gatecheck/1.0.5). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
 
 _Generated with Gatecheck for MCP, a free open-source skill from Metomic (metomic.io/gatecheck)._

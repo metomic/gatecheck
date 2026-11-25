@@ -50,7 +50,7 @@ Offer these to the user and don't create anything without their go-ahead. They c
 - For high-risk remote servers, a separate weekly **drift watch** task, running only snapshot + diff, catches rug pulls between reviews.
 
 ### CI pipeline (for engineering-owned registers)
-For remote servers you can query with a read-only test token, a scheduled pipeline gives continuous drift monitoring. Example (GitHub Actions):
+For remote servers you can query with a read-only test token, a scheduled pipeline gives regular drift checks between reviews. Example (GitHub Actions). The token goes into a header file readable only by the job, never onto the command line:
 
 ```yaml
 name: mcp-drift-watch
@@ -62,14 +62,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          python3 gatecheck/scripts/snapshot_tools.py --url "$MCP_URL" \
-            --header "Authorization: Bearer $MCP_TEST_TOKEN" --out current.json
-          python3 gatecheck/scripts/diff_tools.py baselines/example.baseline.json current.json --out drift.json
+          umask 077
+          printf 'Authorization: Bearer %s\n' "$MCP_TEST_TOKEN" > "$RUNNER_TEMP/mcp.headers"
+          S=plugin/skills/mcp-gatecheck/scripts
+          python3 $S/snapshot_tools.py --url "$MCP_URL" --header-file "$RUNNER_TEMP/mcp.headers" --out current.json
+          rm -f "$RUNNER_TEMP/mcp.headers"
+          python3 $S/diff_tools.py baselines/example.baseline.json current.json --out drift.json
         env:
           MCP_URL: https://mcp.example.com/mcp
-          MCP_TEST_TOKEN: ${{ secrets.MCP_TEST_TOKEN }}
+          MCP_TEST_TOKEN: ${{ secrets.MCP_TEST_TOKEN }}   # read by the shell to write the header file, not by Gatecheck
 ```
-`diff_tools.py` exits with code 2 on high-severity drift, which fails the job and alerts its owners.
+`diff_tools.py` exits with code 2 on high-severity drift, which fails the job. Gatecheck doesn't send alerts itself; configure your CI to notify the job's owners when it fails.
 
 ## The register
 

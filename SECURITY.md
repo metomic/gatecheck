@@ -4,9 +4,7 @@ Gatecheck is a security tool, so we take reports about it seriously.
 
 ## Reporting a vulnerability
 
-Please report suspected vulnerabilities privately through GitHub's **Report a vulnerability** button on this repository (Security → Advisories). Don't open a public issue.
-
-We aim to acknowledge reports within 3 working days and to agree a fix and disclosure timeline with you.
+Please report suspected vulnerabilities privately with GitHub's **Report a vulnerability** button (Security → Advisories), not in a public issue. Gatecheck is a free tool provided as is. We'll review reports as soon as we reasonably can and work with you on a fix and coordinated disclosure, but we can't commit to fixed response or fix times.
 
 ## Scope
 
