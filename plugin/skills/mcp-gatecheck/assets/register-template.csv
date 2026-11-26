@@ -1,1 +1,1 @@
-server,version,source,archetype,data_tier,verdict,score,pass_threshold,required_conditions_open,business_owner,requested_by,clients,assessed_on,assessor,next_review,review_months,tool_count,risky_capabilities,manifest_fingerprint,report,notes
+server,version,source,archetype,data_tier,verdict,score,pass_threshold,required_conditions_open,business_owner,requested_by,clients,assessed_on,assessor,next_review,review_months,tool_count,risky_capabilities,manifest_fingerprint,report,notes,server_id,gatecheck_version,rubric_version

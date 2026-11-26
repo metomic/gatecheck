@@ -35,7 +35,7 @@ import library  # noqa: E402  (sibling module: the report library layout)
 REGISTER_FIELDS = ["server", "version", "source", "archetype", "data_tier", "verdict", "score", "pass_threshold",
                    "required_conditions_open", "business_owner", "requested_by", "clients", "assessed_on",
                    "assessor", "next_review", "review_months", "tool_count", "risky_capabilities",
-                   "manifest_fingerprint", "report", "notes", "server_id"]
+                   "manifest_fingerprint", "report", "notes", "server_id", "gatecheck_version", "rubric_version"]
 
 
 def slugify(text):
@@ -131,6 +131,8 @@ def task_prompt(f, r, base, owner, lib=None, sid=None):
         f"Server type: {r['archetype']['label']}",
         f"Source: {s.get('source')}",
         f"Previous verdict: {r['verdict']} (score {r['score']}/100, {r['tier']['label']} data) on {f.get('assessment', {}).get('date')}",
+        f"Produced by: Gatecheck v{r.get('gatecheck_version') or str(r.get('tool') or '').partition('/')[2] or 'unknown'}, "
+        f"rubric v{r.get('rubric_version') or 'unknown'}. If a newer Gatecheck is installed, say so in the new record.",
         f"Business owner: {q.get('business_owner') or 'n/a'}",
         f"GRC owner: {owner or 'n/a'}",
         f"Use case: {q.get('use_case') or 'n/a'}",
@@ -222,6 +224,8 @@ def register_row(f, r, base, name, sid, report, next_review):
         "report": report,
         "notes": (f.get("summary") or {}).get("headline", "") or (r.get("scope") or {}).get("what_it_is", ""),
         "server_id": sid or "",
+        "gatecheck_version": r.get("gatecheck_version") or str(r.get("tool") or "").partition("/")[2],
+        "rubric_version": r.get("rubric_version") or "",
     }
 
 
