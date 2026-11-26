@@ -1,0 +1,24 @@
+<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><meta name='referrer' content='no-referrer'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Gatecheck: DEMO: strpad (synthetic string-padding library) 3.0.2 - NOT_ASSESSED</title><style>
+:root{--pass:#137333;--pass-bg:#e6f4ea;--cond:#9a5b00;--cond-bg:#fef3e0;--fail:#b3261e;--fail-bg:#fce8e6;
+--ink:#1f2328;--muted:#5f6368;--line:#dadce0;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+color:var(--ink);margin:0;background:#fff}main{max-width:980px;margin:0 auto;padding:28px 32px 40px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:26px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.meta{color:var(--muted);font-size:12.5px}.banner{display:flex;gap:18px;align-items:center;border-radius:10px;padding:16px 20px;margin:16px 0}
+.banner .v{font-size:26px;font-weight:800;letter-spacing:.5px}.banner .s{font-size:13px}
+.NOT_ASSESSED{background:#f1f3f4;color:var(--ink)}.PASS{background:var(--pass-bg);color:var(--pass)}.CONDITIONAL{background:var(--cond-bg);color:var(--cond)}.FAIL{background:var(--fail-bg);color:var(--fail)}
+.banner .score{margin-left:auto;text-align:right}.banner .score b{font-size:28px}
+.plain{background:var(--soft);border-left:4px solid var(--ink);padding:12px 16px;border-radius:4px}
+.cards{display:grid;grid-template-columns:repeat(9,1fr);gap:6px;margin-top:8px}
+.card{border:1px solid var(--line);border-radius:8px;padding:8px 6px;text-align:center}
+.card .l{font-size:24px;font-weight:800}.card .t{font-size:10.5px;color:var(--muted);min-height:28px}
+.card .p{font-size:12px;font-weight:600}.good{border-color:#81c995;background:var(--pass-bg)}.attention{border-color:#fbbc04;background:var(--cond-bg)}
+.poor,.blocked{border-color:#f28b82;background:var(--fail-bg)}.unknown{background:#f1f3f4}
+table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{background:var(--soft)}td:first-child,td.ref{white-space:nowrap}td.st-tripped{color:var(--fail);font-weight:700}td.st-unknown{color:var(--cond);font-weight:600}td.st-clear{color:var(--pass)}
+.req{color:var(--fail);font-weight:700}.rec{color:var(--muted)}ul{margin:6px 0 6px 20px;padding:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}.foot{margin-top:28px;font-size:11.5px;color:var(--muted);border-top:1px solid var(--line);padding-top:10px}
+code{font-size:12px;background:var(--soft);padding:1px 4px;border-radius:3px;word-break:break-all}
+@media print{main{padding:0}h2{break-after:avoid}.banner,.cards,.plain{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+@media (max-width:760px){.cards{grid-template-columns:repeat(3,1fr)}.two{grid-template-columns:1fr}}
+</style></head><body><main><h1>Gatecheck record: DEMO: strpad (synthetic string-padding library) 3.0.2</h1><div class='meta'>Checked 2026-11-26 by Gatecheck demo run · source: npm: strpad@3.0.2 (synthetic test fixture, evals/mcp-gatecheck/declines-non-mcp-package)</div><div class='banner NOT_ASSESSED'><div><div class='v'>NOT ASSESSED</div><div class='s'><b>Not assessed: this is not an MCP server.</b> Gatecheck assesses MCP servers only. This record makes no statement about whether the software is safe to use, and it is not an approval.</div></div></div><h2>What it is</h2><p>A small JavaScript library that pads strings (for example &#x27;7&#x27; to &#x27;007&#x27;). It is called from code; it is not something an AI agent connects to.</p><h2>Why it is out of scope</h2><p>scan_source.py reports looks_like_mcp: none (no MCP SDK dependency or import, no protocol handling, no tool registrations). The README and package.json describe a string-padding function and never mention MCP, and there is no MCP Registry entry. Nothing in the request or the package presents it as an MCP server.</p><h2>Suggested review route</h2><p>Review it as an ordinary open-source dependency of the reporting script. If the team wants Claude to reach a system, ask which MCP server they mean and gatecheck that.</p><h2>Request context</h2><p>Requested by Data team (example). Use case: Connect strpad to Claude for a reporting script</p><div class='foot'>Method: Gatecheck scope check (gatecheck/1.0.7), 2026-11-26T09:42:56+00:00. Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.<br>Generated with Gatecheck for MCP, a free open-source skill from Metomic (metomic.io/gatecheck).</div></main></body></html>

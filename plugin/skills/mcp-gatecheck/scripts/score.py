@@ -16,6 +16,8 @@ with the same evidence get the same answer:
   * score >= 'pass' threshold, no unknown gates, no
     required conditions outstanding                     -> PASS
   * otherwise                                           -> CONDITIONAL
+  * scope.status "out-of-scope" (not an MCP server, and
+    nothing presents it as one), no gate tripped        -> NOT_ASSESSED (no verdict)
 
 Unknown evidence scores zero ("fail closed") and becomes a question for the
 vendor/maintainer. Standard library only; no network access.
@@ -40,7 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import library  # noqa: E402  (sibling module: the report library layout)
 DEFAULT_RUBRIC = os.path.join(HERE, "..", "assets", "rubric.json")
-TOOL_VERSION = "gatecheck/1.0.6"
+TOOL_VERSION = "gatecheck/1.0.7"
 ATTRIBUTION = ("Generated with Gatecheck for MCP, a free open-source skill from Metomic "
                "(metomic.io/gatecheck).")
 DISCLAIMER = ("Decision support only: this record reflects the evidence available at the time "
@@ -93,6 +95,10 @@ def make_template(rubric):
             "users": "", "systems": [], "data_tier": "public|internal|confidential|restricted",
             "write_needed": False
         },
+        "scope": {
+            "status": "in-scope|out-of-scope", "presented_as_mcp": True,
+            "evidence": "", "what_it_is": "", "suggested_route": ""
+        },
         "assessment": {
             "assessor": "", "date": dt.date.today().isoformat(), "mode": "new|reinspection",
             "evidence_level": "desk|desk+source|desk+source+live-tools",
@@ -144,6 +150,22 @@ def score(findings, rubric):
         gate_results.append({**g, "status": status, "evidence": raw.get("evidence", "")})
     tripped = [g for g in gate_results if g["status"] == "tripped"]
     unknown_gates = [g for g in gate_results if g["status"] == "unknown"]
+
+    # ---- scope: Gatecheck assesses MCP servers. Something that isn't one gets no verdict at all.
+    scope = findings.get("scope") or {}
+    if str(scope.get("status", "in-scope")).lower().strip() == "out-of-scope":
+        why_not = None
+        if tripped:
+            why_not = "a hard-fail gate is tripped, so it is assessed (a tripped gate is never hidden)"
+        elif scope.get("presented_as_mcp") is not False:
+            why_not = ("it is presented as an MCP server (or presented_as_mcp is not false): assess it, and treat a "
+                       "mismatch between what it claims and what the code does as GATE-C")
+        elif not str(scope.get("evidence") or "").strip():
+            why_not = "no evidence was given for the out-of-scope decision"
+        if why_not:
+            warnings.append(f"scope: out-of-scope ignored because {why_not}.")
+        else:
+            return not_assessed(findings, rubric, scope, tier_key, tier, arch_key, arch, warnings)
 
     # ---- criteria
     crit_results = []
@@ -329,11 +351,34 @@ def score(findings, rubric):
     }
 
 
+def not_assessed(findings, rubric, scope, tier_key, tier, arch_key, arch, warnings):
+    """Result for something that is not an MCP server: no verdict, score, conditions, baseline or review date."""
+    return {
+        "tool": TOOL_VERSION,
+        "rubric_version": rubric.get("rubric_version"),
+        "scored_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+        "verdict": "NOT_ASSESSED",
+        "verdict_reason": "out-of-scope",
+        "scope": {k: scope.get(k) or "" for k in ("evidence", "what_it_is", "suggested_route")},
+        "capped_because": [],
+        "score": None,
+        "unknown_share": None,
+        "tier": {"key": tier_key, **tier},
+        "archetype": {"key": arch_key, **arch},
+        "gates": [], "tripped_gates": [], "unknown_gates": [], "areas": [], "criteria": [],
+        "conditions": [], "vendor_questions": [], "risky_capabilities": [],
+        "review": {"months": None, "next_review": None,
+                   "reasons": ["Not an MCP server: no Gatecheck re-inspection is scheduled."], "event_triggers": []},
+        "warnings": warnings,
+    }
+
+
 # --------------------------------------------------------------------------- rendering
 VERDICT_TEXT = {
     "PASS": "Recommendation: approve",
     "CONDITIONAL": "Recommendation: approve only with the conditions below",
     "FAIL": "Recommendation: do not approve",
+    "NOT_ASSESSED": "Not assessed: this is not an MCP server",
 }
 REASON_TEXT = {
     "blocked": "A hard-fail gate was tripped.",
@@ -341,6 +386,8 @@ REASON_TEXT = {
     "insufficient-evidence": "Too much could not be verified; resubmit with the answers to the questions below.",
     "meets-threshold": "Meets the bar for this data classification with no outstanding required controls.",
     "conditions-required": "Acceptable only once the required conditions are in place.",
+    "out-of-scope": ("Gatecheck assesses MCP servers only. This record makes no statement about whether the software "
+                     "is safe to use, and it is not an approval."),
 }
 AREA_ICON = {"good": "✔", "attention": "!", "poor": "✖", "blocked": "✖", "unknown": "?", "n/a": "–"}
 GATE_ICON = {"clear": "✔ Clear", "tripped": "✖ TRIPPED", "unknown": "? Not verified"}
@@ -387,6 +434,20 @@ def render_md(f, r):
     ts = f.get("tools_summary", {})
     L = []
     title = f"{s.get('name', 'MCP server')} {s.get('version', '')}".strip()
+    if r["verdict"] == "NOT_ASSESSED":
+        sc = r["scope"]
+        L += [f"# Gatecheck record: {md(title)}", "",
+              f"**{VERDICT_TEXT['NOT_ASSESSED']}.** {REASON_TEXT['out-of-scope']}", "",
+              f"Checked {md(a.get('date', ''))} by {md(a.get('assessor', 'n/a'))} | source: {md(s.get('source', ''))}", ""]
+        if sc.get("what_it_is"):
+            L += ["## What it is", md(sc["what_it_is"], inline=False), ""]
+        L += ["## Why it is out of scope", md(sc.get("evidence"), inline=False), ""]
+        if sc.get("suggested_route"):
+            L += ["## Suggested review route", md(sc["suggested_route"], inline=False), ""]
+        if q.get("use_case") or q.get("requested_by"):
+            L += ["## Request context", f"- Requested by: {md(q.get('requested_by', ''))}; use case: {md(q.get('use_case', ''))}", ""]
+        L += ["---", f"Method: Gatecheck scope check ({md(r['tool'])}). {DISCLAIMER}", "", f"_{ATTRIBUTION}_"]
+        return "\n".join(L) + "\n"
     L.append(f"# Gatecheck decision record: {md(title)}")
     L.append("")
     L.append(f"**Verdict: {r['verdict']}** ({VERDICT_TEXT[r['verdict']]}). {REASON_TEXT.get(r['verdict_reason'], '')}")
@@ -522,7 +583,7 @@ color:var(--ink);margin:0;background:#fff}main{max-width:980px;margin:0 auto;pad
 h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:26px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line)}
 .meta{color:var(--muted);font-size:12.5px}.banner{display:flex;gap:18px;align-items:center;border-radius:10px;padding:16px 20px;margin:16px 0}
 .banner .v{font-size:26px;font-weight:800;letter-spacing:.5px}.banner .s{font-size:13px}
-.PASS{background:var(--pass-bg);color:var(--pass)}.CONDITIONAL{background:var(--cond-bg);color:var(--cond)}.FAIL{background:var(--fail-bg);color:var(--fail)}
+.NOT_ASSESSED{background:#f1f3f4;color:var(--ink)}.PASS{background:var(--pass-bg);color:var(--pass)}.CONDITIONAL{background:var(--cond-bg);color:var(--cond)}.FAIL{background:var(--fail-bg);color:var(--fail)}
 .banner .score{margin-left:auto;text-align:right}.banner .score b{font-size:28px}
 .plain{background:var(--soft);border-left:4px solid var(--ink);padding:12px 16px;border-radius:4px}
 .cards{display:grid;grid-template-columns:repeat(9,1fr);gap:6px;margin-top:8px}
@@ -563,6 +624,22 @@ def render_html(f, r):
          "<meta name='referrer' content='no-referrer'>"
          "<meta name='viewport' content='width=device-width,initial-scale=1'>"
          f"<title>Gatecheck: {esc(title)} - {v}</title><style>{CSS}</style></head><body><main>"]
+    if v == "NOT_ASSESSED":
+        sc = r["scope"]
+        H.append(f"<h1>Gatecheck record: {esc(title)}</h1>")
+        H.append(f"<div class='meta'>Checked {esc(a.get('date', ''))} by {esc(a.get('assessor', 'n/a'))} · source: {esc(s.get('source', ''))}</div>")
+        H.append(f"<div class='banner NOT_ASSESSED'><div><div class='v'>NOT ASSESSED</div><div class='s'><b>{esc(VERDICT_TEXT[v])}.</b> "
+                 f"{esc(REASON_TEXT['out-of-scope'])}</div></div></div>")
+        if sc.get("what_it_is"):
+            H.append(f"<h2>What it is</h2><p>{esc(sc['what_it_is'])}</p>")
+        H.append(f"<h2>Why it is out of scope</h2><p>{esc(sc.get('evidence'))}</p>")
+        if sc.get("suggested_route"):
+            H.append(f"<h2>Suggested review route</h2><p>{esc(sc['suggested_route'])}</p>")
+        if q.get("use_case") or q.get("requested_by"):
+            H.append(f"<h2>Request context</h2><p>Requested by {esc(q.get('requested_by'))}. Use case: {esc(q.get('use_case'))}</p>")
+        H.append(f"<div class='foot'>Method: Gatecheck scope check ({esc(r['tool'])}), {esc(r['scored_at'])}. "
+                 f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</div></main></body></html>")
+        return "".join(H)
     H.append(f"<h1>Gatecheck decision record: {esc(title)}</h1>")
     H.append(f"<div class='meta'>Assessed {esc(a.get('date', ''))} by {esc(a.get('assessor', 'n/a'))} · "
              f"{esc(r['archetype']['label'])} · source: {esc(s.get('source', ''))} · evidence level: {esc(a.get('evidence_level', 'n/a'))}</div>")

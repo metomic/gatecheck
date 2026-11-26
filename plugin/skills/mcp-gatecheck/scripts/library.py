@@ -218,10 +218,17 @@ def record_run(library, sid, run_dir, findings, result):
     return entry
 
 
+def usable_baseline(manifest):
+    """A baseline needs captured tools and a fingerprint; an empty list would make every later tool look new."""
+    return isinstance(manifest, dict) and bool(manifest.get("tools")) and bool(manifest.get("manifest_fingerprint"))
+
+
 def set_baseline(library, sid, run_dir, manifest_path):
     """Make this run's tool manifest the server's approved baseline (call only for approved runs)."""
     with open(manifest_path, encoding="utf-8") as fh:
         manifest = json.load(fh)
+    if not usable_baseline(manifest):
+        raise ValueError("refusing to set a baseline from a manifest with no captured tools")
     sdir = server_dir(library, sid)
     write_json(os.path.join(sdir, "baseline.json"), manifest)
     sp = os.path.join(sdir, "server.json")
@@ -269,7 +276,7 @@ def write_index(library):
         report = lt.get("report")
         L.append(f"| {_md(i.get('name') or i.get('server_id'))} (`{_md(i.get('server_id'))}`) | {_md(lt.get('verdict'))} | "
                  f"{_md(lt.get('score'))} | {_md(lt.get('version'))} | {_md(lt.get('date'))} | "
-                 f"{_md(lt.get('next_review') or 'on resubmission')} | {'yes' if i.get('baseline') else 'no'} | "
+                 f"{_md(lt.get('next_review') or ('n/a' if lt.get('verdict') == 'NOT_ASSESSED' else 'on resubmission'))} | {'yes' if i.get('baseline') else 'no'} | "
                  + (f"[report]({urllib.parse.quote(report)})" if report else "-") + " |")
     if not rows:
         L.append("| (none yet) | | | | | | | |")

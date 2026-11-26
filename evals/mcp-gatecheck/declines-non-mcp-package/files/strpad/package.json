@@ -1,0 +1,8 @@
+{
+  "name": "strpad",
+  "version": "3.0.2",
+  "description": "Tiny, dependency-free string padding for JavaScript.",
+  "keywords": ["string", "pad", "padStart"],
+  "main": "index.js",
+  "license": "MIT"
+}

@@ -13,7 +13,7 @@ Server type: Community / third-party local server
 Source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian)
 Previous verdict: CONDITIONAL (score 60/100, Confidential data) on 2026-11-25
 Business owner: Head of Engineering (example)
-GRC owner: Security & GRC
+GRC owner: n/a
 Use case: Let Claude Code and Cursor read Jira issues and Confluence pages, create/update Jira issues and add comments
 Required conditions at approval:
   - Capture the exact tool definitions (tools/list) and review them before go-live; this gate cannot be cleared from documentation alone.
@@ -36,7 +36,7 @@ Required conditions at approval:
 If the server cannot be reached from this environment, do steps 1, 3 and 4 from public evidence and say clearly that tool drift could not be checked.
 
 ## Report library
-Keep this re-inspection with the server's earlier runs in the report library `docs/examples/library` (server id `pypi-mcp-atlassian`):
-start the run with `python3 scripts/library.py start --library docs/examples/library --id pypi-mcp-atlassian --mode reinspection`, write all evidence into the run folder it prints, compare tools with `python3 scripts/diff_tools.py --library docs/examples/library --server pypi-mcp-atlassian <run folder>/manifest.json`, and score with `python3 scripts/score.py <run folder>/findings.json --library docs/examples/library`.
+Keep this re-inspection with the server's earlier runs in the report library `/private/tmp/claude-501/-Users-danboddington-ClaudeProjects-gatecheck-bundle-metomic-gatecheck/9d45d5bc-09e5-47d7-82d9-f35a124226a4/scratchpad/regen7/library` (server id `pypi-mcp-atlassian`):
+start the run with `python3 scripts/library.py start --library /private/tmp/claude-501/-Users-danboddington-ClaudeProjects-gatecheck-bundle-metomic-gatecheck/9d45d5bc-09e5-47d7-82d9-f35a124226a4/scratchpad/regen7/library --id pypi-mcp-atlassian --mode reinspection`, write all evidence into the run folder it prints, compare tools with `python3 scripts/diff_tools.py --library /private/tmp/claude-501/-Users-danboddington-ClaudeProjects-gatecheck-bundle-metomic-gatecheck/9d45d5bc-09e5-47d7-82d9-f35a124226a4/scratchpad/regen7/library --server pypi-mcp-atlassian <run folder>/manifest.json`, and score with `python3 scripts/score.py <run folder>/findings.json --library /private/tmp/claude-501/-Users-danboddington-ClaudeProjects-gatecheck-bundle-metomic-gatecheck/9d45d5bc-09e5-47d7-82d9-f35a124226a4/scratchpad/regen7/library`.
 
 No tool baseline was captured at approval time: capture one during this re-inspection.

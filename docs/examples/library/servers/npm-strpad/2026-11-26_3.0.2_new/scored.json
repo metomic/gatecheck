@@ -1,0 +1,78 @@
+{
+  "findings": {
+    "schema": "gatecheck/findings@1",
+    "server": {
+      "name": "DEMO: strpad (synthetic string-padding library)",
+      "version": "3.0.2",
+      "source_type": "npm",
+      "source": "npm: strpad@3.0.2 (synthetic test fixture, evals/mcp-gatecheck/declines-non-mcp-package)",
+      "archetype": "community-local"
+    },
+    "request": {
+      "requested_by": "Data team (example)",
+      "use_case": "Connect strpad to Claude for a reporting script",
+      "clients": [
+        "Claude Code"
+      ],
+      "data_tier": "internal"
+    },
+    "assessment": {
+      "assessor": "Gatecheck demo run",
+      "date": "2026-11-26",
+      "mode": "new",
+      "evidence_level": "desk+source",
+      "note": "Example scope check on a synthetic package."
+    },
+    "scope": {
+      "status": "out-of-scope",
+      "presented_as_mcp": false,
+      "evidence": "scan_source.py reports looks_like_mcp: none (no MCP SDK dependency or import, no protocol handling, no tool registrations). The README and package.json describe a string-padding function and never mention MCP, and there is no MCP Registry entry. Nothing in the request or the package presents it as an MCP server.",
+      "what_it_is": "A small JavaScript library that pads strings (for example '7' to '007'). It is called from code; it is not something an AI agent connects to.",
+      "suggested_route": "Review it as an ordinary open-source dependency of the reporting script. If the team wants Claude to reach a system, ask which MCP server they mean and gatecheck that."
+    }
+  },
+  "result": {
+    "tool": "gatecheck/1.0.7",
+    "rubric_version": "1.0.0",
+    "scored_at": "2026-11-26T09:42:56+00:00",
+    "verdict": "NOT_ASSESSED",
+    "verdict_reason": "out-of-scope",
+    "scope": {
+      "evidence": "scan_source.py reports looks_like_mcp: none (no MCP SDK dependency or import, no protocol handling, no tool registrations). The README and package.json describe a string-padding function and never mention MCP, and there is no MCP Registry entry. Nothing in the request or the package presents it as an MCP server.",
+      "what_it_is": "A small JavaScript library that pads strings (for example '7' to '007'). It is called from code; it is not something an AI agent connects to.",
+      "suggested_route": "Review it as an ordinary open-source dependency of the reporting script. If the team wants Claude to reach a system, ask which MCP server they mean and gatecheck that."
+    },
+    "capped_because": [],
+    "score": null,
+    "unknown_share": null,
+    "tier": {
+      "key": "internal",
+      "label": "Internal",
+      "pass": 75,
+      "conditional": 55,
+      "base_review_months": 12
+    },
+    "archetype": {
+      "key": "community-local",
+      "label": "Community / third-party local server",
+      "self_operated": true
+    },
+    "gates": [],
+    "tripped_gates": [],
+    "unknown_gates": [],
+    "areas": [],
+    "criteria": [],
+    "conditions": [],
+    "vendor_questions": [],
+    "risky_capabilities": [],
+    "review": {
+      "months": null,
+      "next_review": null,
+      "reasons": [
+        "Not an MCP server: no Gatecheck re-inspection is scheduled."
+      ],
+      "event_triggers": []
+    },
+    "warnings": []
+  }
+}

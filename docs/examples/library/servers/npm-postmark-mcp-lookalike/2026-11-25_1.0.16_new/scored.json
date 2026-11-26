@@ -203,9 +203,9 @@
     ]
   },
   "result": {
-    "tool": "gatecheck/1.0.6",
+    "tool": "gatecheck/1.0.7",
     "rubric_version": "1.0.0",
-    "scored_at": "2026-11-25T18:21:45+00:00",
+    "scored_at": "2026-11-26T09:42:56+00:00",
     "verdict": "FAIL",
     "verdict_reason": "blocked",
     "capped_because": [],
