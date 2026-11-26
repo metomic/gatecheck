@@ -15,14 +15,14 @@
     "next_review": null,
     "run": "servers/npm-postmark-mcp-lookalike/2026-11-25_1.0.16_new",
     "report": "servers/npm-postmark-mcp-lookalike/2026-11-25_1.0.16_new/report.html",
-    "gatecheck_version": "1.0.10",
+    "gatecheck_version": "1.0.11",
     "rubric_version": "1.0.0",
     "produced_from": {
       "install": "local-folder",
       "path": "~/gatecheck/plugin/skills/mcp-gatecheck",
-      "commit": "5b1a49e7b767b1e2cfa404b15af111fd560782d1",
+      "commit": "fb1edef730cb3e55993351d08d8cf923380f4979",
       "modified": false,
-      "fingerprint": "sha256:40dbf1eb2a78069c"
+      "fingerprint": "sha256:e8c6514c7f5ea90b"
     }
   }
 }
