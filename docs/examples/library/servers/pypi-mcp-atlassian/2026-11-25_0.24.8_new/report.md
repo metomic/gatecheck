@@ -5,14 +5,14 @@ Score **60/100**. Data classification: **Confidential**: PASS needs 80+, CONDITI
 Not a full PASS because: score 60 is below the PASS threshold of 80 for Confidential data; hard-fail gate(s) could not be checked: GATE-E; 7 required condition(s) outstanding.
 Next re-inspection: **2027-02-25** (3 months).
 
-Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source (live tool manifest not captured) | server type: Community / third-party local server | source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian) | produced by Gatecheck v1.0.11, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit caeb0f1)
+Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source (live tool manifest not captured) | server type: Community / third-party local server | source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian) | produced by Gatecheck v1.0.12, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 220db21)
 
-_Note: Example assessment as of 25 Nov 2026; the project may have changed since._
+_Note: Example assessment as of 25 Nov 2026 (advisory facts corrected 26 Nov 2026); the project may have changed since._
 
 ## Summary
 **Usable with conditions, but Atlassian's own Rovo MCP Server is the better choice for confidential Jira/Confluence data.**
 
-This is a popular open-source connector written by an individual developer, not by Atlassian. It would let the AI read and change Jira and Confluence using each engineer's own login token. It is actively maintained and fixed a burst of serious security bugs in October 2026, and the current version has no known open vulnerabilities. It can be locked down to only the tools you need.
+This is a popular open-source connector written by an individual developer, not by Atlassian. It would let the AI read and change Jira and Confluence using each engineer's own login token. It is actively maintained and fixed 71 security issues this year, five of them critical, mostly in two bursts in July and November 2026; the current version has no known open vulnerabilities. It can be locked down to only the tools you need.
 
 The risks: each engineer stores a powerful token on their laptop; tickets written by customers could carry hidden instructions to the AI; and it includes delete tools. Atlassian now offers an official hosted server with OAuth sign-in, admin controls and audit logs, which removes most of these concerns.
 
@@ -34,7 +34,7 @@ The risks: each engineer stores a powerful token on their laptop; tickets writte
 
 | Gate | Check | Result | Evidence |
 |---|---|---|---|
-| GATE-G | Impersonation or known-malicious publisher | ✔ Clear | PyPI author 'sooperset' matches the GitHub owner sooperset/mcp-atlassian (6.1k stars, 1.4k forks); no malware (MAL-) advisory. Community project, not presented as official Atlassian. |
+| GATE-G | Impersonation or known-malicious publisher | ✔ Clear | PyPI author 'sooperset' matches the GitHub owner sooperset/mcp-atlassian (6.2k stars, 1.5k forks); no malware (MAL-) advisory. Community project, not presented as official Atlassian. |
 | GATE-A1 | Unauthenticated access to non-public data or actions | ✔ Clear | Requested deployment is local stdio. Note: HTTP transports default to binding 0.0.0.0 (src/mcp_atlassian/servers/main.py:70); a Critical auth bypass in HTTP transport (CVE-2026-77244) was fixed in 0.22.0. |
 | GATE-A2 | Credential anti-pattern that cannot be configured away | ✔ Clear | Uses the user's own Atlassian API token/PAT or OAuth 2.0 (3LO); no admin credential required; multi-user HTTP mode replaces server credentials with per-request user tokens (docs/http-transport.mdx). |
 | GATE-T | Unrestricted code or command execution | ✔ Clear | No shell/code execution tools; tools wrap Jira/Confluence REST APIs. Past path-traversal-to-RCE (CVE-2026-77271) fixed in 0.22.0. |
@@ -42,7 +42,7 @@ The risks: each engineer stores a powerful token on their laptop; tickets writte
 | GATE-C | Malicious or concealed code | ✔ Clear | Readable Python sdist; no install hooks or obfuscation found by scan_source.py; uv.lock present. |
 | GATE-H | Unaccountable operator handling sensitive data | ✔ Clear | Self-operated (runs on each engineer's machine); no third-party operator in the data path. |
 | GATE-EG | Undisclosed exfiltration | ✔ Clear | Outbound hosts in code are Atlassian (api.atlassian.com, auth.atlassian.com, *.atlassian.net) or the configured instance; no telemetry SDKs found. |
-| GATE-K | Unpatched high/critical vulnerability | ✔ Clear | 16 OSV/PYSEC advisories published 1 Oct 2026 (incl. Critical auth bypass, High path traversal/RCE, SSRF) are fixed (e.g. 0.22.0); PyPI lists no vulnerabilities for 0.24.8. |
+| GATE-K | Unpatched high/critical vulnerability | ✔ Clear | 71 GitHub security advisories published in 2026 (5 Critical, 27 High, 33 Medium, 6 Low): 2 in February; 33 on 10 Jul, fixed in 0.22.0, incl. a CVSS 10.0 authentication bypass, path traversal/RCE and SSRF; 1 Critical (CVSS 10.0) in August, fixed in 0.23.1; 35 between 8 and 23 Nov, fixed in 0.24.1 to 0.24.8, incl. a Critical 9.6. OSV and PyPI list no vulnerabilities for 0.24.8. |
 
 ## Conditions of approval
 
@@ -74,7 +74,7 @@ Further hardening (optional):
 ## Key risks
 - Long-lived personal API tokens stored in plaintext client configs on ~40 laptops
 - Prompt injection via customer-written ticket content, with write tools available
-- 16 advisories in 2026, including a Critical auth bypass (fixed in 0.22.0): pinning and patch tracking are essential
+- 71 advisories in 2026, including two CVSS 10.0 authentication flaws (fixed in 0.22.0 and 0.23.1): pinning and patch tracking are essential
 - Live tool definitions not yet captured, so the poisoning gate is unverified
 
 ## Strengths
@@ -105,8 +105,8 @@ Tool definitions were not captured. Gate E and drift monitoring depend on captur
 | ID | Criterion | Weight | Rating | Evidence |
 |---|---|---|---|---|
 | GOV-1 | Publisher identity | 5 | partial | Identifiable, popular individual maintainer with linked repo; no package provenance or verified org; not Atlassian. |
-| GOV-2 | Maintenance & accountability | 4 | partial | Very active (0.24.8 released 23 Nov 2026, 92 releases) but contributor count unverified here; single named PyPI author; 191 open issues. |
-| GOV-3 | Security disclosure process | 3 | strong | SECURITY.md: private GitHub reporting, 72h acknowledgement, 30-day patch target; 16 advisories published with fixes. |
+| GOV-2 | Maintenance & accountability | 4 | partial | Very active (0.24.8 released 23 Nov 2026, 92 releases, about 198 contributors) but a single named maintainer and PyPI author; 137 open issues. |
+| GOV-3 | Security disclosure process | 3 | strong | SECURITY.md: private GitHub reporting, 72h acknowledgement, 30-day patch target; 71 advisories published with fixes in 2026. |
 | AUT-1 | Authentication model | 6 | partial | Per-user API token (Cloud) or PAT (DC) in local env; OAuth 2.0 3LO supported but documented as 'advanced'. |
 | AUT-2 | Least privilege | 5 | partial | Classic API tokens carry the user's full Jira/Confluence permissions; OAuth scopes can be narrowed (read:jira-work etc.). |
 | AUT-3 | Credential handling | 4 | partial | Tokens sit in each MCP client's config/env in plaintext; earlier OAuth token-storage permission flaws (PYSEC-2026-4082/4094) fixed. |
@@ -117,7 +117,7 @@ Tool definitions were not captured. Gate E and drift monitoring depend on captur
 | EXP-2 | Lethal trifecta inside the server | 7 | partial | Private data + untrusted content present; outbound reach limited to writing into Jira/Confluence (external if service-desk/public spaces are in scope). |
 | COD-1 | Source & build integrity | 4 | partial | Open source (MIT); no PyPI provenance/trusted-publishing attestation; package metadata lacks project URLs and licence. |
 | COD-2 | Dependency & install hygiene | 4 | partial | uv.lock present, no install hooks; ~30 direct dependencies. |
-| COD-3 | Code risk patterns | 4 | partial | Operator option to disable TLS verification (scoped to configured origin, utils/ssl.py); HTTP default bind 0.0.0.0; SSRF allow-list and DNS-rebinding protections present after Oct 2026 fixes. |
+| COD-3 | Code risk patterns | 4 | partial | Operator option to disable TLS verification (scoped to configured origin, utils/ssl.py); HTTP default bind 0.0.0.0; SSRF allow-list and DNS-rebinding protections added in July 2026 (0.22.0) and hardened again in November 2026 (0.24.1). |
 | HST-1 | Operator accountability & assurance | 5 | na | Self-operated. |
 | HST-2 | Data location, retention & use | 5 | partial | No server-side storage beyond optional OAuth token cache on disk; ticket content flows to the AI client's model provider per the client's terms. |
 | EGR-1 | Network destinations documented | 4 | strong | Destinations limited to Atlassian endpoints and the configured site; MCP_ALLOWED_URL_DOMAINS controls request-supplied hosts. |
@@ -125,12 +125,13 @@ Tool definitions were not captured. Gate E and drift monitoring depend on captur
 | CHG-1 | Version pinning & release discipline | 3 | strong | Semantic versions on PyPI and container tags; exact version pinnable (uvx mcp-atlassian==0.24.8). |
 | CHG-2 | Tool-definition baseline & drift | 3 | unknown | Tool manifest not captured in this run. |
 | CHG-3 | Auditability | 2 | partial | Client-side logs only; Atlassian Cloud audit log records API actions under the user's identity. |
-| KNV-1 | Server advisories | 5 | partial | No advisories affect 0.24.8, but 16 advisories in 2026 incl. Critical and several incomplete fixes indicate an evolving security posture. |
+| KNV-1 | Server advisories | 5 | partial | No advisories affect 0.24.8, but 71 advisories in 2026 (5 Critical), several of them follow-ups to incomplete earlier fixes, indicate an evolving security posture. |
 | KNV-2 | Dependency advisories | 3 | unknown | Dependency-tree advisory lookup unavailable from this environment. |
 
 ## Evidence
 - [PyPI: mcp-atlassian](https://pypi.org/project/mcp-atlassian/)
 - [GitHub: sooperset/mcp-atlassian](https://github.com/sooperset/mcp-atlassian)
+- [GitHub security advisories: sooperset/mcp-atlassian (71 in 2026)](https://github.com/sooperset/mcp-atlassian/security/advisories)
 - [OSV advisories for mcp-atlassian](https://osv.dev/list?q=mcp-atlassian&ecosystem=PyPI)
 - [OSV PYSEC-2026-4103 (CVE-2026-77244, auth bypass, fixed 0.22.0)](https://osv.dev/vulnerability/PYSEC-2026-4103)
 - [Atlassian Rovo MCP Server (official)](https://github.com/atlassian/atlassian-mcp-server)
@@ -143,6 +144,6 @@ Tool definitions were not captured. Gate E and drift monitoring depend on captur
 - Systems/data: Jira Cloud, Confluence Cloud; write access needed: True
 
 ---
-Method: GATECHECK rubric. Produced by Gatecheck v1.0.11, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit caeb0f1, files sha256:e8c6514c7f5ea90b). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
+Method: GATECHECK rubric. Produced by Gatecheck v1.0.12, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 220db21, files sha256:c1d700672f3f066d). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
 
 _Generated with Gatecheck for MCP, a free open-source skill from Metomic (metomic.io/gatecheck)._
