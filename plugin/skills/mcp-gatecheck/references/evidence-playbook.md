@@ -53,6 +53,7 @@ Contents: [Safe handling](#safe-handling) · [By archetype](#by-archetype) · [R
 - `scorecard.score` comes from OpenSSF Scorecard (0–10). Weak `Code-Review`, `Branch-Protection`, `Dangerous-Workflow`, `Token-Permissions` or `Pinned-Dependencies` checks lower COD-1 and COD-2.
   - Many repositories aren't in OpenSSF Scorecard's scanned set. 'Not scored' is neutral, not a weakness; rate COD-1 and COD-2 from other evidence.
 - `registry.exact_matches[].namespace_verification` tells you how the publisher was verified. "Domain" means the publisher proved control of the domain. "github-account" only proves control of that GitHub account.
+- **Counting advisories:** use `github.advisories` (every published GitHub advisory, by year, month and severity, with `complete` saying whether the list is whole) and `osv.historical_count`, not the sample listed in `published_advisories`. OSV's `published` date is when the record entered OSV, often weeks after the project disclosed it; quote GitHub's dates. Many advisories, or follow-ups to "incomplete fixes", are worth a line in KNV-1 even when nothing affects the version you will deploy.
 - `hints` are suggestions. Confirm them before you rate.
 
 **scan_source.py**

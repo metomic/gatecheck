@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.12 (2026-11-26)
+- **Corrected the mcp-atlassian example.**
+  - It said 16 advisories "published 1 Oct 2026". In fact the project published 71 GitHub security advisories in 2026 (5 Critical, 27 High, 33 Medium, 6 Low). 33 were published on 10 July (fixed in 0.22.0), 1 in August (fixed in 0.23.1) and 35 between 8 and 23 November (fixed in 0.24.1 to 0.24.8).
+  - 1 October was when OSV imported the records, not when they were published.
+  - The verdict is unchanged (CONDITIONAL): nothing affects 0.24.8.
+  - Stars, forks, open issues, contributors and the recommended Rovo endpoint (v2) are refreshed.
+- **`collect_signals.py` no longer under-reports advisory history.** It fetched only the first 30 GitHub advisories and kept only the first 25 OSV records, with no total. That makes a partial list easy to miscount, and it is how the example went wrong.
+  - It now pages through every published GitHub advisory and follows OSV's page tokens.
+  - It reports totals by year, month and severity, with a `complete` flag.
+  - It notes that OSV dates are import dates, and flags capped contributor counts.
+  - GOV-3 and KNV-1 hints now include the advisory history. The evidence playbook says how to count and date advisories.
+- **Threat guide, re-checked against every source:**
+  - mcp-remote's download figure is attributed to the roundup that reported it.
+  - The 2026-07-28 spec's issuer rule is stated precisely.
+  - GitHub's lockdown mode is limited to public repositories and is best-effort.
+  - The Git server fix is dated December 2025, since OSV gives two versions.
+  - Shai-Hulud is dated August 2026.
+  - The 2.3% statistic is of 5,095 hostnames.
+  - Koi Security's figure is sourced via the Cloud Security Alliance.
+- 4 new tests (115 in total, 5 of them opt-in live tests).
+
 ## 1.0.11 (2026-11-26)
 - Wording: rubric.md and the TOL-2 vendor question in `rubric.json` no longer cite Anthropic's connector directory review criteria. The annotation guidance (a `title` plus `readOnlyHint` or `destructiveHint` on every tool) stays, as Gatecheck's own bar. Scoring is unchanged.
 - CHANGELOG: the 1.0.5 entry now says "standalone" rather than "independent", matching the README.

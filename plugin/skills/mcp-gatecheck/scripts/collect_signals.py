@@ -221,6 +221,9 @@ def osv_fixed(v, name):
     return fixed
 
 
+OSV_PAGES = 20
+
+
 def osv_signals(name, ecosystem, version):
     out = {"ecosystem": ecosystem, "package": name, "version": version}
     if not name or not ecosystem:
@@ -235,10 +238,24 @@ def osv_signals(name, ecosystem, version):
                                  "severity": osv_severity(v), "fixed_in": osv_fixed(v, name),
                                  "published": v.get("published")} for v in affecting]
     out["malware"] = [v["id"] for v in affecting if str(v.get("id", "")).startswith("MAL-")]
-    st, allres = http_json("https://api.osv.dev/v1/query", "POST", {"package": {"name": name, "ecosystem": ecosystem}})
-    if st == 200 and isinstance(allres, dict):
-        hist = allres.get("vulns") or []
+    hist, token, complete = [], None, True
+    for _ in range(OSV_PAGES):  # OSV pages large result sets: follow next_page_token so the count is complete
+        q = {"package": {"name": name, "ecosystem": ecosystem}, **({"page_token": token} if token else {})}
+        st, allres = http_json("https://api.osv.dev/v1/query", "POST", q)
+        if st != 200 or not isinstance(allres, dict) or "_error" in allres:
+            complete = False
+            break
+        hist += allres.get("vulns") or []
+        token = allres.get("next_page_token")
+        if not token:
+            break
+    else:
+        complete = False
+    if hist or complete:
         out["historical_count"] = len(hist)
+        out["historical_complete"] = complete
+        out["historical_note"] = ("OSV 'published' is when the record entered OSV (often an import from GitHub or "
+                                  "PyPA), not necessarily when the project disclosed it: use GitHub advisory dates.")
         out["historical"] = [{"id": v.get("id"), "aliases": v.get("aliases"), "severity": osv_severity(v),
                               "published": v.get("published"), "fixed_in": osv_fixed(v, name)} for v in hist[:25]]
         out["malware"] = sorted(set(out["malware"]) | {v["id"] for v in hist if str(v.get("id", "")).startswith("MAL-")})
@@ -276,6 +293,30 @@ def dependency_vulns(system, name, version, limit=800):
 
 
 # ----------------------------------------------------------------------------- GitHub
+ADVISORY_PAGES = 10   # up to 1,000 published advisories
+ADVISORY_LIST = 30    # newest advisories listed in full; counts always cover all of them
+
+
+def advisory_summary(advs, complete=True):
+    """Counts over ALL of a repository's published GitHub security advisories, by year and severity.
+    Use these counts (and GitHub's published dates) rather than counting the listed sample."""
+    by_year, by_sev, by_month = {}, {}, {}
+    for a in advs:
+        pub = str(a.get("published_at") or "")
+        y, sev = pub[:4] or "unknown", str(a.get("severity") or "unknown")
+        by_year[y] = by_year.get(y, 0) + 1
+        by_sev[sev] = by_sev.get(sev, 0) + 1
+        if pub[:7]:
+            by_month[pub[:7]] = by_month.get(pub[:7], 0) + 1
+    last_year = sum(1 for a in advs if (age_days(a.get("published_at")) or 10**6) <= 365)
+    return {"total": len(advs), "complete": complete, "last_365_days": last_year,
+            "by_year": dict(sorted(by_year.items())), "by_severity": by_sev,
+            "by_month": dict(sorted(by_month.items())),
+            "listed": min(len(advs), ADVISORY_LIST),
+            "note": "Counts cover every published advisory" + ("" if complete else " fetched (the list may be incomplete)")
+                    + "; dates are GitHub's publication dates."}
+
+
 def github_signals(repo, token=None):
     out = {"repo": repo}
     hdr = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
@@ -304,6 +345,8 @@ def github_signals(repo, token=None):
     if st == 200 and isinstance(con, list):
         total = sum(c.get("contributions", 0) for c in con) or 1
         out["contributors"] = len(con)
+        if len(con) >= 100:
+            out["contributors_capped"] = True  # the first page only: at least this many
         out["top_contributor_share"] = round(con[0].get("contributions", 0) / total, 2) if con else None
     sec = False
     for path in ("SECURITY.md", ".github/SECURITY.md", "docs/SECURITY.md"):
@@ -312,10 +355,25 @@ def github_signals(repo, token=None):
             sec = path
             break
     out["security_policy"] = sec
-    st, adv = http_json(f"{base}/security-advisories?per_page=30&state=published", headers=hdr)
-    if st == 200 and isinstance(adv, list):
+    advs, complete = [], True
+    for page in range(1, ADVISORY_PAGES + 1):  # page through ALL published advisories: a partial list gets miscounted
+        st, adv = http_json(f"{base}/security-advisories?per_page=100&state=published&page={page}", headers=hdr)
+        if st != 200 or not isinstance(adv, list):
+            complete = False
+            break
+        advs += adv
+        if len(adv) < 100:
+            break
+    else:
+        complete = False
+    if advs or complete:
+        out["advisories"] = advisory_summary(advs, complete)
+        newest = sorted(advs, key=lambda a: str(a.get("published_at") or ""), reverse=True)
         out["published_advisories"] = [{"ghsa": a.get("ghsa_id"), "cve": a.get("cve_id"), "severity": a.get("severity"),
-                                        "published": a.get("published_at"), "summary": a.get("summary")} for a in adv]
+                                        "published": a.get("published_at"), "summary": a.get("summary"),
+                                        "patched": sorted({str(v.get("patched_versions")) for v in a.get("vulnerabilities") or []
+                                                           if v.get("patched_versions")})}
+                                       for a in newest[:ADVISORY_LIST]]
     if out.get("owner_type") == "Organization":
         st, org = http_json(f"https://api.github.com/orgs/{repo.split('/')[0]}", headers=hdr)
         if st == 200 and isinstance(org, dict):
@@ -387,6 +445,9 @@ def hints(sig):
             h["GOV-2"] = f"weak: no activity for {d} days"
     if "security_policy" in gh:
         h["GOV-3"] = "strong: security policy at " + gh["security_policy"] if gh["security_policy"] else "weak/partial: no SECURITY.md found"
+        adv = gh.get("advisories") or {}
+        if adv.get("total"):
+            h["GOV-3"] += f"; {adv['total']} published GitHub advisories (by year: {adv['by_year']})"
     if "provenance" in pkg:
         h["COD-1"] = ("strong: registry provenance/attestation present" if pkg["provenance"]
                       else "partial at best: no registry provenance linking package to source")
@@ -404,6 +465,10 @@ def hints(sig):
                 f"; fixed in {fixed} (pin to fixed version, rate partial)" if fixed else "; NO FIX listed (GATE-K candidate)")
         else:
             h["KNV-1"] = f"partial: {len(osv['affecting_version'])} lower-severity advisories"
+    adv = gh.get("advisories") or {}
+    if adv.get("last_365_days", 0) >= 5:
+        h["KNV-1"] = (h.get("KNV-1", "check") + f"; history: {adv['last_365_days']} GitHub advisories in the last 12 months "
+                      f"(severity {adv['by_severity']}): look for incomplete fixes and how fast they shipped")
     dv = sig.get("dependencies") or {}
     if "vulnerable_dependencies" in dv:
         h["KNV-2"] = ("strong: no advisories in resolved dependencies" if not dv["vulnerable_dependencies"]
