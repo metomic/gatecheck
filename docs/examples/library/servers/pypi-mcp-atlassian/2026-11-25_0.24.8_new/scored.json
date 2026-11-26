@@ -247,11 +247,11 @@
     "produced_from": {
       "install": "local-folder",
       "path": "~/gatecheck/plugin/skills/mcp-gatecheck",
-      "commit": "fb1edef730cb3e55993351d08d8cf923380f4979",
+      "commit": "caeb0f1691ed7eab969f7d418917b53f40d7b38b",
       "modified": false,
       "fingerprint": "sha256:e8c6514c7f5ea90b"
     },
-    "scored_at": "2026-11-26T10:54:57+00:00",
+    "scored_at": "2026-11-26T11:25:23+00:00",
     "verdict": "CONDITIONAL",
     "verdict_reason": "conditions-required",
     "capped_because": [

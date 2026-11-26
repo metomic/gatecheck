@@ -5,7 +5,7 @@ Score **60/100**. Data classification: **Confidential**: PASS needs 80+, CONDITI
 Not a full PASS because: score 60 is below the PASS threshold of 80 for Confidential data; hard-fail gate(s) could not be checked: GATE-E; 7 required condition(s) outstanding.
 Next re-inspection: **2027-02-25** (3 months).
 
-Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source (live tool manifest not captured) | server type: Community / third-party local server | source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian) | produced by Gatecheck v1.0.11, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit fb1edef)
+Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source (live tool manifest not captured) | server type: Community / third-party local server | source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian) | produced by Gatecheck v1.0.11, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit caeb0f1)
 
 _Note: Example assessment as of 25 Nov 2026; the project may have changed since._
 
@@ -143,6 +143,6 @@ Tool definitions were not captured. Gate E and drift monitoring depend on captur
 - Systems/data: Jira Cloud, Confluence Cloud; write access needed: True
 
 ---
-Method: GATECHECK rubric. Produced by Gatecheck v1.0.11, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit fb1edef, files sha256:e8c6514c7f5ea90b). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
+Method: GATECHECK rubric. Produced by Gatecheck v1.0.11, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit caeb0f1, files sha256:e8c6514c7f5ea90b). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
 
 _Generated with Gatecheck for MCP, a free open-source skill from Metomic (metomic.io/gatecheck)._

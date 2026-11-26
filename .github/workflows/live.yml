@@ -1,0 +1,44 @@
+name: live checks
+
+# Weekly run of tests/test_live.py against the real public services the scripts query
+# (OSV, npm, PyPI, GitHub, OpenSSF Scorecard, MCP Registry). A failure usually means a service
+# changed how it responds. A failure opens (or comments on) an issue so it isn't missed.
+on:
+  schedule:
+    - cron: "30 6 * * 1"  # Mondays 06:30 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    container: python:3.13-slim
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Live tests
+        env:
+          GATECHECK_LIVE: "1"
+        run: python -m unittest discover -s tests -p "test_live.py" -v
+
+  report-failure:
+    needs: live
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Weekly live checks failed"
+          n=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
+          body="The weekly live checks failed: $RUN_URL. A public service the scripts query (OSV, npm, PyPI, GitHub, OpenSSF Scorecard or the MCP Registry) may have changed. Read the failing test, fix the script or the test, and close this issue."
+          if [ -n "$n" ]; then gh issue comment "$n" --body "Failed again: $RUN_URL"; else gh issue create --title "$title" --body "$body"; fi

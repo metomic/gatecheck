@@ -1,0 +1,38 @@
+name: quarterly content review
+
+# Opens a checklist issue on the first day of each quarter. The scripts are tested weekly, but the
+# reference content (threat guide, statistics, MCP spec details, examples) can only be kept current
+# by a person re-checking it.
+on:
+  schedule:
+    - cron: "0 9 1 1,4,7,10 *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  open-issue:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open the review issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          quarter="$(date -u +%Y)-Q$(( ($(date -u +%-m) - 1) / 3 + 1 ))"
+          gh issue create --title "Quarterly content review ($quarter)" --body "$(cat <<'BODY'
+          Re-check the content that goes stale. Each item: open the source, fix what changed, note the date.
+
+          - [ ] **Threat guide** (`plugin/skills/mcp-gatecheck/references/threat-guide.md`): every incident, statistic, CVE and vendor feature against its source; add notable new MCP incidents; update the "as of" date.
+          - [ ] **MCP specification**: any new spec version or authorization change since the last review (rubric criteria, threat guide, `snapshot_tools.py` protocol versions).
+          - [ ] **OWASP MCP Top 10 and other frameworks** in `references/frameworks.md`.
+          - [ ] **Examples** in `docs/examples/`: re-check the facts in the mcp-atlassian example (advisories, versions, official alternative) and regenerate the reports and screenshots.
+          - [ ] **Statistics used outside the repo** (landing page, articles): re-check the figures and sources.
+          - [ ] **Python versions**: drop end-of-life versions from CI and the README; add new ones.
+          - [ ] **Open issues** from the weekly live checks and Dependabot.
+          - [ ] Release if anything under `plugin/` changed (CHANGELOG, version, release with zip).
+          BODY
+          )"
