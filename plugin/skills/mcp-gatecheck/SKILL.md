@@ -4,7 +4,7 @@ description: Security and GRC inspection of MCP (Model Context Protocol) servers
 license: Apache-2.0
 metadata:
   author: Metomic
-  version: 1.0.9
+  version: 1.0.10
   homepage: https://metomic.io/gatecheck
 ---
 
@@ -135,7 +135,7 @@ The output fingerprints every tool, which gives you the drift baseline. It also 
 
 ### Step 5: Assess gates first, then criteria
 
-Read `references/rubric.md`. It defines the nine gates and 22 criteria with what counts as strong, partial and weak. Work in this order:
+Read `references/rubric.md`. It defines the nine gates and 23 criteria with what counts as strong, partial and weak. Work in this order:
 
 1. **Gates.** For each gate, set `clear`, `tripped` or `unknown`, with evidence. A tripped gate means FAIL, so check those facts carefully and quote the evidence.
 2. **Criteria.** Rate each one `strong`, `partial`, `weak`, `unknown` or `na`, with one line of evidence. Add a specific `condition` wherever you can name the exact control (e.g. "set `X-MCP-Readonly: true` and toolsets `repos,issues`"), rather than relying on the generic text.

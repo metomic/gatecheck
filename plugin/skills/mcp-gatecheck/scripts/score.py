@@ -405,7 +405,7 @@ REASON_TEXT = {
     "below-threshold": "The score is below the minimum for this data classification.",
     "insufficient-evidence": "Too much could not be verified; resubmit with the answers to the questions below.",
     "meets-threshold": "Meets the bar for this data classification with no outstanding required controls.",
-    "conditions-required": "Acceptable only once the required conditions are in place.",
+    "conditions-required": "",  # the recommendation already says this
     "out-of-scope": ("Gatecheck assesses MCP servers only. This record makes no statement about whether the software "
                      "is safe to use, and it is not an approval."),
 }
@@ -471,11 +471,12 @@ def render_md(f, r):
         return "\n".join(L) + "\n"
     L.append(f"# Gatecheck decision record: {md(title)}")
     L.append("")
-    L.append(f"**Verdict: {r['verdict']}** ({VERDICT_TEXT[r['verdict']]}). {REASON_TEXT.get(r['verdict_reason'], '')}")
+    L.append(f"**Verdict: {r['verdict']}** ({VERDICT_TEXT[r['verdict']]}). {REASON_TEXT.get(r['verdict_reason'], '')}".rstrip())
     if r["verdict_reason"] == "blocked":
         L.append(f"Blocked by hard-fail gate(s): **{md(', '.join(r['tripped_gates']))}**. Scoring is not meaningful once a gate trips.")
-    L.append(f"Score **{r['score']}/100** against PASS {r['tier']['pass']} / CONDITIONAL {r['tier']['conditional']} "
-             f"for **{md(r['tier']['label'])}** data. Unverified evidence: {r['unknown_share']}% of points.")
+    L.append(f"Score **{r['score']}/100**. Data classification: **{md(r['tier']['label'])}**: PASS needs "
+             f"{r['tier']['pass']}+, CONDITIONAL needs {r['tier']['conditional']}+. "
+             f"Unverified evidence: {r['unknown_share']}% of points.")
     if r["capped_because"]:
         L.append("Not a full PASS because: " + md("; ".join(r["capped_because"])) + ".")
     if r["review"]["next_review"]:
@@ -488,7 +489,7 @@ def render_md(f, r):
         L.append(f"_Note: {md(a['note'])}_")
     L.append("")
     if sm.get("headline") or sm.get("plain_english"):
-        L.append("## In plain English")
+        L.append("## Summary")
         if sm.get("headline"):
             L.append(f"**{md(sm['headline'])}**")
             L.append("")
@@ -675,10 +676,11 @@ def render_html(f, r):
              f"{esc(REASON_TEXT.get(r['verdict_reason'], ''))}</div>{capped}<div class='s'>{nxt}</div></div>"
              + (f"<div class='score'><b>BLOCKED</b><div class='s'>Hard-fail gate(s): {esc(', '.join(r['tripped_gates']))}</div>"
                 if r["verdict_reason"] == "blocked" else f"<div class='score'><b>{r['score']}</b>/100")
-             + f"<div class='s'>{esc(r['tier']['label'])} data: PASS ≥ {r['tier']['pass']}, "
-             f"CONDITIONAL ≥ {r['tier']['conditional']}</div><div class='s'>Unverified: {r['unknown_share']}% of points</div></div></div>")
+             + f"<div class='s'>Data classification: {esc(r['tier']['label'])}</div>"
+             f"<div class='s'>PASS needs {r['tier']['pass']}+, CONDITIONAL needs {r['tier']['conditional']}+</div>"
+             f"<div class='s'>Unverified: {r['unknown_share']}% of points</div></div></div>")
     if sm.get("headline") or sm.get("plain_english"):
-        H.append("<h2>In plain English</h2><div class='plain'>")
+        H.append("<h2>Summary</h2><div class='plain'>")
         if sm.get("headline"):
             H.append(f"<p><b>{esc(sm['headline'])}</b></p>")
         if sm.get("plain_english"):

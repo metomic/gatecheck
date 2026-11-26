@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.10 (2026-11-26)
+- **Tidier decision record.**
+  - "In plain English" is now "Summary".
+  - The verdict banner keeps the recommendation and drops the repeated "Acceptable only once the required conditions are in place." FAIL records still give their reason.
+  - The score box says "Data classification: Confidential. PASS needs 80+, CONDITIONAL needs 60+" instead of "Confidential data: PASS ≥ 80, CONDITIONAL ≥ 60".
+  - The prompt edition uses the same section name.
+- **Criteria count corrected to 23.** README, SKILL.md, rubric.md and GATECHECK.md said 22. Scoring is unchanged. A new test checks that the stated count, the weights (100) and every criterion ID match `rubric.json`.
+- **Continuous integration.** A GitHub Actions workflow (`.github/workflows/tests.yml`) runs the offline tests on every push to main and every pull request, on Python 3.9 to 3.14, on Linux, macOS and Windows.
+- README: how to run the tests.
+
 ## 1.0.9 (2026-11-26)
 - **Every record says where Gatecheck ran from.** New `scripts/provenance.py` works out:
   - the install type: `marketplace` (Claude Code's plugin cache), `marketplace-clone`, `local-folder` or `skill-folder` (for example an uploaded zip)
