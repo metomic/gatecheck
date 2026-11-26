@@ -606,7 +606,7 @@ h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:26px 0 8px;padding-bot
 .meta{color:var(--muted);font-size:12.5px}.banner{display:flex;gap:18px;align-items:center;border-radius:10px;padding:16px 20px;margin:16px 0}
 .banner .v{font-size:26px;font-weight:800;letter-spacing:.5px}.banner .s{font-size:13px}
 .NOT_ASSESSED{background:#f1f3f4;color:var(--ink)}.PASS{background:var(--pass-bg);color:var(--pass)}.CONDITIONAL{background:var(--cond-bg);color:var(--cond)}.FAIL{background:var(--fail-bg);color:var(--fail)}
-.banner .score{margin-left:auto;text-align:right}.banner .score b{font-size:28px}
+.banner .score{margin-left:auto;text-align:right;min-width:230px}.banner .score b{font-size:28px}
 .plain{background:var(--soft);border-left:4px solid var(--ink);padding:12px 16px;border-radius:4px}
 .cards{display:grid;grid-template-columns:repeat(9,1fr);gap:6px;margin-top:8px}
 .card{border:1px solid var(--line);border-radius:8px;padding:8px 6px;text-align:center}
