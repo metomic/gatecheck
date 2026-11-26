@@ -4,7 +4,7 @@ description: Security and GRC inspection of MCP (Model Context Protocol) servers
 license: Apache-2.0
 metadata:
   author: Metomic
-  version: 1.0.7
+  version: 1.0.8
   homepage: https://metomic.io/gatecheck
 ---
 
@@ -195,6 +195,7 @@ gatecheck-reports/
 - **Before a new assessment,** check `index.md` or run `python3 ${CLAUDE_SKILL_DIR}/scripts/library.py list --library gatecheck-reports` for an earlier decision on the same server, and mention it.
 - To answer questions such as "which servers are due for review?" or "what have we failed?", read `runs.jsonl` rather than opening every report.
 - Reports can contain internal details (systems, users, conditions). If the library is shared, give it the same access controls as other risk records.
+- Every record says which release produced it ("produced by Gatecheck v1.0.8, rubric v1.0.0", in the details line and footer), and `runs.jsonl`, `server.json`, `register.csv` and `index.md` carry `gatecheck_version` and `rubric_version`. When a re-inspection uses a newer version than the previous run, say so in the record, because a changed result may come from the method rather than the server.
 - `NOT_ASSESSED` in the index means the request was checked and found not to be an MCP server: there is no verdict and no review date.
 - A run folder left empty (for example an abandoned `start`) can be deleted.
 - The scripts still accept `--out-dir` (score.py, followup.py) for a flat folder, but use the library unless the user asks otherwise.

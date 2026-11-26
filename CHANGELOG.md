@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.8 (2026-11-26)
+- **Every record says which version produced it.** Reports show "produced by Gatecheck v1.0.8, rubric v1.0.0" in the details line under the title and in the footer (previously only "gatecheck/1.0.7" in the footer). The "Not assessed" record is stamped too.
+- `scored.json` gains `gatecheck_version`. `runs.jsonl`, `server.json` and `register.csv` gain `gatecheck_version` and `rubric_version`, and `index.md` a Gatecheck column, so you can find reports produced by older versions without opening each one. Results from earlier versions still read correctly (the version comes from their `tool` field).
+- Re-inspections: the scheduled-task prompt states the version that produced the previous record, and reinspection.md says to note a change of Gatecheck or rubric version in the new record.
+- Prompt edition: `GATECHECK.md` is versioned with the release (it said v1.0.0) and its records say "Produced by Gatecheck prompt edition v1.0.8, rubric v1.0.0".
+- New tests fail if the version in `plugin.json`, SKILL.md, the scripts, GATECHECK.md and the top CHANGELOG entry disagree (100 tests in total, 5 of them opt-in live tests).
+
 ## 1.0.7 (2026-11-26)
 - **Scope check: is it an MCP server at all?** SKILL.md Step 2 and GATECHECK.md now confirm the target is an MCP server before assessing it, with three routes:
   - an MCP server, or something with an MCP mode: assessed as before

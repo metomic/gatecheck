@@ -14,6 +14,8 @@
     "data_tier": "internal",
     "next_review": null,
     "run": "servers/npm-strpad/2026-11-26_3.0.2_new",
-    "report": "servers/npm-strpad/2026-11-26_3.0.2_new/report.html"
+    "report": "servers/npm-strpad/2026-11-26_3.0.2_new/report.html",
+    "gatecheck_version": "1.0.8",
+    "rubric_version": "1.0.0"
   }
 }

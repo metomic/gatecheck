@@ -5,7 +5,7 @@ Score **60/100** against PASS 80 / CONDITIONAL 60 for **Confidential** data. Unv
 Not a full PASS because: score 60 is below the PASS threshold of 80 for Confidential data; hard-fail gate(s) could not be checked: GATE-E; 7 required condition(s) outstanding.
 Next re-inspection: **2027-02-25** (3 months).
 
-Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source (live tool manifest not captured) | server type: Community / third-party local server | source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian)
+Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source (live tool manifest not captured) | server type: Community / third-party local server | source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian) | produced by Gatecheck v1.0.8, rubric v1.0.0
 
 _Note: Example assessment as of 25 Nov 2026; the project may have changed since._
 
@@ -143,6 +143,6 @@ Tool definitions were not captured. Gate E and drift monitoring depend on captur
 - Systems/data: Jira Cloud, Confluence Cloud; write access needed: True
 
 ---
-Method: GATECHECK rubric v1.0.0 (gatecheck/1.0.7). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
+Method: GATECHECK rubric. Produced by Gatecheck v1.0.8, rubric v1.0.0. Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
 
 _Generated with Gatecheck for MCP, a free open-source skill from Metomic (metomic.io/gatecheck)._

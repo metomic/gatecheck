@@ -32,9 +32,10 @@
     }
   },
   "result": {
-    "tool": "gatecheck/1.0.7",
+    "tool": "gatecheck/1.0.8",
+    "gatecheck_version": "1.0.8",
     "rubric_version": "1.0.0",
-    "scored_at": "2026-11-26T09:42:56+00:00",
+    "scored_at": "2026-11-26T10:04:10+00:00",
     "verdict": "NOT_ASSESSED",
     "verdict_reason": "out-of-scope",
     "scope": {

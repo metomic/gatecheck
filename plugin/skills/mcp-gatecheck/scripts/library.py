@@ -188,6 +188,9 @@ def record_run(library, sid, run_dir, findings, result):
         "mode": a.get("mode") if a.get("mode") in MODES else "new", "verdict": result["verdict"],
         "score": result["score"], "data_tier": result["tier"]["key"], "next_review": result["review"].get("next_review"),
         "run": rel(library, run_dir), "report": rel(library, os.path.join(run_dir, "report.html")),
+        # which release produced the record (older results only carry "tool": "gatecheck/<version>")
+        "gatecheck_version": result.get("gatecheck_version") or str(result.get("tool") or "").partition("/")[2] or None,
+        "rubric_version": result.get("rubric_version"),
     }
     runs_path = os.path.join(library, RUNS)
     lines = []
@@ -212,7 +215,7 @@ def record_run(library, sid, run_dir, findings, result):
     latest = info.get("latest") or {}
     if (entry["date"], entry["run"]) >= (str(latest.get("date") or ""), str(latest.get("run") or "")):
         info["latest"] = {k: entry[k] for k in ("date", "version", "mode", "verdict", "score", "data_tier",
-                                                "next_review", "run", "report")}
+                                                "next_review", "run", "report", "gatecheck_version", "rubric_version")}
     write_json(sp, info)
     write_index(library)
     return entry
@@ -269,17 +272,18 @@ def write_index(library):
     L = ["# Gatecheck report library", "",
          "One folder per MCP server under `servers/`, one dated folder per run. `runs.jsonl` lists every run; "
          "`register.csv` has one row per server. This index is rebuilt automatically.", "",
-         "| Server | Latest verdict | Score | Version | Assessed | Next review | Baseline | Report |",
-         "|---|---|---|---|---|---|---|---|"]
+         "| Server | Latest verdict | Score | Version | Assessed | Next review | Baseline | Gatecheck | Report |",
+         "|---|---|---|---|---|---|---|---|---|"]
     for i in sorted(rows, key=lambda r: str((r.get("latest") or {}).get("next_review") or "9999")):
         lt = i.get("latest") or {}
         report = lt.get("report")
         L.append(f"| {_md(i.get('name') or i.get('server_id'))} (`{_md(i.get('server_id'))}`) | {_md(lt.get('verdict'))} | "
                  f"{_md(lt.get('score'))} | {_md(lt.get('version'))} | {_md(lt.get('date'))} | "
                  f"{_md(lt.get('next_review') or ('n/a' if lt.get('verdict') == 'NOT_ASSESSED' else 'on resubmission'))} | {'yes' if i.get('baseline') else 'no'} | "
+                 f"{_md(('v' + lt['gatecheck_version']) if lt.get('gatecheck_version') else 'unknown')} | "
                  + (f"[report]({urllib.parse.quote(report)})" if report else "-") + " |")
     if not rows:
-        L.append("| (none yet) | | | | | | | |")
+        L.append("| (none yet) | | | | | | | | |")
     write_atomic(os.path.join(library, INDEX), "\n".join(L) + "\n")
 
 
@@ -338,7 +342,7 @@ def main(argv=None):
         print(os.path.join(a.library, INDEX))
         return 0
     rows = [{"server_id": i.get("server_id"), "name": i.get("name"), **{k: (i.get("latest") or {}).get(k) for k in
-             ("verdict", "score", "version", "date", "next_review", "report")}, "baseline": bool(i.get("baseline"))}
+             ("verdict", "score", "version", "date", "next_review", "report", "gatecheck_version")}, "baseline": bool(i.get("baseline"))}
             for i in servers(a.library)]
     print(json.dumps(rows, indent=2, ensure_ascii=True))
     return 0
