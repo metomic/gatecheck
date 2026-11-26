@@ -20,7 +20,7 @@
     "produced_from": {
       "install": "local-folder",
       "path": "~/gatecheck/plugin/skills/mcp-gatecheck",
-      "commit": "fb1edef730cb3e55993351d08d8cf923380f4979",
+      "commit": "caeb0f1691ed7eab969f7d418917b53f40d7b38b",
       "modified": false,
       "fingerprint": "sha256:e8c6514c7f5ea90b"
     }
