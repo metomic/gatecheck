@@ -68,7 +68,7 @@ Contents: [Safe handling](#safe-handling) · [By archetype](#by-archetype) · [R
 - `mcp.claim-without-implementation` (high): the package presents itself as an MCP server but contains no MCP code. Read what the code does. If it does something else, GATE-C is tripped. If it only launches another package, assess that package.
 
 **snapshot_tools.py**
-- `status`: `captured`, `auth-required`, `empty` or `no-mcp-handshake`. Anything other than `captured` means nothing was checked: GATE-E stays unknown, `max_poisoning_severity` is `not-checked`, and the manifest can't become a baseline. `no-mcp-handshake` can mean a wrong URL, a server that is down, or an endpoint that isn't MCP at all.
+- `status`: `captured`, `auth-required`, `empty`, `no-mcp-handshake` or `server-exited`. Anything other than `captured` means nothing was checked: GATE-E stays unknown, `max_poisoning_severity` is `not-checked`, and the manifest can't become a baseline. `no-mcp-handshake` can mean a wrong URL, a server that is down, or an endpoint that isn't MCP at all. `server-exited` means a local (`--stdio`) server stopped before the handshake, usually because a key, token, setting or argument is missing: read `stderr_tail`, then re-run with low-privilege test values via `--env`. It says nothing about whether the package is an MCP server.
 - `max_poisoning_severity: high`: read the flagged text. If it is instruction aimed at the AI, GATE-E is tripped.
 - `capabilities` counts feed TOL-1 and EXP-2. Verify every tool marked write, destructive, execute, egress or admin by reading its description.
 - `auth_probe.unauthenticated_initialize: accepted` on a server that holds private data: check GATE-A1.

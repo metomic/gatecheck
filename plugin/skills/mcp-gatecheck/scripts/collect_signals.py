@@ -269,6 +269,10 @@ def dependency_vulns(system, name, version, limit=800):
                       f"/versions/{urllib.parse.quote(version, safe='')}:dependencies")
     if st != 200 or not isinstance(g, dict) or "_error" in g:
         out["error"] = f"deps.dev: HTTP {st}"
+        if st == 404:
+            out["error"] += (f" (deps.dev has not indexed {name} {version}; new releases can take weeks to appear). "
+                             "Dependency vulnerabilities were not checked: run npm audit / pip-audit on the "
+                             "unpacked package, or check its lockfile")
         return out
     nodes = g.get("nodes") or []
     deps = [(n["versionKey"]["name"], n["versionKey"]["version"], n.get("relation")) for n in nodes

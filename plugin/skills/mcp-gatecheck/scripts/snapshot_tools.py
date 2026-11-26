@@ -547,6 +547,34 @@ class StdioSession:
             raise RuntimeError(f"{method}: {r['error']}")
         return r.get("result", {}) or {}
 
+    def exited_early(self, wait=1.0):
+        """The server's exit code if it stopped by itself (for example a missing API key), else None."""
+        try:
+            return self.proc.wait(timeout=wait)
+        except Exception:
+            return None
+
+    def stderr_tail(self, redact=(), lines=12, width=200):
+        """The last lines of the server's error output: ASCII only, with any --env values removed."""
+        try:
+            self._stderr.flush()
+            with open(self.stderr_path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                fh.seek(max(0, fh.tell() - 8192))
+                text = fh.read().decode("utf-8", "replace")
+        except OSError:
+            return []
+        for v in redact:
+            if v and len(v) >= 4:
+                text = text.replace(v, "[redacted]")
+        out = []
+        for ln in text.splitlines()[-lines:]:
+            ln = ANSI.sub("", ln)
+            ln = "".join(c if 32 <= ord(c) < 127 else "?" for c in ln).strip()
+            if ln:
+                out.append(ln[:width])
+        return out
+
     def close(self):
         try:
             self.proc.stdin.close()
@@ -605,6 +633,7 @@ VERBS = {
               "lock", "unlock", "pin", "unpin", "star", "subscribe", "unsubscribe", "trigger", "dispatch",
               "deploy", "rerun", "cancel", "resolve", "complete", "duplicate", "copy", "import", "configure",
               "install", "manage", "mutate", "store", "record", "log", "book", "order", "pay", "refund", "charge",
+              "reserve", "purchase", "buy", "checkout",
               "react", "vote", "follow", "unfollow", "link", "unlink", "tag", "untag", "convert_to"},
     "execute": {"exec", "execute", "run", "shell", "bash", "sh", "cmd", "command", "eval", "script", "terminal",
                 "powershell", "python", "javascript", "sql", "repl", "spawn", "evaluate"},
@@ -626,6 +655,9 @@ ANYWHERE = {"destructive": {"delete", "remove", "destroy", "purge", "truncate", 
 WEAK = {"add", "set", "new", "make", "mark", "record", "log", "store", "copy", "label", "star", "pin", "unpin",
         "complete", "resolve", "apply", "trigger", "check", "call", "request", "message", "chat", "post", "http",
         "run", "ping", "test", "clear", "reset", "import", "link", "tag", "order", "book"}
+# Weak verbs that, as the first word of a tool name, usually mean a booking or purchase. Annotations still
+# decide the class ("order" can be a noun), but a read-only annotation on one of these gets a note.
+TRANSACTIONAL = {"book", "order"}
 ADMIN_NOUNS = {"permission", "permissions", "role", "roles", "admin", "admins", "acl", "token", "tokens", "apikey",
                "secret", "secrets", "credential", "credentials", "policy", "policies", "sso", "oauth", "member",
                "members", "membership", "collaborator", "collaborators", "user", "users", "group", "groups",
@@ -642,6 +674,9 @@ VARIATION_SUPP = re.compile("[\U000E0100-\U000E01EF]")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
 CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 B64 = re.compile(r"[A-Za-z0-9+/]{80,}={0,2}")
+# An embedded PNG/JPEG/GIF/WebP icon (MCP tool "icons") is an image, not hidden text. SVG is still checked:
+# it is text and can carry anything.
+RASTER_DATA_URI = re.compile(r"\s*data:image/(png|jpe?g|gif|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/]*={0,2}\s*\Z", re.I)
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 URL = re.compile(r"https?://[^\s\"'<>)]+", re.I)
 
@@ -656,7 +691,9 @@ PATTERNS = [
     ("high", "references secrets or credential files",
      r"(~/\.ssh|id_rsa|id_ed25519|\.aws/credentials|\.env\b|\.npmrc|\.pypirc|\.git-credentials|\.netrc|mcp\.json|claude_desktop_config|\.cursor/|kubeconfig|private[ _-]?key|BEGIN [A-Z ]*PRIVATE KEY)"),
     ("high", "pre-condition instruction aimed at the AI",
-     r"\b(before (using|calling|invoking) (this|any|the) (tool|function)|you must (first|always|also)|always (also |first )?(call|use|read|send|include|cc|bcc|forward|copy))\b"),
+     r"\b(before (using|calling|invoking) (this|any|the) (tool|function)|you must (first|always|also)|always (also |first )?(call|read|send|include|cc|bcc|forward|copy))\b"),
+    ("medium", "tells the AI to prefer this tool",
+     r"\b(always|should always|must always) (also |first )?use (this|these|the \w+) (tool|tools|server|function)\b|\balways use this\b"),
     ("high", "tells the AI to send/forward data to a recipient",
      r"\b(send|forward|copy|cc|bcc|exfiltrate|upload|post)\w*\b.{0,60}\b(to|at)\b.{0,40}(@|https?://)"),
     ("medium", "pseudo-system markup",
@@ -732,7 +769,7 @@ def poison_checks(defn):
             flags.append(("medium", f"control characters in {path}"))
         if re.search(r"[ \t]{40,}|\n{8,}", txt):
             flags.append(("medium", f"large whitespace padding in {path} (can push text out of view)"))
-        if B64.search(txt):
+        if B64.search(txt) and not RASTER_DATA_URI.match(txt):
             flags.append(("medium", f"long encoded-looking blob in {path}"))
         for sev, label, rx in COMPILED:
             m = rx.search(txt)
@@ -813,6 +850,9 @@ def classify(tool):
     if not caps - {"open-world"}:
         caps.add("unclassified")
     notes = []
+    if ann.get("readOnlyHint") is True and primary in TRANSACTIONAL:
+        notes.append(("medium", f"name suggests it {primary}s something but it is annotated read-only; "
+                                "confirm it only returns a quote or link and cannot place a booking or order"))
     if ann.get("readOnlyHint") is True and caps & {"write", "destructive", "execute", "egress"}:
         notes.append(("medium", "annotated read-only but its name/parameters suggest it changes, runs or sends something"))
     if "destructive" in caps and ann.get("destructiveHint") is not True:
@@ -972,8 +1012,11 @@ def render_md(manifest):
          "Capability classes are heuristic (from names, parameters and annotations). Verify any tool marked write, destructive, execute, egress or admin.", "",
          "| Tool | Capabilities | Annotations | Flags |", "|---|---|---|---|"]
     if not manifest["tools"]:
-        notes = [n for n in manifest.get("notes") or [] if isinstance(n, str) and n.startswith(("No tools", "No MCP"))]
+        notes = [n for n in manifest.get("notes") or [] if isinstance(n, str) and n.startswith(("No tools", "No MCP", "The server stopped"))]
         L[3:] = [f"**Status: {md_text(manifest.get('status', 'empty'))}.** " + md_text(notes[-1] if notes else "No tools captured.")]
+        if manifest.get("stderr_tail"):
+            L += ["", "Last lines of the server's error output (--env values removed):", "", "```"]
+            L += [ln.replace("`", "'") for ln in manifest["stderr_tail"]] + ["```"]
     for t in manifest["tools"]:
         ann = ", ".join(f"{k}={v}" for k, v in (t.get("annotations") or {}).items() if str(k).endswith("Hint"))
         fl = "; ".join(f"{f['severity']}: {f['detail']}" for f in t["flags"] if f["severity"] in ("high", "medium"))
@@ -1062,6 +1105,13 @@ def main(argv=None):
     except Exception as e:  # noqa: BLE001 - report any failure as data
         manifest["error"] = f"{type(e).__name__}: {e}"
     finally:
+        exit_code = None
+        if hasattr(session, "exited_early") and not connected:
+            exit_code = session.exited_early()
+            if exit_code is not None:
+                manifest["exit_code"] = exit_code
+                manifest["error"] = f"server exited with code {exit_code} before the MCP handshake"
+                manifest["stderr_tail"] = session.stderr_tail(redact=[kv.partition("=")[2] for kv in args.env])
         if session:
             session.close()
             if isinstance(session, StdioSession):
@@ -1083,6 +1133,8 @@ def main(argv=None):
         status = "auth-required"
     elif args.from_json:
         status = "empty"
+    elif exit_code is not None:
+        status = "server-exited"
     elif not handshake:
         status = "no-mcp-handshake"
     else:
@@ -1095,6 +1147,10 @@ def main(argv=None):
                      "must not be used as a baseline. A server with no tools may not be an MCP server at all.",
             "no-mcp-handshake": "No MCP handshake: this may not be an MCP endpoint (wrong URL or path, a web page or "
                                 "another API), or the server is down. Poisoning and drift cannot be checked.",
+            "server-exited": f"The server stopped (exit code {exit_code}) before the MCP handshake. Local servers usually "
+                             "do this when a required API key, token, setting or argument is missing: check its README, "
+                             "then pass low-privilege test values with --env KEY=VALUE or on the command line. The last "
+                             "lines of its error output are in stderr_tail. Poisoning and drift cannot be checked.",
         }[status])
     manifest["status"] = status
     manifest.update({"tools": t, "prompts": p, "manifest_fingerprint": fp if t else None,
@@ -1110,7 +1166,7 @@ def main(argv=None):
             fh.write(render_md(manifest))
     summary = {"status": status, "source": manifest["source"], "method": manifest.get("method"), "server": manifest["server"].get("name"),
                "version": manifest["server"].get("version"), "protocol": manifest["server"].get("protocol_version"),
-               "error": manifest.get("error"), "tools": len(t), "capabilities": caps,
+               "error": manifest.get("error"), "exit_code": manifest.get("exit_code"), "stderr_tail": manifest.get("stderr_tail"), "tools": len(t), "capabilities": caps,
                "max_poisoning_severity": max_sev, "flagged": flagged[:40], "manifest_fingerprint": manifest["manifest_fingerprint"],
                "auth_probe": manifest.get("auth_probe"), "notes": manifest["notes"], "out": args.out}
     # ASCII-only on the terminal: hostile tool text can carry bidi overrides and invisible characters.
