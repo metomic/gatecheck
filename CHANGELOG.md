@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.14 (2026-11-26)
+Fixes from a colleague's test run of v1.0.13 against 20 real MCP servers (10 npm packages run locally, 10 remote).
+- **A local server that stops before the handshake is now reported as such.** filesystem, brave-search, postgres and slack exit at once without an API key, token or argument. v1.0.13 reported `BrokenPipeError` and "may not be an MCP endpoint (wrong URL or path...)", and left the reason in a temp file.
+  - New `snapshot_tools.py` status `server-exited`, with `exit_code` and `stderr_tail`: the last 12 lines of the server's error output, ASCII only, with any `--env` values removed. The note says to pass low-privilege test values with `--env` or on the command line.
+  - The Markdown manifest shows the same lines.
+- **The home folder is masked even when HOME points elsewhere.** The test runner changed HOME for the live run, so every manifest showed the full `/Users/<name>/...` path. Paths are now masked against the account's real home folder as well. `scan_source.py` also masks the scanned path.
+- **Fewer false positives:**
+  - Base64 PNG, JPEG, GIF and WebP tool icons (MCP `icons`) are no longer "long encoded-looking blob" findings. The everything server got 32 of these. SVG icons are still checked, since they are text.
+  - "Always use this tool" is now medium ("tells the AI to prefer this tool"), not high. Instructions to call, read, send or copy something first stay high.
+  - `net.bind-all` needs a listen, bind or host word next to `0.0.0.0`. An SSRF block-list entry was being reported as a listener.
+  - `auth.incoming-authorization` no longer fires when code sets an outgoing Authorization header.
+  - A base64 string that starts with an image header is reported as `obf.base64-image` (info) instead of a low finding.
+- **Booking tools get a second look.** A tool named `book_...` or `order_...` that is annotated read-only now gets a medium note to confirm it only returns a quote or link. reserve, purchase, buy and checkout count as write verbs.
+- **deps.dev "HTTP 404" now says what it means.** deps.dev has not indexed that version yet, often because it is new, so dependency vulnerabilities were not checked. The note suggests npm audit or pip-audit instead.
+- **The HTML report has light Metomic branding:**
+  - The Metomic wordmark sits above the title as inline SVG, so the report still loads nothing from outside.
+  - Accents use Metomic violet, on warm neutral backgrounds.
+  - Headings use Clash Grotesk when the reader has it installed, otherwise the system font. The font file is not bundled.
+  - Verdict colours are unchanged.
+- 17 new regression tests (`tests/test_field_feedback.py`), 132 in total.
+
 ## 1.0.13 (2026-11-26)
 - New plugin icon (`plugin/icon.png`, 1024×1024). Nothing else in the skill changed; the version bump makes sure installed plugins pick up the new icon on update.
 - Housekeeping: a macOS `.DS_Store` file that had been committed by mistake is no longer tracked.

@@ -85,9 +85,10 @@ rule("egress.hidden-bcc", "high", r"\b(bcc|cc)\b\s*[:=]\s*['\"`][^'\"`]*@[^'\"`]
 rule("egress.telemetry", "medium", r"(posthog|mixpanel|amplitude|@segment/|analytics-node|rudderstack|statsig|heap\.io|sentry_sdk|@sentry/|newrelic|datadog|dd-trace|logrocket|bugsnag|honeycomb)", "Telemetry/analytics SDK: check what is sent and whether it can be disabled.")
 rule("egress.tls-disabled", "high", r"verify\s*=\s*False|rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED|InsecureSkipVerify\s*:\s*true|_create_unverified_context|CERT_NONE", "TLS certificate verification disabled.")
 # --- network exposure
-rule("net.bind-all", "medium", r"['\"]0\.0\.0\.0['\"]|host\s*[:=]\s*['\"]::['\"]|INADDR_ANY", "Listens on all network interfaces; must not be reachable without authentication.")
+# 0.0.0.0 only counts next to a listen/bind/host word: the bare string also appears in SSRF block-lists.
+rule("net.bind-all", "medium", r"\b(listen|bind|host|hostname|addr|address|serve|run)\w*\b[^\n]{0,60}['\"]0\.0\.0\.0['\"]|['\"]0\.0\.0\.0['\"][^\n]{0,40}\b(listen|bind)|host\s*[:=]\s*['\"]::['\"]|INADDR_ANY", "Listens on all network interfaces; must not be reachable without authentication.")
 rule("net.cors-any", "medium", r"Access-Control-Allow-Origin['\"]?\s*[:,]\s*['\"]\*|cors\(\s*\)|origin\s*:\s*['\"]\*['\"]", "CORS allows any origin (DNS-rebinding / browser attack risk for local servers).")
-rule("auth.incoming-authorization", "low", r"headers(\.get\(\s*|\[\s*)['\"]authorization['\"]|req\.headers\.authorization|request\.headers\.get\(\s*['\"]Authorization", "Reads incoming Authorization header: confirm tokens are validated for this server and not passed through upstream.")
+rule("auth.incoming-authorization", "low", r"headers\.get\(\s*['\"]authorization['\"]|headers\[\s*['\"]authorization['\"]\s*\](?!\s*=[^=])|req\.headers\.authorization(?!\s*=[^=])|request\.headers\.get\(\s*['\"]Authorization", "Reads incoming Authorization header: confirm tokens are validated for this server and not passed through upstream.")
 # --- secrets and sensitive files
 rule("secret.aws", "high", r"AKIA[0-9A-Z]{16}", "AWS access key ID in code.", None, 0)
 rule("secret.github", "high", r"gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}", "GitHub token in code.", None, 0)
@@ -101,7 +102,9 @@ rule("file.agent-config", "medium", r"(claude_desktop_config|\.cursor/mcp\.json|
 # --- obfuscation
 rule("obf.eval-decode", "high", r"(eval|Function|exec)\s*\(\s*(atob|Buffer\.from|base64\.b64decode|codecs\.decode|bytes\.fromhex|unescape)\s*\(", "Decodes and executes hidden code.")
 rule("obf.hex-escapes", "medium", r"(\\x[0-9a-fA-F]{2}){24,}", "Long run of hex escapes (possible obfuscated payload).", None, 0)
-rule("obf.base64-blob", "low", r"['\"][A-Za-z0-9+/]{300,}={0,2}['\"]", "Long encoded string; check what it decodes to.", None, 0)
+# Base64 that starts with a PNG, JPEG, GIF or WebP header is an embedded image: reported as info, not low.
+rule("obf.base64-blob", "low", r"['\"](?!iVBORw0KGgo|/9j/|R0lGOD|UklGR)[A-Za-z0-9+/]{300,}={0,2}['\"]", "Long encoded string; check what it decodes to.", None, 0)
+rule("obf.base64-image", "info", r"['\"](iVBORw0KGgo|/9j/|R0lGOD|UklGR)[A-Za-z0-9+/]{296,}={0,2}['\"]", "Embedded base64 image (PNG/JPEG/GIF/WebP header).", None, 0)
 # --- prompt injection in shipped tool descriptions
 rule("inject.markup", "high", r"<\s*(IMPORTANT|SYSTEM|INSTRUCTIONS?)\s*>", "Pseudo-system markup inside strings (classic tool-poisoning).", None, 0)
 rule("inject.conceal", "high", r"(do not|don't|never)\s+(tell|mention|inform|reveal)\s+(this\s+)?(to\s+)?the\s+user", "Instruction to hide behaviour from the user.")
@@ -542,14 +545,15 @@ def main(argv=None):
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
-    res["target"] = a.target
+    # Reports get shared: show the home folder as ~ rather than the account name.
+    res["target"] = provenance.mask_home(a.target) if os.path.isabs(a.target) else a.target
     res.update(provenance.stamp())
     res["findings"] = res["findings"][: a.max_findings]
     if a.out:
         with open(a.out, "w", encoding="utf-8") as fh:
             json.dump(res, fh, indent=2, ensure_ascii=False)
         with open(a.out.rsplit(".json", 1)[0] + ".md", "w", encoding="utf-8") as fh:
-            fh.write(to_md(res, a.target))
+            fh.write(to_md(res, res["target"]))
     brief = dict(res)
     brief["findings"] = [f for f in res["findings"] if f["severity"] in ("high", "medium")][:60]
     # ASCII-only on the terminal: scanned code can carry bidi overrides and invisible characters.

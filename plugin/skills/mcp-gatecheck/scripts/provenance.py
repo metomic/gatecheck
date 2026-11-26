@@ -78,11 +78,32 @@ def plugin_version(skill_dir=SKILL_DIR):
         return None
 
 
+def _homes(home=None):
+    """Home folders to hide: the one given (or $HOME), plus the account's real home from the system,
+    because test runners and containers often point HOME somewhere else."""
+    out = [home or os.path.expanduser("~")]
+    if home is None:
+        try:
+            import pwd  # POSIX only
+            out.append(pwd.getpwuid(os.getuid()).pw_dir)
+        except (ImportError, KeyError, OSError, AttributeError):
+            pass
+        if os.environ.get("USERPROFILE"):
+            out.append(os.environ["USERPROFILE"])
+    homes = []
+    for h in out:
+        h = os.path.realpath(h) if h else ""
+        if h and h != os.sep and len(h) > 3 and h not in homes:
+            homes.append(h)
+    return sorted(homes, key=len, reverse=True)  # the most specific match wins
+
+
 def mask_home(path, home=None):
-    home = os.path.realpath(home or os.path.expanduser("~"))
     path = os.path.realpath(path)
-    if home and home != os.sep and (path == home or path.startswith(home + os.sep)):
-        path = "~" + path[len(home):]
+    for h in _homes(home):
+        if path == h or path.startswith(h + os.sep):
+            path = "~" + path[len(h):]
+            break
     return path.replace(os.sep, "/")  # the same form on every platform
 
 
