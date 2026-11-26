@@ -98,7 +98,7 @@ Community support via GitHub issues, on a reasonable-efforts basis. For security
 
 ## Contributing
 
-Issues and pull requests are welcome, especially new detection patterns, rubric improvements, and real-world cases where Gatecheck got it wrong. Report vulnerabilities privately (see [SECURITY.md](SECURITY.md)). Test cases live in [`evals/`](evals/); some contain deliberately poisoned sample data. Run the tests with `python3 -m unittest discover -s tests` (standard library only, no network; add `GATECHECK_LIVE=1` for the live checks against public services). GitHub Actions runs them on Python 3.9 to 3.14 on Linux, macOS and Windows for every push and pull request.
+Issues and pull requests are welcome, especially new detection patterns, rubric improvements, and real-world cases where Gatecheck got it wrong. Report vulnerabilities privately (see [SECURITY.md](SECURITY.md)). Test cases live in [`evals/`](evals/); some contain deliberately hostile sample data, explained in [`evals/README.md`](evals/README.md). Run the tests with `python3 -m unittest discover -s tests` (standard library only, no network; add `GATECHECK_LIVE=1` for the live checks against public services). GitHub Actions runs them on Python 3.9 to 3.14 on Linux, macOS and Windows for every push and pull request.
 
 ## About
 
