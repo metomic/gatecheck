@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.13 (2026-11-26)
+- New plugin icon (`plugin/icon.png`, 1024×1024). Nothing else in the skill changed; the version bump makes sure installed plugins pick up the new icon on update.
+- Housekeeping: a macOS `.DS_Store` file that had been committed by mistake is no longer tracked.
+
 ## 1.0.12 (2026-11-26)
 - **Corrected the mcp-atlassian example.**
   - It said 16 advisories "published 1 Oct 2026". In fact the project published 71 GitHub security advisories in 2026 (5 Critical, 27 High, 33 Medium, 6 Low). 33 were published on 10 July (fixed in 0.22.0), 1 in August (fixed in 0.23.1) and 35 between 8 and 23 November (fixed in 0.24.1 to 0.24.8).

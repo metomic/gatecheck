@@ -4,3 +4,6 @@ __pycache__/
 gatecheck-reports/
 *.manifest.json
 !docs/**
+
+# Keep macOS metadata out everywhere (after the !docs/** re-include above)
+**/.DS_Store

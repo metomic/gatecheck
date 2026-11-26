@@ -32,17 +32,17 @@
     }
   },
   "result": {
-    "tool": "gatecheck/1.0.12",
-    "gatecheck_version": "1.0.12",
+    "tool": "gatecheck/1.0.13",
+    "gatecheck_version": "1.0.13",
     "rubric_version": "1.0.0",
     "produced_from": {
       "install": "local-folder",
       "path": "~/gatecheck/plugin/skills/mcp-gatecheck",
-      "commit": "220db214db8a6c0584948ef4cce2802d0a1959a2",
+      "commit": "5472cbe5427a41541faa3efe5fdbc0f663d2156b",
       "modified": false,
-      "fingerprint": "sha256:c1d700672f3f066d"
+      "fingerprint": "sha256:496f4d90740567a7"
     },
-    "scored_at": "2026-11-26T11:38:10+00:00",
+    "scored_at": "2026-11-26T13:17:20+00:00",
     "verdict": "NOT_ASSESSED",
     "verdict_reason": "out-of-scope",
     "scope": {
