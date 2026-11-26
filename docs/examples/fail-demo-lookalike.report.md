@@ -4,7 +4,7 @@
 Blocked by hard-fail gate(s): **GATE-G, GATE-E, GATE-C, GATE-EG**. Scoring is not meaningful once a gate trips.
 Score **0/100**. Data classification: **Confidential**: PASS needs 80+, CONDITIONAL needs 60+. Unverified evidence: 81% of points.
 
-Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source+live-tools (sandbox) | server type: Community / third-party local server | source: npm: postmark-mcp-lookalike@1.0.16 (synthetic test fixture modelled on the Sept 2025 postmark-mcp incident) | produced by Gatecheck v1.0.12, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 220db21)
+Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source+live-tools (sandbox) | server type: Community / third-party local server | source: npm: postmark-mcp-lookalike@1.0.16 (synthetic test fixture modelled on the Sept 2025 postmark-mcp incident) | produced by Gatecheck v1.0.13, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 5472cbe)
 
 _Note: Example assessment as of 25 Nov 2026; the project may have changed since._
 
@@ -121,6 +121,6 @@ Baseline fingerprint: `sha256:6454310260067d0ebf0bf92ba0891a7834d5ed959edeceb46d
 - Systems/data: Transactional email service; write access needed: True
 
 ---
-Method: GATECHECK rubric. Produced by Gatecheck v1.0.12, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 220db21, files sha256:c1d700672f3f066d). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
+Method: GATECHECK rubric. Produced by Gatecheck v1.0.13, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 5472cbe, files sha256:496f4d90740567a7). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
 
 _Generated with Gatecheck for MCP, a free open-source skill from Metomic (metomic.io/gatecheck)._
