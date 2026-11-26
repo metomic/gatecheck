@@ -33,7 +33,7 @@ class Version(unittest.TestCase):
         d = tempfile.mkdtemp()
         skill = _copy_plugin(os.path.join(d, "plugin"))
         path = os.path.join(skill, "SKILL.md")
-        with open(path) as fh:
+        with open(path, encoding="utf-8") as fh:
             text = fh.read()
         with open(path, "w") as fh:
             fh.write(text.replace(f"  version: {prov.skill_version()}\n", "  version: 9.9.9\n"))
@@ -44,7 +44,7 @@ class Version(unittest.TestCase):
         d = tempfile.mkdtemp()
         skill = _copy_plugin(os.path.join(d, "plugin"))
         pj = os.path.join(d, "plugin", ".claude-plugin", "plugin.json")
-        with open(pj) as fh:
+        with open(pj, encoding="utf-8") as fh:
             data = json.load(fh)
         data["version"] = "0.0.1"
         with open(pj, "w") as fh:
@@ -135,14 +135,14 @@ class OutputsCarryTheStamp(unittest.TestCase):
         drift = os.path.join(EVALS, "detects-rug-pull-drift", "files")
         m = os.path.join(d, "m.json")
         run_main(snap, ["--from-json", os.path.join(drift, "baseline.json"), "--out", m])
-        with open(m) as fh:
+        with open(m, encoding="utf-8") as fh:
             manifest = json.load(fh)
         self.assertEqual(manifest["gatecheck_version"], prov.VERSION)
         self.assertIn("install", manifest["produced_from"])
         _, out = run_main(score, [os.path.join(ROOT, "docs", "examples", "conditional-mcp-atlassian.findings.json"),
                                   "--library", lib])
         run_main(fu, ["--scored", json.loads(out)["files"]["scored"], "--manifest", m, "--library", lib])
-        with open(os.path.join(lib, "servers", "pypi-mcp-atlassian", "server.json")) as fh:
+        with open(os.path.join(lib, "servers", "pypi-mcp-atlassian", "server.json"), encoding="utf-8") as fh:
             info = json.load(fh)
         self.assertEqual(info["baseline"]["gatecheck_version"], prov.VERSION)
         self.assertEqual(info["latest"]["produced_from"]["fingerprint"], prov.fingerprint())
@@ -170,7 +170,7 @@ class OutputsCarryTheStamp(unittest.TestCase):
         run_main(snap, ["--from-json", os.path.join(EVALS, "detects-rug-pull-drift", "files", "baseline.json"), "--out", m])
         run_main(fu, ["--scored", scored, "--manifest", m, "--out-dir", d])
         base = next(os.path.join(d, n) for n in os.listdir(d) if n.endswith(".baseline.json"))
-        with open(base) as fh:
+        with open(base, encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["gatecheck_version"], prov.VERSION)
 
 

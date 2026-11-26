@@ -82,8 +82,8 @@ def mask_home(path, home=None):
     home = os.path.realpath(home or os.path.expanduser("~"))
     path = os.path.realpath(path)
     if home and home != os.sep and (path == home or path.startswith(home + os.sep)):
-        return "~" + path[len(home):]
-    return path
+        path = "~" + path[len(home):]
+    return path.replace(os.sep, "/")  # the same form on every platform
 
 
 def fingerprint(skill_dir=SKILL_DIR):
@@ -178,10 +178,15 @@ def _index_entries(git_dir):
     return out
 
 
-def _blob_sha1(path):
+def _blob_sha1(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _matches_index(path, sha):
+    """True if the file is what the index holds, allowing for CRLF checkouts (core.autocrlf on Windows)."""
     with open(path, "rb") as fh:
         data = fh.read()
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    return _blob_sha1(data) == sha or (b"\r\n" in data and _blob_sha1(data.replace(b"\r\n", b"\n")) == sha)
 
 
 def _modified(root, git_dir, skill_dir):
@@ -201,7 +206,7 @@ def _modified(root, git_dir, skill_dir):
             p = os.path.join(dp, fn)
             rel = os.path.relpath(p, skill_dir).replace(os.sep, "/")
             seen.add(rel)
-            if rel not in tracked or os.path.islink(p) or _blob_sha1(p) != tracked[rel]:
+            if rel not in tracked or os.path.islink(p) or not _matches_index(p, tracked[rel]):
                 return True
     return bool(set(tracked) - seen)
 
