@@ -8,7 +8,7 @@
     "publisher": "sooperset (individual maintainer; not affiliated with Atlassian)",
     "archetype": "community-local",
     "transport": "stdio",
-    "official_alternative": "Atlassian Rovo MCP Server (https://mcp.atlassian.com/v1/mcp), OAuth 2.1, admin controls"
+    "official_alternative": "Atlassian Rovo MCP Server (https://mcp.atlassian.com/v2/mcp; v1 still supported), OAuth 2.1, admin controls"
   },
   "request": {
     "requested_by": "Engineering productivity team (example)",
@@ -31,7 +31,7 @@
     "date": "2026-11-25",
     "mode": "new",
     "evidence_level": "desk+source (live tool manifest not captured)",
-    "note": "Example assessment as of 25 Nov 2026; the project may have changed since."
+    "note": "Example assessment as of 25 Nov 2026 (advisory facts corrected 26 Nov 2026); the project may have changed since."
   },
   "tools_summary": {
     "captured": false,
@@ -53,7 +53,7 @@
   "gates": {
     "GATE-G": {
       "status": "clear",
-      "evidence": "PyPI author 'sooperset' matches the GitHub owner sooperset/mcp-atlassian (6.1k stars, 1.4k forks); no malware (MAL-) advisory. Community project, not presented as official Atlassian."
+      "evidence": "PyPI author 'sooperset' matches the GitHub owner sooperset/mcp-atlassian (6.2k stars, 1.5k forks); no malware (MAL-) advisory. Community project, not presented as official Atlassian."
     },
     "GATE-A1": {
       "status": "clear",
@@ -85,7 +85,7 @@
     },
     "GATE-K": {
       "status": "clear",
-      "evidence": "16 OSV/PYSEC advisories published 1 Oct 2026 (incl. Critical auth bypass, High path traversal/RCE, SSRF) are fixed (e.g. 0.22.0); PyPI lists no vulnerabilities for 0.24.8."
+      "evidence": "71 GitHub security advisories published in 2026 (5 Critical, 27 High, 33 Medium, 6 Low): 2 in February; 33 on 10 Jul, fixed in 0.22.0, incl. a CVSS 10.0 authentication bypass, path traversal/RCE and SSRF; 1 Critical (CVSS 10.0) in August, fixed in 0.23.1; 35 between 8 and 23 Nov, fixed in 0.24.1 to 0.24.8, incl. a Critical 9.6. OSV and PyPI list no vulnerabilities for 0.24.8."
     }
   },
   "criteria": {
@@ -95,11 +95,11 @@
     },
     "GOV-2": {
       "rating": "partial",
-      "evidence": "Very active (0.24.8 released 23 Nov 2026, 92 releases) but contributor count unverified here; single named PyPI author; 191 open issues."
+      "evidence": "Very active (0.24.8 released 23 Nov 2026, 92 releases, about 198 contributors) but a single named maintainer and PyPI author; 137 open issues."
     },
     "GOV-3": {
       "rating": "strong",
-      "evidence": "SECURITY.md: private GitHub reporting, 72h acknowledgement, 30-day patch target; 16 advisories published with fixes."
+      "evidence": "SECURITY.md: private GitHub reporting, 72h acknowledgement, 30-day patch target; 71 advisories published with fixes in 2026."
     },
     "AUT-1": {
       "rating": "partial",
@@ -146,7 +146,7 @@
     },
     "COD-3": {
       "rating": "partial",
-      "evidence": "Operator option to disable TLS verification (scoped to configured origin, utils/ssl.py); HTTP default bind 0.0.0.0; SSRF allow-list and DNS-rebinding protections present after Oct 2026 fixes."
+      "evidence": "Operator option to disable TLS verification (scoped to configured origin, utils/ssl.py); HTTP default bind 0.0.0.0; SSRF allow-list and DNS-rebinding protections added in July 2026 (0.22.0) and hardened again in November 2026 (0.24.1)."
     },
     "HST-1": {
       "rating": "na",
@@ -179,7 +179,7 @@
     },
     "KNV-1": {
       "rating": "partial",
-      "evidence": "No advisories affect 0.24.8, but 16 advisories in 2026 incl. Critical and several incomplete fixes indicate an evolving security posture.",
+      "evidence": "No advisories affect 0.24.8, but 71 advisories in 2026 (5 Critical), several of them follow-ups to incomplete earlier fixes, indicate an evolving security posture.",
       "condition": "Deploy only 0.24.8 or later and subscribe to the repository's security advisories."
     },
     "KNV-2": {
@@ -189,7 +189,7 @@
   },
   "summary": {
     "headline": "Usable with conditions, but Atlassian's own Rovo MCP Server is the better choice for confidential Jira/Confluence data.",
-    "plain_english": "This is a popular open-source connector written by an individual developer, not by Atlassian. It would let the AI read and change Jira and Confluence using each engineer's own login token. It is actively maintained and fixed a burst of serious security bugs in October 2026, and the current version has no known open vulnerabilities. It can be locked down to only the tools you need.\n\nThe risks: each engineer stores a powerful token on their laptop; tickets written by customers could carry hidden instructions to the AI; and it includes delete tools. Atlassian now offers an official hosted server with OAuth sign-in, admin controls and audit logs, which removes most of these concerns.",
+    "plain_english": "This is a popular open-source connector written by an individual developer, not by Atlassian. It would let the AI read and change Jira and Confluence using each engineer's own login token. It is actively maintained and fixed 71 security issues this year, five of them critical, mostly in two bursts in July and November 2026; the current version has no known open vulnerabilities. It can be locked down to only the tools you need.\n\nThe risks: each engineer stores a powerful token on their laptop; tickets written by customers could carry hidden instructions to the AI; and it includes delete tools. Atlassian now offers an official hosted server with OAuth sign-in, admin controls and audit logs, which removes most of these concerns.",
     "strengths": [
       "Every tool is annotated read-only or destructive, and tools can be limited by toolset, allow-list or read-only mode",
       "Clear security policy with published advisories and fixes",
@@ -198,7 +198,7 @@
     "risks": [
       "Long-lived personal API tokens stored in plaintext client configs on ~40 laptops",
       "Prompt injection via customer-written ticket content, with write tools available",
-      "16 advisories in 2026, including a Critical auth bypass (fixed in 0.22.0): pinning and patch tracking are essential",
+      "71 advisories in 2026, including two CVSS 10.0 authentication flaws (fixed in 0.22.0 and 0.23.1): pinning and patch tracking are essential",
       "Live tool definitions not yet captured, so the poisoning gate is unverified"
     ],
     "alternatives": [
@@ -220,6 +220,10 @@
     {
       "label": "GitHub: sooperset/mcp-atlassian",
       "url": "https://github.com/sooperset/mcp-atlassian"
+    },
+    {
+      "label": "GitHub security advisories: sooperset/mcp-atlassian (71 in 2026)",
+      "url": "https://github.com/sooperset/mcp-atlassian/security/advisories"
     },
     {
       "label": "OSV advisories for mcp-atlassian",

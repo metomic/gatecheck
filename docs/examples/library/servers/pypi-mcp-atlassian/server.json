@@ -15,14 +15,14 @@
     "next_review": "2027-02-25",
     "run": "servers/pypi-mcp-atlassian/2026-11-25_0.24.8_new",
     "report": "servers/pypi-mcp-atlassian/2026-11-25_0.24.8_new/report.html",
-    "gatecheck_version": "1.0.11",
+    "gatecheck_version": "1.0.12",
     "rubric_version": "1.0.0",
     "produced_from": {
       "install": "local-folder",
       "path": "~/gatecheck/plugin/skills/mcp-gatecheck",
-      "commit": "caeb0f1691ed7eab969f7d418917b53f40d7b38b",
+      "commit": "220db214db8a6c0584948ef4cce2802d0a1959a2",
       "modified": false,
-      "fingerprint": "sha256:e8c6514c7f5ea90b"
+      "fingerprint": "sha256:c1d700672f3f066d"
     }
   }
 }
