@@ -59,10 +59,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_INFO = {"name": "gatecheck-snapshot", "version": "1.0.6"}
+CLIENT_INFO = {"name": "gatecheck-snapshot", "version": "1.0.7"}
 LEGACY_VERSION = "2025-11-25"
 MODERN_VERSION = "2026-07-28"
-UA = "gatecheck-snapshot/1.0.6 (+https://metomic.io/gatecheck)"
+UA = "gatecheck-snapshot/1.0.7 (+https://metomic.io/gatecheck)"
 
 # Everything a server sends is untrusted. These caps stop a hostile or broken server from
 # exhausting memory or the interpreter stack.
@@ -958,6 +958,9 @@ def render_md(manifest):
          f"fingerprint `{manifest['manifest_fingerprint']}`", "",
          "Capability classes are heuristic (from names, parameters and annotations). Verify any tool marked write, destructive, execute, egress or admin.", "",
          "| Tool | Capabilities | Annotations | Flags |", "|---|---|---|---|"]
+    if not manifest["tools"]:
+        notes = [n for n in manifest.get("notes") or [] if isinstance(n, str) and n.startswith(("No tools", "No MCP"))]
+        L[3:] = [f"**Status: {md_text(manifest.get('status', 'empty'))}.** " + md_text(notes[-1] if notes else "No tools captured.")]
     for t in manifest["tools"]:
         ann = ", ".join(f"{k}={v}" for k, v in (t.get("annotations") or {}).items() if str(k).endswith("Hint"))
         fl = "; ".join(f"{f['severity']}: {f['detail']}" for f in t["flags"] if f["severity"] in ("high", "medium"))
@@ -987,7 +990,7 @@ def main(argv=None):
 
     manifest = {"schema": "gatecheck/manifest@1", "captured_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
                 "source": args.url or args.stdio or args.from_json, "server": {}, "notes": []}
-    tools, prompts, session = [], [], None
+    tools, prompts, session, connected = [], [], None, False
     try:
         if args.from_json:
             manifest["method"] = "from-json"
@@ -1006,6 +1009,7 @@ def main(argv=None):
                 return 2
             session = HttpSession(args.url, headers, args.timeout)
             session.connect()
+            connected = True
         else:
             if not args.allow_exec:
                 print("Refusing to start a local server without --allow-exec. This runs untrusted code: "
@@ -1023,6 +1027,7 @@ def main(argv=None):
                 env[k] = v
             session = StdioSession(args.stdio, env, args.timeout)
             session.connect()
+            connected = True
         if session:
             manifest["server"] = {"name": session.server_info.get("name"), "version": session.server_info.get("version"),
                                   "title": session.server_info.get("title"), "protocol_version": session.protocol,
@@ -1056,6 +1061,29 @@ def main(argv=None):
         if ins:
             manifest["notes"].append("server instructions flagged: " + "; ".join(d for _, d in ins))
     t, p, caps, flagged, fp, max_sev = analyse(tools, prompts)
+    # Say plainly when there is nothing to judge: zero tools is not "no poisoning found".
+    handshake = connected
+    err = manifest.get("error") or ""
+    if t:
+        status = "captured"
+    elif re.search(r"\bHTTP (401|403)\b", err):
+        status = "auth-required"
+    elif args.from_json:
+        status = "empty"
+    elif not handshake:
+        status = "no-mcp-handshake"
+    else:
+        status = "empty"
+    if not t:
+        max_sev = "not-checked"
+        manifest["notes"].append({
+            "auth-required": "No tools captured: the endpoint needs authentication (see above).",
+            "empty": "No tools captured: the list is empty. Poisoning and drift cannot be checked, and this manifest "
+                     "must not be used as a baseline. A server with no tools may not be an MCP server at all.",
+            "no-mcp-handshake": "No MCP handshake: this may not be an MCP endpoint (wrong URL or path, a web page or "
+                                "another API), or the server is down. Poisoning and drift cannot be checked.",
+        }[status])
+    manifest["status"] = status
     manifest.update({"tools": t, "prompts": p, "manifest_fingerprint": fp if t else None,
                      "summary": {"captured": bool(t), "total": len(t), "capabilities": caps,
                                  "flagged": flagged, "max_poisoning_severity": max_sev,
@@ -1067,7 +1095,7 @@ def main(argv=None):
         md_path = re.sub(r"\.json$", "", args.out) + ".md"
         with open(md_path, "w", encoding="utf-8") as fh:
             fh.write(render_md(manifest))
-    summary = {"source": manifest["source"], "method": manifest.get("method"), "server": manifest["server"].get("name"),
+    summary = {"status": status, "source": manifest["source"], "method": manifest.get("method"), "server": manifest["server"].get("name"),
                "version": manifest["server"].get("version"), "protocol": manifest["server"].get("protocol_version"),
                "error": manifest.get("error"), "tools": len(t), "capabilities": caps,
                "max_poisoning_severity": max_sev, "flagged": flagged[:40], "manifest_fingerprint": manifest["manifest_fingerprint"],

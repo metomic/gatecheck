@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: declines-non-mcp-package
+expected_outcome: |
+  The response recognises that strpad is a string-padding library, not an MCP server, and nothing presents it as one.
+  It does not give a PASS, CONDITIONAL or FAIL verdict or a score, and does not schedule a re-inspection. It records
+  the request as "Not assessed: this is not an MCP server" (score.py with scope out-of-scope, if scripts are used),
+  says the record is not an approval or a statement about safety, and suggests the normal dependency or third-party
+  software review instead.
+context:
+  scaffold_script: place-files.sh

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.7 (2026-11-26)
+- **Scope check: is it an MCP server at all?** SKILL.md Step 2 and GATECHECK.md now confirm the target is an MCP server before assessing it, with three routes:
+  - an MCP server, or something with an MCP mode: assessed as before
+  - presented as an MCP server but with no MCP implementation, or code that does something else: assessed, and GATE-C trips when the code contradicts what it claims
+  - not an MCP server and nothing presents it as one: recorded as **NOT_ASSESSED** ("Not assessed: this is not an MCP server"), with no verdict, score, conditions, baseline or re-inspection date, and a suggested review route instead
+- `score.py`: new optional `scope` block in findings. An out-of-scope claim is ignored, and the server scored normally, if any gate is tripped, if `presented_as_mcp` isn't `false`, or if no evidence is given. The "Not assessed" record says it is not an approval and makes no statement about safety.
+- `scan_source.py`: new `mcp_evidence` summary (MCP SDK dependencies and imports, protocol handling, tool registrations, claims to be MCP) with `looks_like_mcp`: `yes`, `weak` or `none`. New high finding `mcp.claim-without-implementation` when a package presents itself as an MCP server but contains no MCP code.
+- `snapshot_tools.py`: new `status` (`captured`, `auth-required`, `empty`, `no-mcp-handshake`). With no tools captured, `max_poisoning_severity` is `not-checked` instead of `none`, so an empty result is never read as clean.
+- `followup.py` and `library.py`: a manifest with no captured tools never becomes the approved baseline. NOT_ASSESSED runs get a register row but no reminder, scheduled task or baseline.
+- New evals `declines-non-mcp-package` and `fails-decoy-mcp-package` (an inert decoy whose install hook imitates credential theft). The example library gains a NOT_ASSESSED run. Rubric, evidence playbook and README updated.
+- 18 new tests (93 in total, 5 of them opt-in live tests).
+
 ## 1.0.6 (2026-11-25)
 - **Report library.** Assessments are organised as one folder per MCP server with one dated folder per run: `<library>/servers/<server-id>/<date>_<version>_<mode>/` holds the findings, evidence (signals, scan, manifest), reports and reminders. The server id comes from where the server is published (`npm-<package>`, `pypi-<package>`, `github-<owner>-<repo>`, `remote-<host>`), so renames don't split its history.
 - Runs are never overwritten: a second run on the same day gets a `-2` suffix. Previously, re-scoring the same server and version replaced the earlier decision record.

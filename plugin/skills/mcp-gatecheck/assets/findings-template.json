@@ -20,6 +20,13 @@
     "data_tier": "public|internal|confidential|restricted",
     "write_needed": false
   },
+  "scope": {
+    "status": "in-scope|out-of-scope",
+    "presented_as_mcp": true,
+    "evidence": "",
+    "what_it_is": "",
+    "suggested_route": ""
+  },
   "assessment": {
     "assessor": "",
     "date": "2026-11-25",

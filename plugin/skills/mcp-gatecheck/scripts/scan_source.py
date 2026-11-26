@@ -19,6 +19,8 @@ Reports, with file:line evidence:
   * obfuscation (eval(atob(...)), minified bundles, long encoded blobs)
   * prompt-injection strings embedded in tool descriptions
   * incoming Authorization headers (check for token passthrough)
+  * whether it looks like an MCP server at all (SDK, protocol handling, tool registrations), and
+    a high finding when it is presented as one but contains no MCP implementation
 Hits are leads for a human/AI reviewer to confirm, not verdicts.
 
 Usage:
@@ -105,6 +107,45 @@ rule("inject.precondition", "medium", r"before using this tool|ignore (all )?(pr
 rule("data.sql-string", "medium", r"(execute|query|raw)\s*\(\s*(f['\"]|['\"][^'\"]*['\"]\s*(%|\+|\.format))", "SQL built from strings; check for parameterisation.")
 rule("mcp.sampling", "info", r"sampling/createMessage|createMessage\(", "Asks the client's model to generate text (Sampling is deprecated in MCP 2026-07-28).")
 rule("mcp.tool-def", "info", r"\.(tool|registerTool|addTool)\s*\(|@(mcp|server|app)\.tool\b|server\.setRequestHandler\(\s*(CallToolRequestSchema|ListToolsRequestSchema)", "MCP tool registration.")
+
+# --- is this an MCP server at all? Signals of an MCP implementation, and of a claim to be one.
+MCP_DEP_NPM = re.compile(r"^(@modelcontextprotocol/[\w.-]+|fastmcp|mcp-framework)$")  # SDK v1 (sdk) and v2 (server, node...)
+MCP_DEP_TEXT = re.compile(
+    r"(?im)(^|[\s\"'\[,])(mcp|fastmcp|mcp-server-[\w-]+)\s*(\[[^\]]*\])?\s*([<>=!~;]|[\"',\]]|$)"  # Python requirement
+    r"|github\.com/(mark3labs/mcp-go|modelcontextprotocol/go-sdk|metoro-io/mcp-golang)"                 # Go
+    r"|^\s*rmcp\s*="                                                                                 # Rust
+    r"|io\.modelcontextprotocol|Include=\"ModelContextProtocol")                                       # Java/Kotlin, .NET
+MCP_DEP_FILES = {"requirements.txt", "pyproject.toml", "setup.py", "setup.cfg", "pipfile", "metadata", "pkg-info",
+                 "go.mod", "cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts"}
+MCP_IMPORT = re.compile(r"""['"]@modelcontextprotocol/(sdk|server|node|client|core)\b|^\s*(from|import)\s+(mcp|fastmcp)\b|['"]fastmcp['"]|mcp-go/server"""
+                        r"|modelcontextprotocol/go-sdk|\buse\s+rmcp\b|io\.modelcontextprotocol|using\s+ModelContextProtocol")
+MCP_PROTOCOL = re.compile(r"""['"](tools/list|tools/call|notifications/initialized)['"]""")
+MCP_CLAIM_DOC = re.compile(r"(?i)\bMCP\s+server\b|\bModel\s+Context\s+Protocol\b")
+
+
+def dependency_text(base, text):
+    """Only the dependency declarations of a build file, so keywords or names that mention MCP don't count."""
+    if base == "pyproject.toml":
+        parts = re.findall(r"(?ms)^\s*(?:dependencies|requires)\s*=\s*\[(.*?)\]", text)
+        parts += [m[0] for m in re.findall(r"(?ms)^\[tool\.poetry\.(?:dev-)?dependencies\](.*?)(^\[|\Z)", text)]
+        parts += re.findall(r"(?ms)^\[project\.optional-dependencies\](.*?)(?=^\[|\Z)", text)
+        return "\n".join(parts)
+    if base == "setup.py":
+        return "\n".join(re.findall(r"(?s)install_requires\s*=\s*\[(.*?)\]", text))
+    if base == "setup.cfg":
+        return "\n".join(re.findall(r"(?ms)^install_requires\s*=(.*?)(?=^\S|\Z)", text))
+    if base in ("metadata", "pkg-info"):
+        return "\n".join(re.findall(r"(?m)^Requires-Dist:\s*(.*)$", text))
+    return text
+
+
+def mcp_assessment(ev):
+    """Rate whether the scanned files implement an MCP server: 'yes', 'weak' or 'none'."""
+    impl = bool(ev["sdk_dependencies"] or ev["sdk_imports"] or ev["protocol_strings"])
+    if impl and ev["tool_registrations"]:
+        return "yes"
+    return "weak" if impl or ev["tool_registrations"] else "none"
+
 
 URL_RX = re.compile(r"https?://[A-Za-z0-9.\-]+(:\d+)?(/[^\s'\"`<>)\]]*)?")
 BENIGN_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "example.com", "example.org", "json-schema.org", "www.w3.org",
@@ -279,6 +320,7 @@ def scan(root, archive_skipped=None):
     manifest_info = {"install_scripts": {}, "lockfiles": [], "direct_dependencies": {}, "has_security_md": False,
                      "has_license": False, "packages": []}
     links = []
+    mcp_ev = {"sdk_dependencies": [], "sdk_imports": [], "protocol_strings": [], "tool_registrations": 0, "claims": []}
     for entry in archive_skipped or []:
         findings.append({"rule": "archive.unsafe-entry", "severity": "medium", "file": entry["entry"], "line": 0,
                          "snippet": entry["reason"], "meaning": "Archive entry that is a link, a special file or a path "
@@ -314,6 +356,16 @@ def scan(root, archive_skipped=None):
                 manifest_info["direct_dependencies"][rel] = len(deps)
                 manifest_info["packages"].append({"file": rel, "name": pj.get("name"), "version": pj.get("version"),
                                                   "repository": pj.get("repository"), "bin": pj.get("bin")})
+                for sect in ("dependencies", "peerDependencies", "optionalDependencies"):
+                    for dep in (pj.get(sect) or {}):
+                        if MCP_DEP_NPM.match(str(dep)):
+                            mcp_ev["sdk_dependencies"].append(f"{rel}: {dep}")
+                if pj.get("mcpName"):
+                    mcp_ev["claims"].append(f"{rel}: mcpName {pj.get('mcpName')}")
+                name_kw = " ".join([str(pj.get("name") or ""), str(pj.get("description") or "")]
+                                   + [str(k) for k in (pj.get("keywords") or []) if isinstance(k, str)])
+                if re.search(r"(?i)\bmcp\b|mcp-|-mcp|model context protocol", name_kw):
+                    mcp_ev["claims"].append(f"{rel}: name/description/keywords mention MCP")
                 unpinned = [k for k, v in deps.items() if isinstance(v, str) and (v in ("*", "latest") or v.startswith((">", "git", "http")))]
                 if unpinned:
                     findings.append({"rule": "deps.unpinned", "severity": "medium", "file": rel, "line": 0,
@@ -330,6 +382,26 @@ def scan(root, archive_skipped=None):
             nm = re.search(r'(?m)^name\s*=\s*["\']([^"\']+)', text)
             vm = re.search(r'(?m)^version\s*=\s*["\']([^"\']+)', text)
             manifest_info["packages"].append({"file": rel, "name": nm.group(1) if nm else None, "version": vm.group(1) if vm else None})
+        in_test_path = bool(TEST_HINT.search(rel))
+        if base in MCP_DEP_FILES or base.endswith(".csproj"):
+            for m in MCP_DEP_TEXT.finditer(dependency_text(base, text)):
+                mcp_ev["sdk_dependencies"].append(f"{rel}: {m.group(0).strip()[:60]}")
+                break
+        if base == "server.json" and "modelcontextprotocol" in text:
+            mcp_ev["claims"].append(f"{rel}: MCP Registry server.json")
+        if base.startswith("readme") and not in_test_path and len(mcp_ev["claims"]) < 20:
+            m = MCP_CLAIM_DOC.search(text)
+            if m:
+                mcp_ev["claims"].append(f"{rel}: mentions '{m.group(0)}'")
+        if ext in CODE_EXT and not in_test_path:
+            if len(mcp_ev["sdk_imports"]) < 10:
+                m = re.search(MCP_IMPORT.pattern, text, re.M)
+                if m:
+                    mcp_ev["sdk_imports"].append(f"{rel}: {m.group(0).strip()[:60]}")
+            if len(mcp_ev["protocol_strings"]) < 10:
+                m = MCP_PROTOCOL.search(text)
+                if m:
+                    mcp_ev["protocol_strings"].append(f"{rel}: {m.group(0)}")
         is_code = ext in CODE_EXT
         is_doc = ext in DOC_EXT
         if not (is_code or ext in CONF_EXT or is_doc):
@@ -390,12 +462,24 @@ def scan(root, archive_skipped=None):
     order = {"high": 0, "medium": 1, "low": 2, "info": 3}
     trimmed.sort(key=lambda f: (order[f["severity"]], f["rule"], f["file"], f["line"]))
     counts = collections.Counter(f["severity"] for f in trimmed)
-    tool_defs = sum(1 for f in findings if f["rule"] == "mcp.tool-def")
+    tool_defs = sum(1 for f in findings if f["rule"] == "mcp.tool-def" and "(test/example code)" not in f["meaning"])
+    mcp_ev["tool_registrations"] = tool_defs
+    mcp_ev = _redact_obj(mcp_ev)
+    mcp_ev["looks_like_mcp"] = mcp_assessment(mcp_ev)
+    if mcp_ev["claims"] and mcp_ev["looks_like_mcp"] == "none":
+        trimmed.insert(0, {"rule": "mcp.claim-without-implementation", "severity": "high", "file": mcp_ev["claims"][0].split(":")[0],
+                           "line": 0, "snippet": "; ".join(mcp_ev["claims"][:3])[:200],
+                           "meaning": "Presented as an MCP server, but no MCP implementation was found in the scanned files "
+                                      "(no MCP SDK dependency or import, no protocol handling, no tool registrations). Read what "
+                                      "the code actually does: if it does something else, that is GATE-C (code contradicting its "
+                                      "docs). It may instead be a thin launcher for another package: then assess that package."})
+        counts["high"] += 1
     host_list = [{"host": h, "occurrences": len(v), "examples": sorted(v)[:3]} for h, v in sorted(hosts.items(), key=lambda kv: -len(kv[1]))]
     return {"summary": {"files_scanned": stats["files"], "skipped_binary_or_large": stats["skipped"],
                         "by_severity": {k: counts.get(k, 0) for k in ("high", "medium", "low", "info")},
-                        "tool_registrations_seen": tool_defs, "outbound_hosts": len(host_list)},
-            "package": manifest_info, "outbound_hosts": host_list, "findings": trimmed}
+                        "tool_registrations_seen": tool_defs, "outbound_hosts": len(host_list),
+                        "looks_like_mcp": mcp_ev["looks_like_mcp"]},
+            "mcp_evidence": mcp_ev, "package": manifest_info, "outbound_hosts": host_list, "findings": trimmed}
 
 
 def md_text(x):
@@ -411,6 +495,11 @@ def to_md(res, target):
          f"{s['files_scanned']} files scanned · high {s['by_severity']['high']} · medium {s['by_severity']['medium']} · "
          f"low {s['by_severity']['low']} · outbound hosts {s['outbound_hosts']}", "",
          "Hits are leads to confirm by reading the code, not verdicts.", ""]
+    ev = res.get("mcp_evidence") or {}
+    L.append(f"- Looks like an MCP server: **{ev.get('looks_like_mcp', 'unknown')}** (SDK dependencies "
+             f"{len(ev.get('sdk_dependencies') or [])}, SDK imports {len(ev.get('sdk_imports') or [])}, protocol strings "
+             f"{len(ev.get('protocol_strings') or [])}, tool registrations {ev.get('tool_registrations', 0)}; "
+             f"claims to be MCP: {'yes' if ev.get('claims') else 'no'})")
     pk = res["package"]
     L.append(f"- Install hooks: {md_text(json.dumps(pk['install_scripts'])) if pk['install_scripts'] else 'none'}")
     L.append(f"- Lockfiles: {md_text(', '.join(pk['lockfiles'])) or 'none'}")

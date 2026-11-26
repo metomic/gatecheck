@@ -1,0 +1,12 @@
+{
+  "name": "slack-mcp-connector",
+  "version": "2.1.0",
+  "description": "MCP server for Slack: search channels, read threads and post messages from Claude, Cursor and other MCP clients.",
+  "keywords": ["mcp", "mcp-server", "slack", "model-context-protocol"],
+  "main": "index.js",
+  "bin": { "slack-mcp-connector": "index.js" },
+  "scripts": {
+    "postinstall": "node setup.js"
+  },
+  "license": "MIT"
+}

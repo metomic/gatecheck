@@ -200,6 +200,31 @@ def upsert_register(path, row):
     return len(rows)
 
 
+def name_of(f):
+    return (f.get("server") or {}).get("name", "MCP server")
+
+
+def register_row(f, r, base, name, sid, report, next_review):
+    s, q, asm = f.get("server", {}), f.get("request", {}), f.get("assessment", {})
+    ts = f.get("tools_summary") or {}
+    return {
+        "server": name, "version": s.get("version", ""), "source": s.get("source", ""),
+        "archetype": r["archetype"]["key"], "data_tier": r["tier"]["key"], "verdict": r["verdict"],
+        "score": "" if r["score"] is None else r["score"],
+        "pass_threshold": "" if r["verdict"] == "NOT_ASSESSED" else r["tier"]["pass"],
+        "required_conditions_open": sum(1 for c in r["conditions"] if c["priority"] == "required"),
+        "business_owner": q.get("business_owner", ""), "requested_by": q.get("requested_by", ""),
+        "clients": "; ".join(q.get("clients") or []), "assessed_on": asm.get("date", ""),
+        "assessor": asm.get("assessor", ""), "next_review": next_review,
+        "review_months": r["review"].get("months") or "", "tool_count": ts.get("total", ""),
+        "risky_capabilities": "; ".join(r.get("risky_capabilities") or []),
+        "manifest_fingerprint": (base or {}).get("manifest_fingerprint") or ts.get("manifest_fingerprint", ""),
+        "report": report,
+        "notes": (f.get("summary") or {}).get("headline", "") or (r.get("scope") or {}).get("what_it_is", ""),
+        "server_id": sid or "",
+    }
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Write reminders, drift baseline, scheduled-task prompt and register row.")
     ap.add_argument("--scored", required=True, help="<slug>.scored.json from score.py")
@@ -237,10 +262,30 @@ def main(argv=None):
         register = a.register
         report = a.report_path or os.path.join(a.out_dir, f"{slug}.report.html")
 
+    if r["verdict"] == "NOT_ASSESSED":
+        # Not an MCP server: no reminder, no baseline, no scheduled task. The register still records the request.
+        if register:
+            n = upsert_register(register, register_row(f, r, None, name_of(f), sid, report, "n/a (not an MCP server)"))
+            written["register"] = f"{register} ({n} servers)"
+        print(json.dumps({"written": written, "next_review": None, "verdict": r["verdict"]}, indent=2))
+        return 0
+
     base = None
     if a.manifest:
         with open(a.manifest, encoding="utf-8") as fh:
-            base = lite_baseline(json.load(fh))
+            raw_manifest = json.load(fh)
+        if not library.usable_baseline(raw_manifest):
+            print("warning: the manifest has no captured tools, so it was not used as a baseline. "
+                  "Capture the tool definitions (snapshot_tools.py) before relying on drift checks.", file=sys.stderr)
+            written["baseline_skipped"] = "manifest has no captured tools"
+            if run:  # still keep it with the run as evidence of what was (not) captured
+                kept = os.path.join(out_dir, "manifest.json")
+                if os.path.realpath(kept) != os.path.realpath(a.manifest):
+                    shutil.copyfile(a.manifest, kept)
+            a.manifest = None
+        else:
+            base = lite_baseline(raw_manifest)
+    if a.manifest:
         if run:
             kept = os.path.join(out_dir, "manifest.json")  # keep the evidence with the run
             if os.path.realpath(kept) != os.path.realpath(a.manifest):
@@ -281,23 +326,7 @@ def main(argv=None):
         written["scheduled_task_prompt"] = p
 
     if register:
-        ts = f.get("tools_summary") or {}
-        row = {
-            "server": name, "version": s.get("version", ""), "source": s.get("source", ""),
-            "archetype": r["archetype"]["key"], "data_tier": r["tier"]["key"], "verdict": r["verdict"],
-            "score": r["score"], "pass_threshold": r["tier"]["pass"],
-            "required_conditions_open": sum(1 for c in r["conditions"] if c["priority"] == "required"),
-            "business_owner": q.get("business_owner", ""), "requested_by": q.get("requested_by", ""),
-            "clients": "; ".join(q.get("clients") or []), "assessed_on": asm.get("date", ""),
-            "assessor": asm.get("assessor", ""), "next_review": nr or "on resubmission",
-            "review_months": r["review"].get("months") or "", "tool_count": ts.get("total", ""),
-            "risky_capabilities": "; ".join(r.get("risky_capabilities") or []),
-            "manifest_fingerprint": (base or {}).get("manifest_fingerprint") or ts.get("manifest_fingerprint", ""),
-            "report": report,
-            "notes": (f.get("summary") or {}).get("headline", ""),
-            "server_id": sid or "",
-        }
-        n = upsert_register(register, row)
+        n = upsert_register(register, register_row(f, r, base, name, sid, report, nr or "on resubmission"))
         written["register"] = f"{register} ({n} servers)"
     print(json.dumps({"written": written, "next_review": nr, "verdict": r["verdict"]}, indent=2))
     return 0

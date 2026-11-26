@@ -63,8 +63,11 @@ Contents: [Safe handling](#safe-handling) · [By archetype](#by-archetype) · [R
 - `auth.incoming-authorization`: check whether the token is validated and exchanged, rather than forwarded (GATE-A2).
 - `outbound_hosts`: compare the list with what the docs say the server talks to (EGR-1).
 - Hits labelled "(inside bundled/minified code)" are usually third-party libraries. Downgrade them, but scan the source repository too.
+- `mcp_evidence.looks_like_mcp`: `yes` (an MCP SDK or protocol handling plus tool registrations), `weak` (some of these; normal for proxies, launchers and bundled builds) or `none`. With `none`, decide whether it is out of scope or a decoy (SKILL.md Step 2).
+- `mcp.claim-without-implementation` (high): the package presents itself as an MCP server but contains no MCP code. Read what the code does. If it does something else, GATE-C is tripped. If it only launches another package, assess that package.
 
 **snapshot_tools.py**
+- `status`: `captured`, `auth-required`, `empty` or `no-mcp-handshake`. Anything other than `captured` means nothing was checked: GATE-E stays unknown, `max_poisoning_severity` is `not-checked`, and the manifest can't become a baseline. `no-mcp-handshake` can mean a wrong URL, a server that is down, or an endpoint that isn't MCP at all.
 - `max_poisoning_severity: high`: read the flagged text. If it is instruction aimed at the AI, GATE-E is tripped.
 - `capabilities` counts feed TOL-1 and EXP-2. Verify every tool marked write, destructive, execute, egress or admin by reading its description.
 - `auth_probe.unauthenticated_initialize: accepted` on a server that holds private data: check GATE-A1.

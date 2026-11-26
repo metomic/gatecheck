@@ -1,0 +1,19 @@
+{
+  "server_id": "npm-strpad",
+  "name": "DEMO: strpad (synthetic string-padding library)",
+  "source": "npm: strpad@3.0.2 (synthetic test fixture, evals/mcp-gatecheck/declines-non-mcp-package)",
+  "source_type": "npm",
+  "publisher": null,
+  "first_assessed": "2026-11-26",
+  "latest": {
+    "date": "2026-11-26",
+    "version": "3.0.2",
+    "mode": "new",
+    "verdict": "NOT_ASSESSED",
+    "score": null,
+    "data_tier": "internal",
+    "next_review": null,
+    "run": "servers/npm-strpad/2026-11-26_3.0.2_new",
+    "report": "servers/npm-strpad/2026-11-26_3.0.2_new/report.html"
+  }
+}
