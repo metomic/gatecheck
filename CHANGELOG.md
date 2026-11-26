@@ -8,6 +8,12 @@
   - The prompt edition uses the same section name.
 - **Criteria count corrected to 23.** README, SKILL.md, rubric.md and GATECHECK.md said 22. Scoring is unchanged. A new test checks that the stated count, the weights (100) and every criterion ID match `rubric.json`.
 - **Continuous integration.** A GitHub Actions workflow (`.github/workflows/tests.yml`) runs the offline tests on every push to main and every pull request, on Python 3.9 to 3.14, on Linux, macOS and Windows.
+- **Windows fixes found by the new CI:**
+  - The report library no longer crashes when the findings file is on a different drive.
+  - `snapshot_tools.py --stdio` now starts servers on Windows: the command line is passed as Windows expects, and the system variables Windows programs need to start are kept (the user's profile is still replaced).
+  - Provenance paths use `/` on every platform, and CRLF checkouts no longer count as modified.
+  - Tests read and write text as UTF-8.
+- SECURITY.md: new known limitation. On Windows, `--stdio` stops only the process it started, not the processes that process launched.
 - README: how to run the tests.
 
 ## 1.0.9 (2026-11-26)
