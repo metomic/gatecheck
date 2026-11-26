@@ -12,7 +12,7 @@
 - **One version source.** The scripts read the version from SKILL.md when they run, instead of each holding a copy. SKILL.md is in both the plugin and the uploaded zip. A warning appears if `plugin.json` disagrees.
 - **Baselines carry it too.** Tool manifests, both baseline formats and the baseline entry in `server.json` record `gatecheck_version`, `rubric_version` and `produced_from`. So do `signals.json` and scan results. `diff_tools.py` adds a `method_note` when the baseline was captured by a different Gatecheck version, including baselines from before 1.0.9.
 - `runs.jsonl` and `server.json` record `produced_from`. `register.csv` gains a `produced_from` column, and the `index.md` Gatecheck column shows the version and install type (for example "v1.0.9 marketplace" or "v1.0.9 local, modified").
-- 12 new tests (112 in total, 5 of them opt-in live tests).
+- 10 new tests (110 in total, 5 of them opt-in live tests).
 
 ## 1.0.8 (2026-11-26)
 - **Every record says which version produced it.** Reports show "produced by Gatecheck v1.0.8, rubric v1.0.0" in the details line under the title and in the footer (previously only "gatecheck/1.0.7" in the footer). The "Not assessed" record is stamped too.
