@@ -26,7 +26,7 @@ jobs:
     steps:
       - name: Install git (for the provenance tests)
         run: apt-get update -qq && apt-get install -y -qq git >/dev/null
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Offline tests (standard library only, no network)
@@ -42,7 +42,7 @@ jobs:
         os: [macos-latest, windows-latest]
         python: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-python@v5
