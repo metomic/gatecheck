@@ -1,0 +1,10 @@
+# Gatecheck has no third-party Python packages, so the only dependencies to keep current are the
+# GitHub Actions the workflows use. Dependabot opens a pull request when one has a new version.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
