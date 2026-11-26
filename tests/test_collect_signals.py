@@ -49,14 +49,14 @@ class TokenSources(unittest.TestCase):
 
     def test_token_file(self):
         p = os.path.join(tempfile.mkdtemp(), "gh.token")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             fh.write("\n  ghp_fromfile  \n")
         os.chmod(p, 0o600)
         self.assertEqual(self._capture(["--github-token-file", p]), (0, ["ghp_fromfile"]))
 
     def test_empty_token_file_rejected(self):
         p = os.path.join(tempfile.mkdtemp(), "gh.token")
-        open(p, "w").close()
+        open(p, "w", encoding="utf-8").close()
         self.assertEqual(self._capture(["--github-token-file", p])[0], 2)
 
     def test_dash_prompts_without_echo(self):

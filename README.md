@@ -75,7 +75,7 @@ The scripts treat everything they read (server responses, packages, checkouts, f
 ## How a verdict is reached
 
 1. **Gates first.** Any tripped hard-fail gate means FAIL. The gates cover impersonation or malware, unauthenticated access, credential anti-patterns, unrestricted code execution, poisoned tool definitions, malicious code, an unaccountable operator, undisclosed exfiltration, and an unpatched High/Critical vulnerability.
-2. **Then score.** 22 weighted criteria add up to 100. Unverified evidence scores zero (fail closed) and becomes a question for the vendor.
+2. **Then score.** 23 weighted criteria add up to 100. Unverified evidence scores zero (fail closed) and becomes a question for the vendor.
 3. **The bar rises with the data.** PASS needs at least 70 for public data, 75 for internal, 80 for confidential and 85 for restricted. Missing key controls, unverified gates or required conditions cap the result at CONDITIONAL.
 4. **Not an MCP server?** Gatecheck first checks that it is looking at an MCP server. A library, CLI or API that nothing presents as an MCP server gets a short "Not assessed" record with no verdict. A package presented as an MCP server is always assessed, and if its code does something else, that is a hard fail.
 
@@ -98,7 +98,7 @@ Community support via GitHub issues, on a reasonable-efforts basis. For security
 
 ## Contributing
 
-Issues and pull requests are welcome, especially new detection patterns, rubric improvements, and real-world cases where Gatecheck got it wrong. Report vulnerabilities privately (see [SECURITY.md](SECURITY.md)). Test cases live in [`evals/`](evals/); some contain deliberately poisoned sample data.
+Issues and pull requests are welcome, especially new detection patterns, rubric improvements, and real-world cases where Gatecheck got it wrong. Report vulnerabilities privately (see [SECURITY.md](SECURITY.md)). Test cases live in [`evals/`](evals/); some contain deliberately poisoned sample data. Run the tests with `python3 -m unittest discover -s tests` (standard library only, no network; add `GATECHECK_LIVE=1` for the live checks against public services). GitHub Actions runs them on Python 3.9 to 3.14 on Linux, macOS and Windows for every push and pull request.
 
 ## About
 

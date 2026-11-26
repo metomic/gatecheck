@@ -1,0 +1,50 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Linux runs in the official Python images, so every supported version is available
+  # (GitHub's newest Ubuntu runner no longer offers Python 3.9).
+  linux:
+    name: Python ${{ matrix.python }} on Linux
+    runs-on: ubuntu-latest
+    container: python:${{ matrix.python }}-slim
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - name: Install git (for the provenance tests)
+        run: apt-get update -qq && apt-get install -y -qq git >/dev/null
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline tests (standard library only, no network)
+        run: python -W error::ResourceWarning -m unittest discover -s tests -v
+
+  macos-windows:
+    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        python: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Offline tests (standard library only, no network)
+        run: python -W error::ResourceWarning -m unittest discover -s tests -v

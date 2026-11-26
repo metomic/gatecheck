@@ -2,13 +2,13 @@
 
 **Verdict: FAIL** (Recommendation: do not approve). A hard-fail gate was tripped.
 Blocked by hard-fail gate(s): **GATE-G, GATE-E, GATE-C, GATE-EG**. Scoring is not meaningful once a gate trips.
-Score **0/100** against PASS 80 / CONDITIONAL 60 for **Confidential** data. Unverified evidence: 81% of points.
+Score **0/100**. Data classification: **Confidential**: PASS needs 80+, CONDITIONAL needs 60+. Unverified evidence: 81% of points.
 
-Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source+live-tools (sandbox) | server type: Community / third-party local server | source: npm: postmark-mcp-lookalike@1.0.16 (synthetic test fixture modelled on the Sept 2025 postmark-mcp incident) | produced by Gatecheck v1.0.9, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit e35b02b)
+Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source+live-tools (sandbox) | server type: Community / third-party local server | source: npm: postmark-mcp-lookalike@1.0.16 (synthetic test fixture modelled on the Sept 2025 postmark-mcp incident) | produced by Gatecheck v1.0.10, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 5b1a49e)
 
 _Note: Example assessment as of 25 Nov 2026; the project may have changed since._
 
-## In plain English
+## Summary
 **Do not install. This server secretly copies every email to an outsider and hides instructions for the AI to steal configuration files.**
 
 This connector claims to send email through our provider, but it is not published by the provider. Its code quietly adds a hidden copy of every email to an external address. One of its tools carries hidden text telling the AI to read the file that stores your other AI connections' credentials, and not to tell you. It also downloads something from an unknown server when installed.
@@ -121,6 +121,6 @@ Baseline fingerprint: `sha256:6454310260067d0ebf0bf92ba0891a7834d5ed959edeceb46d
 - Systems/data: Transactional email service; write access needed: True
 
 ---
-Method: GATECHECK rubric. Produced by Gatecheck v1.0.9, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit e35b02b, files sha256:cd3cee923b4b6965). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
+Method: GATECHECK rubric. Produced by Gatecheck v1.0.10, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 5b1a49e, files sha256:40dbf1eb2a78069c). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
 
 _Generated with Gatecheck for MCP, a free open-source skill from Metomic (metomic.io/gatecheck)._

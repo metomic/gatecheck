@@ -72,7 +72,7 @@ class PathSafety(unittest.TestCase):
         f = _json(ATL)
         f["server"].update({"id": "../../outside", "version": "../../../etc"})
         p = os.path.join(root, "f.json")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             json.dump(f, fh)
         run_main(score, [p, "--library", library, "--quiet"])
         self.assertFalse(os.path.exists(os.path.join(root, "outside")))
@@ -108,7 +108,7 @@ class Runs(unittest.TestCase):
                          ("CONDITIONAL", "0.24.8", "servers/pypi-mcp-atlassian/2026-11-25_0.24.8_new"))
         info = _json(os.path.join(self.library, "servers", "pypi-mcp-atlassian", "server.json"))
         self.assertEqual(info["latest"]["next_review"], "2027-02-25")
-        with open(os.path.join(self.library, "index.md")) as fh:
+        with open(os.path.join(self.library, "index.md"), encoding="utf-8") as fh:
             self.assertIn("pypi-mcp-atlassian", fh.read())
 
     def test_rerun_never_overwrites(self):
@@ -124,7 +124,7 @@ class Runs(unittest.TestCase):
                                 "--date", "2026-11-25"])
         run_dir = json.loads(out)["run_dir"]
         f = os.path.join(run_dir, "findings.json")
-        with open(ATL) as src, open(f, "w") as dst:
+        with open(ATL, encoding="utf-8") as src, open(f, "w", encoding="utf-8") as dst:
             dst.write(src.read())
         run_main(score, [f, "--library", self.library, "--quiet"])
         run_main(score, [f, "--library", self.library, "--quiet"])  # assessor corrected a rating and re-scored
@@ -162,7 +162,7 @@ class FollowupAndBaseline(unittest.TestCase):
         rows = _register(self.library)
         self.assertEqual(rows[0]["server_id"], "pypi-mcp-atlassian")
         self.assertEqual(rows[0]["report"], "servers/pypi-mcp-atlassian/2026-11-25_0.24.8_new/report.html")
-        with open(os.path.join(run_dir, "scheduled-task.md")) as fh:
+        with open(os.path.join(run_dir, "scheduled-task.md"), encoding="utf-8") as fh:
             self.assertIn("--server pypi-mcp-atlassian", fh.read())
 
     def test_failed_run_never_becomes_the_baseline(self):
@@ -176,7 +176,7 @@ class FollowupAndBaseline(unittest.TestCase):
         f = _json(ATL)
         f["server"]["name"] = "Atlassian MCP (renamed)"
         p = os.path.join(self.root, "renamed.json")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             json.dump(f, fh)
         run_main(fu, ["--scored", self._scored(p), "--library", self.library])
         rows = _register(self.library)
@@ -215,14 +215,14 @@ class IndexSafety(unittest.TestCase):
         f = copy.deepcopy(_json(ATL))
         f["server"]["name"] = "<img src=x onerror=alert(1)> | [x](javascript:alert(1))"
         p = os.path.join(root, "f.json")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             json.dump(f, fh)
         run_main(score, [p, "--library", library, "--quiet"])
-        with open(os.path.join(library, "index.md")) as fh:
+        with open(os.path.join(library, "index.md"), encoding="utf-8") as fh:
             idx = fh.read()
         self.assertNotIn("<img", idx)
         self.assertNotRegex(idx, r"(?<!\\)\]\(javascript:")  # brackets must be escaped, so no live link
-        with open(os.path.join(library, "runs.jsonl")) as fh:
+        with open(os.path.join(library, "runs.jsonl"), encoding="utf-8") as fh:
             self.assertTrue(all(ord(c) < 128 for c in fh.read()))
 
 
