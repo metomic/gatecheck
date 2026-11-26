@@ -142,7 +142,10 @@ def run_location(library, path):
     """If path is inside <library>/servers/<id>/<run>/, return (server_id, run_dir); else None."""
     lib = os.path.realpath(library)
     p = os.path.realpath(path)
-    rel = os.path.relpath(p, os.path.join(lib, SERVERS))
+    try:
+        rel = os.path.relpath(p, os.path.join(lib, SERVERS))
+    except ValueError:  # Windows: a different drive is never inside the library
+        return None
     parts = rel.split(os.sep)
     if rel.startswith("..") or len(parts) < 2:
         return None
@@ -150,7 +153,10 @@ def run_location(library, path):
 
 
 def rel(library, path):
-    return os.path.relpath(os.path.realpath(path), os.path.realpath(library)).replace(os.sep, "/")
+    try:
+        return os.path.relpath(os.path.realpath(path), os.path.realpath(library)).replace(os.sep, "/")
+    except ValueError:  # Windows: different drives
+        return os.path.realpath(path).replace(os.sep, "/")
 
 
 # --------------------------------------------------------------------------- atomic writes

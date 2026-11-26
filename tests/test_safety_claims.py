@@ -97,12 +97,12 @@ class NeverCallsTools(unittest.TestCase):
             code, out = run_main(snap, ["--stdio", f"{sys.executable} {script} {log}", "--allow-exec", "--yes",
                                         "--timeout", "5"])
         self.assertEqual(json.loads(out)["tools"], 1)
-        with open(log) as fh:
+        with open(log, encoding="utf-8") as fh:
             methods = [m for m in fh.read().split("\n") if m]
         self.assertTrue(set(methods) <= ALLOWED_MCP_METHODS, methods)
 
     def test_source_never_builds_a_tool_call(self):
-        with open(os.path.join(ROOT, "plugin", "skills", "mcp-gatecheck", "scripts", "snapshot_tools.py")) as fh:
+        with open(os.path.join(ROOT, "plugin", "skills", "mcp-gatecheck", "scripts", "snapshot_tools.py"), encoding="utf-8") as fh:
             src = fh.read()
         self.assertNotIn("tools/call", src)
 

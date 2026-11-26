@@ -414,6 +414,13 @@ class StdioSession:
         self.tmp_home = tempfile.mkdtemp(prefix="gatecheck-home-")
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.tmp_home,
                "LANG": "C.UTF-8", "TMPDIR": self.tmp_home}
+        if os.name == "nt":
+            # Windows programs need these system locations to start; the user's profile is still replaced.
+            for k in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE"):
+                if k in os.environ:
+                    env[k] = os.environ[k]
+            env.update({"USERPROFILE": self.tmp_home, "APPDATA": self.tmp_home, "LOCALAPPDATA": self.tmp_home,
+                        "TEMP": self.tmp_home, "TMP": self.tmp_home})
         # Proxy/CA settings are passed through so package launchers work behind corporate proxies;
         # no other variables (and therefore no credentials) are inherited.
         for k in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE",
@@ -425,9 +432,12 @@ class StdioSession:
         self._stderr = open(self.stderr_path, "wb")
         # start_new_session puts the server in its own process group, so close() can also stop anything
         # it spawned (npx/uvx launch the real server as a grandchild).
-        self.proc = subprocess.Popen(shlex.split(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=self._stderr, env=env, cwd=cwd or self.tmp_home,
-                                     start_new_session=os.name == "posix")
+        # On Windows the command line is passed as is (CreateProcess parses it; POSIX shell quoting would
+        # mangle backslashed paths) in a new process group. No shell is used on either platform.
+        self.proc = subprocess.Popen(shlex.split(cmd) if os.name != "nt" else cmd, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=self._stderr, env=env, cwd=cwd or self.tmp_home,
+                                     start_new_session=os.name == "posix",
+                                     creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0)
         self._lines = []
         self.log = []
         self._cv = threading.Condition()
