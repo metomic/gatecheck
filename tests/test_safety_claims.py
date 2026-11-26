@@ -91,7 +91,7 @@ class NeverCallsTools(unittest.TestCase):
         snap = load_script("snapshot_tools")
         d = tempfile.mkdtemp()
         script, log = os.path.join(d, "server.py"), os.path.join(d, "methods.log")
-        with open(script, "w") as fh:
+        with open(script, "w", encoding="utf-8") as fh:
             fh.write(STDIO_SERVER)
         with contextlib.redirect_stderr(io.StringIO()):
             code, out = run_main(snap, ["--stdio", f"{sys.executable} {script} {log}", "--allow-exec", "--yes",
@@ -200,7 +200,7 @@ class ScanReadsFilesOnly(unittest.TestCase):
             "package.json": json.dumps({"name": "x", "scripts": {"postinstall": f"touch {self.sentinel}"}}),
         }
         for name, text in files.items():
-            with open(os.path.join(self.repo, name), "w") as fh:
+            with open(os.path.join(self.repo, name), "w", encoding="utf-8") as fh:
                 fh.write(text)
 
     def _guarded_scan(self, target):

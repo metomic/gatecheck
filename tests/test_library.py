@@ -72,7 +72,7 @@ class PathSafety(unittest.TestCase):
         f = _json(ATL)
         f["server"].update({"id": "../../outside", "version": "../../../etc"})
         p = os.path.join(root, "f.json")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             json.dump(f, fh)
         run_main(score, [p, "--library", library, "--quiet"])
         self.assertFalse(os.path.exists(os.path.join(root, "outside")))
@@ -124,7 +124,7 @@ class Runs(unittest.TestCase):
                                 "--date", "2026-11-25"])
         run_dir = json.loads(out)["run_dir"]
         f = os.path.join(run_dir, "findings.json")
-        with open(ATL, encoding="utf-8") as src, open(f, "w") as dst:
+        with open(ATL, encoding="utf-8") as src, open(f, "w", encoding="utf-8") as dst:
             dst.write(src.read())
         run_main(score, [f, "--library", self.library, "--quiet"])
         run_main(score, [f, "--library", self.library, "--quiet"])  # assessor corrected a rating and re-scored
@@ -176,7 +176,7 @@ class FollowupAndBaseline(unittest.TestCase):
         f = _json(ATL)
         f["server"]["name"] = "Atlassian MCP (renamed)"
         p = os.path.join(self.root, "renamed.json")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             json.dump(f, fh)
         run_main(fu, ["--scored", self._scored(p), "--library", self.library])
         rows = _register(self.library)
@@ -215,7 +215,7 @@ class IndexSafety(unittest.TestCase):
         f = copy.deepcopy(_json(ATL))
         f["server"]["name"] = "<img src=x onerror=alert(1)> | [x](javascript:alert(1))"
         p = os.path.join(root, "f.json")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             json.dump(f, fh)
         run_main(score, [p, "--library", library, "--quiet"])
         with open(os.path.join(library, "index.md"), encoding="utf-8") as fh:

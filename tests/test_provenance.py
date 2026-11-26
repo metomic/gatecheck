@@ -35,7 +35,7 @@ class Version(unittest.TestCase):
         path = os.path.join(skill, "SKILL.md")
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8") as fh:
             fh.write(text.replace(f"  version: {prov.skill_version()}\n", "  version: 9.9.9\n"))
         self.assertEqual(prov.skill_version(skill), "9.9.9")
         self.assertEqual(prov.rubric_version(skill), prov.rubric_version())
@@ -47,7 +47,7 @@ class Version(unittest.TestCase):
         with open(pj, encoding="utf-8") as fh:
             data = json.load(fh)
         data["version"] = "0.0.1"
-        with open(pj, "w") as fh:
+        with open(pj, "w", encoding="utf-8") as fh:
             json.dump(data, fh)
         with contextlib.redirect_stderr(io.StringIO()) as err:
             prov.info(skill)
@@ -67,7 +67,7 @@ class WhereItRanFrom(unittest.TestCase):
         plugins = os.path.join(home, ".claude", "plugins")
         root = os.path.join(plugins, "cache", "metomic", "metomic-gatecheck", "1.0.9")
         skill = _copy_plugin(root)
-        with open(os.path.join(plugins, "installed_plugins.json"), "w") as fh:
+        with open(os.path.join(plugins, "installed_plugins.json"), "w", encoding="utf-8") as fh:
             json.dump({"version": 2, "plugins": {"metomic-gatecheck@metomic": [
                 {"installPath": root, "version": "1.0.9", "gitCommitSha": "a" * 40}]}}, fh)
         pf = prov.produced_from(skill, home=home)
@@ -111,7 +111,7 @@ class WhereItRanFrom(unittest.TestCase):
             fh.write("\nlocal edit\n")
         self.assertTrue(prov.produced_from(skill)["modified"])
         _git(d, "checkout", "--", ".")
-        with open(os.path.join(skill, "scripts", "extra.py"), "w") as fh:
+        with open(os.path.join(skill, "scripts", "extra.py"), "w", encoding="utf-8") as fh:
             fh.write("x = 1\n")
         self.assertTrue(prov.produced_from(skill)["modified"])  # untracked file in the skill
         os.remove(os.path.join(skill, "scripts", "extra.py"))
@@ -121,7 +121,7 @@ class WhereItRanFrom(unittest.TestCase):
     def test_unrelated_parent_repo_without_index_entries_is_not_claimed(self):
         d = tempfile.mkdtemp()
         os.makedirs(os.path.join(d, ".git"))
-        with open(os.path.join(d, ".git", "HEAD"), "w") as fh:
+        with open(os.path.join(d, ".git", "HEAD"), "w", encoding="utf-8") as fh:
             fh.write("ref: refs/heads/main\n")
         skill = _copy_plugin(os.path.join(d, "vendor", "plugin"))
         self.assertIsNone(prov.produced_from(skill)["modified"])
@@ -149,7 +149,7 @@ class OutputsCarryTheStamp(unittest.TestCase):
         # a baseline captured before 1.0.9 has no version: the drift report says so
         old = os.path.join(d, "old.json")
         manifest.pop("gatecheck_version")
-        with open(old, "w") as fh:
+        with open(old, "w", encoding="utf-8") as fh:
             json.dump(manifest, fh)
         cur = os.path.join(d, "cur.json")
         run_main(snap, ["--from-json", os.path.join(drift, "current.json"), "--out", cur])

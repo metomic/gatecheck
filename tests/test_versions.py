@@ -115,7 +115,7 @@ class ReportsSayWhichVersion(unittest.TestCase):
              "assessment": {"date": "2026-11-26"},
              "scope": {"status": "out-of-scope", "presented_as_mcp": False, "evidence": "no MCP code"}}
         p = os.path.join(d, "f.json")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             json.dump(f, fh)
         _, out = run_main(score, [p, "--out-dir", d])
         with open(json.loads(out)["files"]["markdown"], encoding="utf-8") as fh:
