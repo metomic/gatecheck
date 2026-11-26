@@ -19,6 +19,7 @@ Fixes from a colleague's test run of v1.0.13 against 20 real MCP servers (10 npm
   - Accents use Metomic violet, on warm neutral backgrounds.
   - Headings use Clash Grotesk when the reader has it installed, otherwise the system font. The font file is not bundled.
   - Verdict colours are unchanged.
+- **Report layout:** under the title there is now just the record's note (if any) and "Produced by Gatecheck vX". The full details line (assessed by, server type, source, evidence level) has moved to the footer, above the full version, rubric and origin. HTML and Markdown both changed.
 - 17 new regression tests (`tests/test_field_feedback.py`), 132 in total.
 
 ## 1.0.13 (2026-11-26)

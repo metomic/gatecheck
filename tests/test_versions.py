@@ -88,7 +88,9 @@ class ReportsSayWhichVersion(unittest.TestCase):
         for path in (res["files"]["html"], res["files"]["markdown"]):
             with open(path, encoding="utf-8") as fh:
                 text = fh.read()
-            self.assertGreaterEqual(text.count(stamp), 2, path)  # details line and footer
+            self.assertGreaterEqual(text.count(stamp), 1, path)  # full version, rubric and origin in the footer
+            # The short version sits under the title, before the summary.
+            self.assertLess(text.index(f"Produced by Gatecheck v{v}."), text.index("Summary"), path)
         with open(res["files"]["scored"], encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["result"]["gatecheck_version"], v)
         with open(os.path.join(library, "runs.jsonl"), encoding="utf-8") as fh:

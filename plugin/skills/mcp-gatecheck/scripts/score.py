@@ -380,6 +380,20 @@ def not_assessed(findings, rubric, scope, tier_key, tier, arch_key, arch, warnin
 
 
 # --------------------------------------------------------------------------- rendering
+def short_version(r):
+    """'Gatecheck v1.0.14': the one-line version shown under the title; the full details are at the bottom."""
+    gv = r.get("gatecheck_version") or str(r.get("tool") or "").partition("/")[2] or "unknown"
+    return f"Gatecheck v{gv}"
+
+
+def with_version(note, r):
+    """The record's note (if any) followed by 'Produced by Gatecheck vX.'"""
+    note = str(note or "").strip()
+    if note and not note.endswith((".", "!", "?")):
+        note += "."
+    return (note + " " if note else "") + f"Produced by {short_version(r)}."
+
+
 def produced_by(r, full=False):
     """Which Gatecheck release and rubric produced a record, and where it ran from, e.g.
     'Gatecheck v1.0.9, rubric v1.0.0 (marketplace install, commit c1207ca)'. full=True adds the fingerprint."""
@@ -482,11 +496,7 @@ def render_md(f, r):
     if r["review"]["next_review"]:
         L.append(f"Next re-inspection: **{md(r['review']['next_review'])}** ({md(r['review']['months'])} months).")
     L.append("")
-    L.append(f"Assessed {md(a.get('date', ''))} by {md(a.get('assessor', 'n/a'))} | evidence level: {md(a.get('evidence_level', 'n/a'))} | "
-             f"server type: {md(r['archetype']['label'])} | source: {md(s.get('source', ''))} | produced by {md(produced_by(r))}")
-    if a.get("note"):
-        L.append("")
-        L.append(f"_Note: {md(a['note'])}_")
+    L.append(f"_{md(with_version(a.get('note'), r))}_")
     L.append("")
     if sm.get("headline") or sm.get("plain_english"):
         L.append("## Summary")
@@ -592,6 +602,9 @@ def render_md(f, r):
     L.append(f"- Systems/data: {md(', '.join(map(str, q.get('systems') or [])))}; write access needed: {md(q.get('write_needed'))}")
     L.append("")
     L.append("---")
+    L.append(f"Assessed {md(a.get('date', ''))} by {md(a.get('assessor', 'n/a'))} | evidence level: {md(a.get('evidence_level', 'n/a'))} | "
+             f"server type: {md(r['archetype']['label'])} | source: {md(s.get('source', ''))}")
+    L.append("")
     L.append(f"Method: GATECHECK rubric. Produced by {md(produced_by(r, True))}. {DISCLAIMER}")
     L.append("")
     L.append(f"_{ATTRIBUTION}_")
@@ -677,11 +690,7 @@ def render_html(f, r):
                  f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</div></main></body></html>")
         return "".join(H)
     H.append(f"<h1>Gatecheck decision record: {esc(title)}</h1>")
-    H.append(f"<div class='meta'>Assessed {esc(a.get('date', ''))} by {esc(a.get('assessor', 'n/a'))} · "
-             f"{esc(r['archetype']['label'])} · source: {esc(s.get('source', ''))} · evidence level: {esc(a.get('evidence_level', 'n/a'))} · "
-             f"produced by {esc(produced_by(r))}</div>")
-    if a.get("note"):
-        H.append(f"<div class='meta'><b>Note:</b> {esc(a['note'])}</div>")
+    H.append(f"<div class='meta'>{esc(with_version(a.get('note'), r))}</div>")
     nxt = (f"Next re-inspection <b>{esc(r['review']['next_review'])}</b> ({r['review']['months']} months)"
            if r["review"]["next_review"] else "Re-assess on resubmission")
     capped = ("<div class='s'>Not a full PASS because: " + esc("; ".join(r["capped_because"])) + "</div>") if r["capped_because"] else ""
@@ -765,7 +774,9 @@ def render_html(f, r):
              f"<tr><th>AI clients</th><td>{esc(', '.join(q.get('clients') or []))}</td><th>Users</th><td>{esc(q.get('users'))}</td></tr>"
              f"<tr><th>Systems / data</th><td>{esc(', '.join(q.get('systems') or []))}</td><th>Write needed</th><td>{esc(q.get('write_needed'))}</td></tr>"
              "</table>")
-    H.append(f"<div class='foot'>Method: GATECHECK rubric. Produced by {esc(produced_by(r, True))}, scored {esc(r['scored_at'])}. "
+    H.append(f"<div class='foot'>Assessed {esc(a.get('date', ''))} by {esc(a.get('assessor', 'n/a'))} · "
+             f"{esc(r['archetype']['label'])} · source: {esc(s.get('source', ''))} · evidence level: {esc(a.get('evidence_level', 'n/a'))}<br>"
+             f"Method: GATECHECK rubric. Produced by {esc(produced_by(r, True))}, scored {esc(r['scored_at'])}. "
              f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</div></main></body></html>")
     return "".join(H)
 
