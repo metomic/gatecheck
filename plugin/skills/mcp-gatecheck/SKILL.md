@@ -4,7 +4,7 @@ description: Security and GRC inspection of MCP (Model Context Protocol) servers
 license: Apache-2.0
 metadata:
   author: Metomic
-  version: 1.0.8
+  version: 1.0.9
   homepage: https://metomic.io/gatecheck
 ---
 
@@ -195,7 +195,7 @@ gatecheck-reports/
 - **Before a new assessment,** check `index.md` or run `python3 ${CLAUDE_SKILL_DIR}/scripts/library.py list --library gatecheck-reports` for an earlier decision on the same server, and mention it.
 - To answer questions such as "which servers are due for review?" or "what have we failed?", read `runs.jsonl` rather than opening every report.
 - Reports can contain internal details (systems, users, conditions). If the library is shared, give it the same access controls as other risk records.
-- Every record says which release produced it ("produced by Gatecheck v1.0.8, rubric v1.0.0", in the details line and footer), and `runs.jsonl`, `server.json`, `register.csv` and `index.md` carry `gatecheck_version` and `rubric_version`. When a re-inspection uses a newer version than the previous run, say so in the record, because a changed result may come from the method rather than the server.
+- Every record says which release produced it and where it ran from, for example "produced by Gatecheck v1.0.9, rubric v1.0.0 (marketplace install, commit c1207ca)" in the details line, plus a fingerprint of the skill's files in the footer. `scored.json`, tool manifests, baselines, `runs.jsonl`, `server.json` and `register.csv` carry `gatecheck_version`, `rubric_version` and `produced_from` (install type, path with the home folder shown as `~`, git commit, whether local files were modified, fingerprint); `index.md` shows the version and install type. The version comes from this SKILL.md. Run `python3 ${CLAUDE_SKILL_DIR}/scripts/provenance.py` to see what is running. When a re-inspection uses a different version or install from the previous run, say so in the record, because a changed result may come from the method rather than the server. A record from a modified local folder is not from a released version: say so if it is shared.
 - `NOT_ASSESSED` in the index means the request was checked and found not to be an MCP server: there is no verdict and no review date.
 - A run folder left empty (for example an abandoned `start`) can be deleted.
 - The scripts still accept `--out-dir` (score.py, followup.py) for a flat folder, but use the library unless the user asks otherwise.
@@ -237,4 +237,4 @@ Prefer concrete consequences to abstractions ("an attacker could get the agent t
 | `assets/findings-template.json` | Blank findings file |
 | `assets/request-form.md` | Intake form for requesters |
 | `assets/register-template.csv` | Starting MCP register |
-| `scripts/*.py` | Steps 3, 4, 6 and 7 (standard-library Python 3.9+); `scripts/library.py` manages the report library |
+| `scripts/*.py` | Steps 3, 4, 6 and 7 (standard-library Python 3.9+); `scripts/library.py` manages the report library; `scripts/provenance.py` reports the version and where it runs from |

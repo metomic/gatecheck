@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.9 (2026-11-26)
+- **Every record says where Gatecheck ran from.** New `scripts/provenance.py` works out:
+  - the install type: `marketplace` (Claude Code's plugin cache), `marketplace-clone`, `local-folder` or `skill-folder` (for example an uploaded zip)
+  - the skill's path, with the home folder shown as `~`
+  - the git commit: from Claude Code's install record for marketplace installs, or from the checkout
+  - whether local files differ from the git index
+  - a fingerprint of the skill's files
+
+  It reads files only and never runs git. Reports show it in the details line ("produced by Gatecheck v1.0.9, rubric v1.0.0 (marketplace install, commit c1207ca)") and add the fingerprint in the footer. Run `python3 scripts/provenance.py` to see what is running.
+- **One version source.** The scripts read the version from SKILL.md when they run, instead of each holding a copy. SKILL.md is in both the plugin and the uploaded zip. A warning appears if `plugin.json` disagrees.
+- **Baselines carry it too.** Tool manifests, both baseline formats and the baseline entry in `server.json` record `gatecheck_version`, `rubric_version` and `produced_from`. So do `signals.json` and scan results. `diff_tools.py` adds a `method_note` when the baseline was captured by a different Gatecheck version, including baselines from before 1.0.9.
+- `runs.jsonl` and `server.json` record `produced_from`. `register.csv` gains a `produced_from` column, and the `index.md` Gatecheck column shows the version and install type (for example "v1.0.9 marketplace" or "v1.0.9 local, modified").
+- 12 new tests (112 in total, 5 of them opt-in live tests).
+
 ## 1.0.8 (2026-11-26)
 - **Every record says which version produced it.** Reports show "produced by Gatecheck v1.0.8, rubric v1.0.0" in the details line under the title and in the footer (previously only "gatecheck/1.0.7" in the footer). The "Not assessed" record is stamped too.
 - `scored.json` gains `gatecheck_version`. `runs.jsonl`, `server.json` and `register.csv` gain `gatecheck_version` and `rubric_version`, and `index.md` a Gatecheck column, so you can find reports produced by older versions without opening each one. Results from earlier versions still read correctly (the version comes from their `tool` field).

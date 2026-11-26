@@ -39,7 +39,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-UA = "gatecheck-signals/1.0.8 (+https://metomic.io/gatecheck)"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import provenance  # noqa: E402  (sibling module: version and where it runs from)
+
+UA = f"gatecheck-signals/{provenance.VERSION} (+https://metomic.io/gatecheck)"
 NOW = dt.datetime.now(dt.timezone.utc)
 
 
@@ -459,7 +462,7 @@ def main(argv=None):
     except (OSError, ValueError, EOFError, KeyboardInterrupt) as e:
         print(f"error: GitHub token: {e or type(e).__name__}", file=sys.stderr)
         return 2
-    sig = {"collected_at": NOW.replace(microsecond=0).isoformat()}
+    sig = {"collected_at": NOW.replace(microsecond=0).isoformat(), **provenance.stamp()}
     version = a.version
     repo = None
     if a.github:

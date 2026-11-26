@@ -32,6 +32,7 @@ class VersionsAgree(unittest.TestCase):
     def test_every_version_string_matches_plugin_json(self):
         v = plugin_version()
         self.assertEqual(score.VERSION, v)
+        self.assertEqual(load_script("provenance").skill_version(), v)
         self.assertEqual(score.TOOL_VERSION, f"gatecheck/{v}")
         skill = _read("plugin", "skills", "mcp-gatecheck", "SKILL.md")
         self.assertRegex(skill, rf"(?m)^\s+version:\s*{re.escape(v)}\s*$")
@@ -68,7 +69,7 @@ class ReportsSayWhichVersion(unittest.TestCase):
         library = os.path.join(tempfile.mkdtemp(), "reports")
         _, out = run_main(score, [ATL, "--library", library])
         res = json.loads(out)
-        self.assertEqual(res["produced_by"], stamp)
+        self.assertTrue(res["produced_by"].startswith(stamp + " ("), res["produced_by"])  # then where it ran from
         for path in (res["files"]["html"], res["files"]["markdown"]):
             with open(path, encoding="utf-8") as fh:
                 text = fh.read()
@@ -81,7 +82,7 @@ class ReportsSayWhichVersion(unittest.TestCase):
         with open(os.path.join(library, "servers", res["files"]["server_id"], "server.json"), encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["latest"]["gatecheck_version"], v)
         with open(os.path.join(library, "index.md"), encoding="utf-8") as fh:
-            self.assertIn(f"| v{v} |", fh.read())
+            self.assertRegex(fh.read(), rf"\| v{re.escape(v)}( [^|]*)? \|")  # version, then install type
         run_main(fu, ["--scored", res["files"]["scored"], "--library", library])
         import csv
         with open(os.path.join(library, "register.csv"), newline="", encoding="utf-8") as fh:

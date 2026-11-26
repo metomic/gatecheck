@@ -31,11 +31,13 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import library  # noqa: E402  (sibling module: the report library layout)
+import provenance  # noqa: E402  (sibling module: version and where it runs from)
 
 REGISTER_FIELDS = ["server", "version", "source", "archetype", "data_tier", "verdict", "score", "pass_threshold",
                    "required_conditions_open", "business_owner", "requested_by", "clients", "assessed_on",
                    "assessor", "next_review", "review_months", "tool_count", "risky_capabilities",
-                   "manifest_fingerprint", "report", "notes", "server_id", "gatecheck_version", "rubric_version"]
+                   "manifest_fingerprint", "report", "notes", "server_id", "gatecheck_version", "rubric_version",
+                   "produced_from"]
 
 
 def slugify(text):
@@ -108,6 +110,10 @@ def lite_baseline(manifest, prefix=16):
     tools = manifest.get("tools") or []
     return {
         "schema": "gatecheck/baseline-lite@1",
+        # which Gatecheck captured the manifest (null for manifests from before 1.0.9)
+        "gatecheck_version": manifest.get("gatecheck_version"),
+        "rubric_version": manifest.get("rubric_version"),
+        "produced_from": manifest.get("produced_from"),
         "server": {k: (manifest.get("server") or {}).get(k) for k in ("name", "version", "protocol_version")},
         "source": manifest.get("source"),
         "captured_at": manifest.get("captured_at"),
@@ -132,7 +138,9 @@ def task_prompt(f, r, base, owner, lib=None, sid=None):
         f"Source: {s.get('source')}",
         f"Previous verdict: {r['verdict']} (score {r['score']}/100, {r['tier']['label']} data) on {f.get('assessment', {}).get('date')}",
         f"Produced by: Gatecheck v{r.get('gatecheck_version') or str(r.get('tool') or '').partition('/')[2] or 'unknown'}, "
-        f"rubric v{r.get('rubric_version') or 'unknown'}. If a newer Gatecheck is installed, say so in the new record.",
+        f"rubric v{r.get('rubric_version') or 'unknown'}"
+        + (f", from {provenance.describe(r['produced_from'])}" if isinstance(r.get('produced_from'), dict) else "")
+        + ". If a different Gatecheck version or install produces the new record, say so in it.",
         f"Business owner: {q.get('business_owner') or 'n/a'}",
         f"GRC owner: {owner or 'n/a'}",
         f"Use case: {q.get('use_case') or 'n/a'}",
@@ -226,6 +234,7 @@ def register_row(f, r, base, name, sid, report, next_review):
         "server_id": sid or "",
         "gatecheck_version": r.get("gatecheck_version") or str(r.get("tool") or "").partition("/")[2],
         "rubric_version": r.get("rubric_version") or "",
+        "produced_from": provenance.describe(r["produced_from"]) if isinstance(r.get("produced_from"), dict) else "",
     }
 
 

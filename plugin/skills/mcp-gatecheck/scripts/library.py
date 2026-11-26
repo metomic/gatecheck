@@ -191,6 +191,7 @@ def record_run(library, sid, run_dir, findings, result):
         # which release produced the record (older results only carry "tool": "gatecheck/<version>")
         "gatecheck_version": result.get("gatecheck_version") or str(result.get("tool") or "").partition("/")[2] or None,
         "rubric_version": result.get("rubric_version"),
+        "produced_from": result.get("produced_from"),
     }
     runs_path = os.path.join(library, RUNS)
     lines = []
@@ -215,7 +216,8 @@ def record_run(library, sid, run_dir, findings, result):
     latest = info.get("latest") or {}
     if (entry["date"], entry["run"]) >= (str(latest.get("date") or ""), str(latest.get("run") or "")):
         info["latest"] = {k: entry[k] for k in ("date", "version", "mode", "verdict", "score", "data_tier",
-                                                "next_review", "run", "report", "gatecheck_version", "rubric_version")}
+                                                "next_review", "run", "report", "gatecheck_version", "rubric_version",
+                                                "produced_from")}
     write_json(sp, info)
     write_index(library)
     return entry
@@ -237,7 +239,11 @@ def set_baseline(library, sid, run_dir, manifest_path):
     sp = os.path.join(sdir, "server.json")
     info = read_json(sp, {}) or {}
     info["baseline"] = {"run": rel(library, run_dir), "manifest_fingerprint": manifest.get("manifest_fingerprint"),
-                        "captured_at": manifest.get("captured_at"), "path": rel(library, os.path.join(sdir, "baseline.json"))}
+                        "captured_at": manifest.get("captured_at"), "path": rel(library, os.path.join(sdir, "baseline.json")),
+                        # which Gatecheck captured it (null for manifests from before 1.0.9)
+                        "gatecheck_version": manifest.get("gatecheck_version"),
+                        "rubric_version": manifest.get("rubric_version"),
+                        "produced_from": manifest.get("produced_from")}
     write_json(sp, info)
     write_index(library)
     return os.path.join(sdir, "baseline.json")
@@ -267,6 +273,17 @@ def servers(library):
     return out
 
 
+def _produced_short(latest):
+    """'v1.0.9 marketplace' / 'v1.0.9 local, modified' for the index."""
+    v = latest.get("gatecheck_version")
+    if not v:
+        return "unknown"
+    pf = latest.get("produced_from") or {}
+    kind = {"marketplace": "marketplace", "marketplace-clone": "marketplace clone", "local-folder": "local",
+            "skill-folder": "skill folder"}.get(pf.get("install"), "")
+    return " ".join(x for x in (f"v{v}", kind) if x) + (", modified" if pf.get("modified") else "")
+
+
 def write_index(library):
     rows = servers(library)
     L = ["# Gatecheck report library", "",
@@ -280,7 +297,7 @@ def write_index(library):
         L.append(f"| {_md(i.get('name') or i.get('server_id'))} (`{_md(i.get('server_id'))}`) | {_md(lt.get('verdict'))} | "
                  f"{_md(lt.get('score'))} | {_md(lt.get('version'))} | {_md(lt.get('date'))} | "
                  f"{_md(lt.get('next_review') or ('n/a' if lt.get('verdict') == 'NOT_ASSESSED' else 'on resubmission'))} | {'yes' if i.get('baseline') else 'no'} | "
-                 f"{_md(('v' + lt['gatecheck_version']) if lt.get('gatecheck_version') else 'unknown')} | "
+                 f"{_md(_produced_short(lt))} | "
                  + (f"[report]({urllib.parse.quote(report)})" if report else "-") + " |")
     if not rows:
         L.append("| (none yet) | | | | | | | | |")

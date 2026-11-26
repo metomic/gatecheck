@@ -44,9 +44,11 @@ def load(path):
         d = json.load(fh)
     if isinstance(d.get("tools"), dict):  # lite baseline
         return {"lite": True, "server": d.get("server", {}), "fingerprint": d.get("manifest_fingerprint"),
+                "gatecheck_version": d.get("gatecheck_version"),
                 "tools": {k: {"name": k, "fingerprint": v} for k, v in d["tools"].items()}}
     tools = d.get("tools") or []
     return {"lite": False, "server": d.get("server", {}), "fingerprint": d.get("manifest_fingerprint"),
+            "gatecheck_version": d.get("gatecheck_version"),
             "tools": {t["name"]: t for t in tools}}
 
 
@@ -123,7 +125,15 @@ def compare(base, cur):
         "medium": "Drift needs a reviewer to read the changes (within 5 working days) and refresh the baseline if acceptable.",
         "high": "Material drift: suspend or restrict the server and re-run a full Gatecheck before continued use.",
     }[level]
-    return {"baseline_fingerprint": base.get("fingerprint"), "current_fingerprint": cur.get("fingerprint"),
+    bv, cv = base.get("gatecheck_version"), cur.get("gatecheck_version")
+    method_note = None
+    if bv != cv:
+        method_note = (f"The baseline was captured by Gatecheck {('v' + bv) if bv else 'before v1.0.9 (version not recorded)'} "
+                       f"and the current manifest by {('v' + cv) if cv else 'an unrecorded version'}. Fingerprints are "
+                       "computed the same way across versions, but capability classes and poisoning flags can change "
+                       "between releases: check whether a reported change comes from the server or from Gatecheck.")
+    return {"baseline_gatecheck_version": bv, "current_gatecheck_version": cv, "method_note": method_note,
+            "baseline_fingerprint": base.get("fingerprint"), "current_fingerprint": cur.get("fingerprint"),
             "baseline_version": (base.get("server") or {}).get("version"), "current_version": (cur.get("server") or {}).get("version"),
             "severity": level, "action": action, "changes": sorted(changes, key=lambda c: -ORDER[c["severity"]])}
 
@@ -139,6 +149,8 @@ def to_md(r):
     L = [f"# Tool drift report: {r['severity'].upper()}", "", r["action"], "",
          f"Baseline `{md_text(r['baseline_fingerprint'])}` (version {md_text(r['baseline_version'])}) vs current "
          f"`{md_text(r['current_fingerprint'])}` (version {md_text(r['current_version'])})", ""]
+    if r.get("method_note"):
+        L += [f"_Note: {md_text(r['method_note'])}_", ""]
     if r["changes"]:
         L += ["| Severity | Tool | Change | Detail |", "|---|---|---|---|"]
         for c in r["changes"]:

@@ -41,8 +41,9 @@ import urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import library  # noqa: E402  (sibling module: the report library layout)
+import provenance  # noqa: E402  (sibling module: version and where it runs from)
 DEFAULT_RUBRIC = os.path.join(HERE, "..", "assets", "rubric.json")
-VERSION = "1.0.8"  # the Gatecheck release; tests check it matches plugin/.claude-plugin/plugin.json
+VERSION = provenance.VERSION  # read from SKILL.md, the single source of truth
 TOOL_VERSION = f"gatecheck/{VERSION}"
 ATTRIBUTION = ("Generated with Gatecheck for MCP, a free open-source skill from Metomic "
                "(metomic.io/gatecheck).")
@@ -329,6 +330,7 @@ def score(findings, rubric):
         "tool": TOOL_VERSION,
         "gatecheck_version": VERSION,
         "rubric_version": rubric.get("rubric_version"),
+        "produced_from": provenance.stamp()["produced_from"],
         "scored_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
         "verdict": verdict,
         "verdict_reason": reason,
@@ -359,6 +361,7 @@ def not_assessed(findings, rubric, scope, tier_key, tier, arch_key, arch, warnin
         "tool": TOOL_VERSION,
         "gatecheck_version": VERSION,
         "rubric_version": rubric.get("rubric_version"),
+        "produced_from": provenance.stamp()["produced_from"],
         "scored_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
         "verdict": "NOT_ASSESSED",
         "verdict_reason": "out-of-scope",
@@ -377,10 +380,18 @@ def not_assessed(findings, rubric, scope, tier_key, tier, arch_key, arch, warnin
 
 
 # --------------------------------------------------------------------------- rendering
-def produced_by(r):
-    """Which Gatecheck release and rubric produced a record, e.g. 'Gatecheck v1.0.8, rubric v1.0.0'."""
+def produced_by(r, full=False):
+    """Which Gatecheck release and rubric produced a record, and where it ran from, e.g.
+    'Gatecheck v1.0.9, rubric v1.0.0 (marketplace install, commit c1207ca)'. full=True adds the fingerprint."""
     gv = r.get("gatecheck_version") or str(r.get("tool") or "").partition("/")[2] or "unknown"
-    return f"Gatecheck v{gv}, rubric v{r.get('rubric_version') or 'unknown'}"
+    text = f"Gatecheck v{gv}, rubric v{r.get('rubric_version') or 'unknown'}"
+    pf = r.get("produced_from")
+    if isinstance(pf, dict) and pf:
+        where = provenance.describe(pf)
+        if full and pf.get("fingerprint"):
+            where += f", files {pf['fingerprint']}"
+        text += f" ({where})"
+    return text
 
 
 VERDICT_TEXT = {
@@ -456,7 +467,7 @@ def render_md(f, r):
             L += ["## Suggested review route", md(sc["suggested_route"], inline=False), ""]
         if q.get("use_case") or q.get("requested_by"):
             L += ["## Request context", f"- Requested by: {md(q.get('requested_by', ''))}; use case: {md(q.get('use_case', ''))}", ""]
-        L += ["---", f"Method: Gatecheck scope check. Produced by {md(produced_by(r))}. {DISCLAIMER}", "", f"_{ATTRIBUTION}_"]
+        L += ["---", f"Method: Gatecheck scope check. Produced by {md(produced_by(r, True))}. {DISCLAIMER}", "", f"_{ATTRIBUTION}_"]
         return "\n".join(L) + "\n"
     L.append(f"# Gatecheck decision record: {md(title)}")
     L.append("")
@@ -580,7 +591,7 @@ def render_md(f, r):
     L.append(f"- Systems/data: {md(', '.join(map(str, q.get('systems') or [])))}; write access needed: {md(q.get('write_needed'))}")
     L.append("")
     L.append("---")
-    L.append(f"Method: GATECHECK rubric. Produced by {md(produced_by(r))}. {DISCLAIMER}")
+    L.append(f"Method: GATECHECK rubric. Produced by {md(produced_by(r, True))}. {DISCLAIMER}")
     L.append("")
     L.append(f"_{ATTRIBUTION}_")
     return "\n".join(L) + "\n"
@@ -648,7 +659,7 @@ def render_html(f, r):
             H.append(f"<h2>Suggested review route</h2><p>{esc(sc['suggested_route'])}</p>")
         if q.get("use_case") or q.get("requested_by"):
             H.append(f"<h2>Request context</h2><p>Requested by {esc(q.get('requested_by'))}. Use case: {esc(q.get('use_case'))}</p>")
-        H.append(f"<div class='foot'>Method: Gatecheck scope check. Produced by {esc(produced_by(r))}, {esc(r['scored_at'])}. "
+        H.append(f"<div class='foot'>Method: Gatecheck scope check. Produced by {esc(produced_by(r, True))}, {esc(r['scored_at'])}. "
                  f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</div></main></body></html>")
         return "".join(H)
     H.append(f"<h1>Gatecheck decision record: {esc(title)}</h1>")
@@ -739,7 +750,7 @@ def render_html(f, r):
              f"<tr><th>AI clients</th><td>{esc(', '.join(q.get('clients') or []))}</td><th>Users</th><td>{esc(q.get('users'))}</td></tr>"
              f"<tr><th>Systems / data</th><td>{esc(', '.join(q.get('systems') or []))}</td><th>Write needed</th><td>{esc(q.get('write_needed'))}</td></tr>"
              "</table>")
-    H.append(f"<div class='foot'>Method: GATECHECK rubric. Produced by {esc(produced_by(r))}, scored {esc(r['scored_at'])}. "
+    H.append(f"<div class='foot'>Method: GATECHECK rubric. Produced by {esc(produced_by(r, True))}, scored {esc(r['scored_at'])}. "
              f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</div></main></body></html>")
     return "".join(H)
 
