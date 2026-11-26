@@ -42,6 +42,9 @@ import tempfile
 import urllib.parse
 import zipfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import provenance  # noqa: E402  (sibling module: version and where it runs from)
+
 CODE_EXT = {".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".py", ".go", ".rs", ".java", ".kt",
             ".rb", ".php", ".cs", ".sh", ".bash", ".ps1", ".swift", ".scala", ".lua", ".pl"}
 CONF_EXT = {".json", ".toml", ".yaml", ".yml", ".cfg", ".ini", ".env", ".mjs"}
@@ -540,6 +543,7 @@ def main(argv=None):
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
     res["target"] = a.target
+    res.update(provenance.stamp())
     res["findings"] = res["findings"][: a.max_findings]
     if a.out:
         with open(a.out, "w", encoding="utf-8") as fh:

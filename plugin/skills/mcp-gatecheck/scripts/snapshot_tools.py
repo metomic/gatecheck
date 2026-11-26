@@ -59,10 +59,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_INFO = {"name": "gatecheck-snapshot", "version": "1.0.8"}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import provenance  # noqa: E402  (sibling module: version and where it runs from)
+
+CLIENT_INFO = {"name": "gatecheck-snapshot", "version": provenance.VERSION}
 LEGACY_VERSION = "2025-11-25"
 MODERN_VERSION = "2026-07-28"
-UA = "gatecheck-snapshot/1.0.8 (+https://metomic.io/gatecheck)"
+UA = f"gatecheck-snapshot/{provenance.VERSION} (+https://metomic.io/gatecheck)"
 
 # Everything a server sends is untrusted. These caps stop a hostile or broken server from
 # exhausting memory or the interpreter stack.
@@ -989,7 +992,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     manifest = {"schema": "gatecheck/manifest@1", "captured_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
-                "source": args.url or args.stdio or args.from_json, "server": {}, "notes": []}
+                "source": args.url or args.stdio or args.from_json, "server": {}, "notes": [], **provenance.stamp()}
     tools, prompts, session, connected = [], [], None, False
     try:
         if args.from_json:
