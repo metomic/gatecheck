@@ -112,13 +112,22 @@ class MalformedDefinitions(unittest.TestCase):
         self.assertLessEqual(Loop.calls, 2)
 
 
+def _is_zombie(pid):
+    """Linux: a killed process that nobody has reaped yet shows state Z in /proc and still answers kill(pid, 0)."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as fh:
+            return fh.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except (OSError, IndexError):
+        return False
+
+
 class ChildProcesses(unittest.TestCase):
     @unittest.skipUnless(hasattr(os, "killpg"), "process groups are POSIX-only")
     def test_grandchildren_are_killed(self):
         d = tempfile.mkdtemp()
         pidfile = os.path.join(d, "pid")
         script = os.path.join(d, "server.py")
-        with open(script, "w") as fh:
+        with open(script, "w", encoding="utf-8") as fh:
             fh.write("import subprocess, sys, time\n"
                      "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
                      f"open({pidfile!r}, 'w').write(str(p.pid))\n"
@@ -138,6 +147,9 @@ class ChildProcesses(unittest.TestCase):
             except ProcessLookupError:
                 alive = False
                 break
+            if _is_zombie(gpid):  # killed, but not yet reaped (e.g. a container whose PID 1 doesn't reap)
+                alive = False
+                break
             time.sleep(0.05)
         if alive:
             os.kill(gpid, 9)
@@ -148,7 +160,7 @@ class HeaderFile(unittest.TestCase):
     def test_header_file_is_sent(self):
         d = tempfile.mkdtemp()
         hf = os.path.join(d, "auth.headers")
-        with open(hf, "w") as fh:
+        with open(hf, "w", encoding="utf-8") as fh:
             fh.write("# test credential\nAuthorization: Bearer FROM_FILE\n\nX-Extra: 1\n")
         os.chmod(hf, 0o600)
         with http_server({"*": reply(200, _init_ok())}) as (base, seen):
@@ -161,7 +173,7 @@ class HeaderFile(unittest.TestCase):
     def test_malformed_header_file_rejected(self):
         d = tempfile.mkdtemp()
         hf = os.path.join(d, "bad.headers")
-        with open(hf, "w") as fh:
+        with open(hf, "w", encoding="utf-8") as fh:
             fh.write("not a header line\n")
         code, _ = run_main(snap, ["--url", "http://127.0.0.1:9/mcp", "--header-file", hf, "--no-auth-probe"])
         self.assertEqual(code, 2)
