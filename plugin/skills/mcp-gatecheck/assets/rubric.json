@@ -228,7 +228,7 @@
       "partial": "Missing annotations or loosely typed parameters.",
       "weak": "Misleading descriptions, annotations that contradict behaviour, or free-form 'command', 'code', 'query' or 'url' parameters.",
       "condition": "Treat all tools as write-capable unless proven otherwise and require approval for any tool without a read-only annotation.",
-      "vendor_question": "Will you add title and readOnlyHint/destructiveHint annotations to every tool (Anthropic's connector directory requires them)?"
+      "vendor_question": "Will you add title and readOnlyHint/destructiveHint annotations to every tool?"
     },
     {
       "id": "TOL-3",
