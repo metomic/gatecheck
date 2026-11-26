@@ -53,6 +53,21 @@ class VersionsAgree(unittest.TestCase):
         gm = _read("GATECHECK.md")
         self.assertNotRegex(gm.replace(f"rubric v{rv}", ""), r"rubric v\d")  # no stale rubric version left
 
+    def test_documented_criteria_count_matches_rubric(self):
+        rubric = json.loads(_read("plugin", "skills", "mcp-gatecheck", "assets", "rubric.json"))
+        n, gates = len(rubric["criteria"]), len(rubric["gates"])
+        self.assertEqual(sum(c["weight"] for c in rubric["criteria"]), 100)
+        for parts in (("README.md",), ("GATECHECK.md",), ("plugin", "skills", "mcp-gatecheck", "SKILL.md"),
+                      ("plugin", "skills", "mcp-gatecheck", "references", "rubric.md")):
+            text = _read(*parts)
+            counts = {int(m) for m in re.findall(r"\b(\d+) (?:weighted )?criteria\b", text)}
+            self.assertEqual(counts, {n}, f"{'/'.join(parts)} states {sorted(counts)} criteria; rubric.json has {n}")
+        self.assertEqual(gates, 9)
+        rubric_md = _read("plugin", "skills", "mcp-gatecheck", "references", "rubric.md")
+        for c in rubric["criteria"]:  # every criterion is documented in the human-readable rubric and the prompt edition
+            self.assertIn(c["id"], rubric_md)
+            self.assertIn(c["id"], _read("GATECHECK.md"))
+
     def test_no_stale_version_in_scripts(self):
         v = plugin_version()
         for name in os.listdir(SCRIPTS):
@@ -100,7 +115,7 @@ class ReportsSayWhichVersion(unittest.TestCase):
              "assessment": {"date": "2026-11-26"},
              "scope": {"status": "out-of-scope", "presented_as_mcp": False, "evidence": "no MCP code"}}
         p = os.path.join(d, "f.json")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             json.dump(f, fh)
         _, out = run_main(score, [p, "--out-dir", d])
         with open(json.loads(out)["files"]["markdown"], encoding="utf-8") as fh:

@@ -91,18 +91,18 @@ class NeverCallsTools(unittest.TestCase):
         snap = load_script("snapshot_tools")
         d = tempfile.mkdtemp()
         script, log = os.path.join(d, "server.py"), os.path.join(d, "methods.log")
-        with open(script, "w") as fh:
+        with open(script, "w", encoding="utf-8") as fh:
             fh.write(STDIO_SERVER)
         with contextlib.redirect_stderr(io.StringIO()):
             code, out = run_main(snap, ["--stdio", f"{sys.executable} {script} {log}", "--allow-exec", "--yes",
                                         "--timeout", "5"])
         self.assertEqual(json.loads(out)["tools"], 1)
-        with open(log) as fh:
+        with open(log, encoding="utf-8") as fh:
             methods = [m for m in fh.read().split("\n") if m]
         self.assertTrue(set(methods) <= ALLOWED_MCP_METHODS, methods)
 
     def test_source_never_builds_a_tool_call(self):
-        with open(os.path.join(ROOT, "plugin", "skills", "mcp-gatecheck", "scripts", "snapshot_tools.py")) as fh:
+        with open(os.path.join(ROOT, "plugin", "skills", "mcp-gatecheck", "scripts", "snapshot_tools.py"), encoding="utf-8") as fh:
             src = fh.read()
         self.assertNotIn("tools/call", src)
 
@@ -200,7 +200,7 @@ class ScanReadsFilesOnly(unittest.TestCase):
             "package.json": json.dumps({"name": "x", "scripts": {"postinstall": f"touch {self.sentinel}"}}),
         }
         for name, text in files.items():
-            with open(os.path.join(self.repo, name), "w") as fh:
+            with open(os.path.join(self.repo, name), "w", encoding="utf-8") as fh:
                 fh.write(text)
 
     def _guarded_scan(self, target):

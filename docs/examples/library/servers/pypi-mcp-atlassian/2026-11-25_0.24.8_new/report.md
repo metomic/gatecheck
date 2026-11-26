@@ -1,15 +1,15 @@
 # Gatecheck decision record: mcp-atlassian (community Jira/Confluence server) 0.24.8
 
-**Verdict: CONDITIONAL** (Recommendation: approve only with the conditions below). Acceptable only once the required conditions are in place.
-Score **60/100** against PASS 80 / CONDITIONAL 60 for **Confidential** data. Unverified evidence: 6% of points.
+**Verdict: CONDITIONAL** (Recommendation: approve only with the conditions below).
+Score **60/100**. Data classification: **Confidential**: PASS needs 80+, CONDITIONAL needs 60+. Unverified evidence: 6% of points.
 Not a full PASS because: score 60 is below the PASS threshold of 80 for Confidential data; hard-fail gate(s) could not be checked: GATE-E; 7 required condition(s) outstanding.
 Next re-inspection: **2027-02-25** (3 months).
 
-Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source (live tool manifest not captured) | server type: Community / third-party local server | source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian) | produced by Gatecheck v1.0.9, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit e35b02b)
+Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source (live tool manifest not captured) | server type: Community / third-party local server | source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian) | produced by Gatecheck v1.0.10, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 5b1a49e)
 
 _Note: Example assessment as of 25 Nov 2026; the project may have changed since._
 
-## In plain English
+## Summary
 **Usable with conditions, but Atlassian's own Rovo MCP Server is the better choice for confidential Jira/Confluence data.**
 
 This is a popular open-source connector written by an individual developer, not by Atlassian. It would let the AI read and change Jira and Confluence using each engineer's own login token. It is actively maintained and fixed a burst of serious security bugs in October 2026, and the current version has no known open vulnerabilities. It can be locked down to only the tools you need.
@@ -143,6 +143,6 @@ Tool definitions were not captured. Gate E and drift monitoring depend on captur
 - Systems/data: Jira Cloud, Confluence Cloud; write access needed: True
 
 ---
-Method: GATECHECK rubric. Produced by Gatecheck v1.0.9, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit e35b02b, files sha256:cd3cee923b4b6965). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
+Method: GATECHECK rubric. Produced by Gatecheck v1.0.10, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 5b1a49e, files sha256:40dbf1eb2a78069c). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
 
 _Generated with Gatecheck for MCP, a free open-source skill from Metomic (metomic.io/gatecheck)._

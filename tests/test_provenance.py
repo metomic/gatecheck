@@ -33,9 +33,9 @@ class Version(unittest.TestCase):
         d = tempfile.mkdtemp()
         skill = _copy_plugin(os.path.join(d, "plugin"))
         path = os.path.join(skill, "SKILL.md")
-        with open(path) as fh:
+        with open(path, encoding="utf-8") as fh:
             text = fh.read()
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8") as fh:
             fh.write(text.replace(f"  version: {prov.skill_version()}\n", "  version: 9.9.9\n"))
         self.assertEqual(prov.skill_version(skill), "9.9.9")
         self.assertEqual(prov.rubric_version(skill), prov.rubric_version())
@@ -44,10 +44,10 @@ class Version(unittest.TestCase):
         d = tempfile.mkdtemp()
         skill = _copy_plugin(os.path.join(d, "plugin"))
         pj = os.path.join(d, "plugin", ".claude-plugin", "plugin.json")
-        with open(pj) as fh:
+        with open(pj, encoding="utf-8") as fh:
             data = json.load(fh)
         data["version"] = "0.0.1"
-        with open(pj, "w") as fh:
+        with open(pj, "w", encoding="utf-8") as fh:
             json.dump(data, fh)
         with contextlib.redirect_stderr(io.StringIO()) as err:
             prov.info(skill)
@@ -67,7 +67,7 @@ class WhereItRanFrom(unittest.TestCase):
         plugins = os.path.join(home, ".claude", "plugins")
         root = os.path.join(plugins, "cache", "metomic", "metomic-gatecheck", "1.0.9")
         skill = _copy_plugin(root)
-        with open(os.path.join(plugins, "installed_plugins.json"), "w") as fh:
+        with open(os.path.join(plugins, "installed_plugins.json"), "w", encoding="utf-8") as fh:
             json.dump({"version": 2, "plugins": {"metomic-gatecheck@metomic": [
                 {"installPath": root, "version": "1.0.9", "gitCommitSha": "a" * 40}]}}, fh)
         pf = prov.produced_from(skill, home=home)
@@ -111,7 +111,7 @@ class WhereItRanFrom(unittest.TestCase):
             fh.write("\nlocal edit\n")
         self.assertTrue(prov.produced_from(skill)["modified"])
         _git(d, "checkout", "--", ".")
-        with open(os.path.join(skill, "scripts", "extra.py"), "w") as fh:
+        with open(os.path.join(skill, "scripts", "extra.py"), "w", encoding="utf-8") as fh:
             fh.write("x = 1\n")
         self.assertTrue(prov.produced_from(skill)["modified"])  # untracked file in the skill
         os.remove(os.path.join(skill, "scripts", "extra.py"))
@@ -121,7 +121,7 @@ class WhereItRanFrom(unittest.TestCase):
     def test_unrelated_parent_repo_without_index_entries_is_not_claimed(self):
         d = tempfile.mkdtemp()
         os.makedirs(os.path.join(d, ".git"))
-        with open(os.path.join(d, ".git", "HEAD"), "w") as fh:
+        with open(os.path.join(d, ".git", "HEAD"), "w", encoding="utf-8") as fh:
             fh.write("ref: refs/heads/main\n")
         skill = _copy_plugin(os.path.join(d, "vendor", "plugin"))
         self.assertIsNone(prov.produced_from(skill)["modified"])
@@ -135,21 +135,21 @@ class OutputsCarryTheStamp(unittest.TestCase):
         drift = os.path.join(EVALS, "detects-rug-pull-drift", "files")
         m = os.path.join(d, "m.json")
         run_main(snap, ["--from-json", os.path.join(drift, "baseline.json"), "--out", m])
-        with open(m) as fh:
+        with open(m, encoding="utf-8") as fh:
             manifest = json.load(fh)
         self.assertEqual(manifest["gatecheck_version"], prov.VERSION)
         self.assertIn("install", manifest["produced_from"])
         _, out = run_main(score, [os.path.join(ROOT, "docs", "examples", "conditional-mcp-atlassian.findings.json"),
                                   "--library", lib])
         run_main(fu, ["--scored", json.loads(out)["files"]["scored"], "--manifest", m, "--library", lib])
-        with open(os.path.join(lib, "servers", "pypi-mcp-atlassian", "server.json")) as fh:
+        with open(os.path.join(lib, "servers", "pypi-mcp-atlassian", "server.json"), encoding="utf-8") as fh:
             info = json.load(fh)
         self.assertEqual(info["baseline"]["gatecheck_version"], prov.VERSION)
         self.assertEqual(info["latest"]["produced_from"]["fingerprint"], prov.fingerprint())
         # a baseline captured before 1.0.9 has no version: the drift report says so
         old = os.path.join(d, "old.json")
         manifest.pop("gatecheck_version")
-        with open(old, "w") as fh:
+        with open(old, "w", encoding="utf-8") as fh:
             json.dump(manifest, fh)
         cur = os.path.join(d, "cur.json")
         run_main(snap, ["--from-json", os.path.join(drift, "current.json"), "--out", cur])
@@ -170,7 +170,7 @@ class OutputsCarryTheStamp(unittest.TestCase):
         run_main(snap, ["--from-json", os.path.join(EVALS, "detects-rug-pull-drift", "files", "baseline.json"), "--out", m])
         run_main(fu, ["--scored", scored, "--manifest", m, "--out-dir", d])
         base = next(os.path.join(d, n) for n in os.listdir(d) if n.endswith(".baseline.json"))
-        with open(base) as fh:
+        with open(base, encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["gatecheck_version"], prov.VERSION)
 
 

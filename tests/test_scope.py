@@ -128,7 +128,7 @@ class SnapshotSaysWhenNothingWasChecked(unittest.TestCase):
         code, out = run_main(snap, ["--from-json", p, "--out", out_path])
         res = json.loads(out)
         self.assertEqual((code, res["status"], res["max_poisoning_severity"]), (1, "empty", "not-checked"))
-        with open(out_path) as fh:
+        with open(out_path, encoding="utf-8") as fh:
             self.assertFalse(lib.usable_baseline(json.load(fh)))
 
     def test_captured_tools_still_report_captured(self):
@@ -150,13 +150,13 @@ class NotAssessed(unittest.TestCase):
         res = self._score(OUT_OF_SCOPE)
         self.assertEqual((res["verdict"], res["reason"], res["score"], res["next_review"]),
                          ("NOT_ASSESSED", "out-of-scope", None, None))
-        with open(os.path.join(res["files"]["run_dir"], "report.md")) as fh:
+        with open(os.path.join(res["files"]["run_dir"], "report.md"), encoding="utf-8") as fh:
             md = fh.read()
         self.assertIn("Not assessed: this is not an MCP server", md)
         self.assertIn("not an approval", md)
         for word in ("PASS", "CONDITIONAL", "Recommendation: approve", "/100"):
             self.assertNotIn(word, md)
-        with open(os.path.join(self.library, "index.md")) as fh:
+        with open(os.path.join(self.library, "index.md"), encoding="utf-8") as fh:
             self.assertIn("| NOT_ASSESSED |", fh.read())
 
     def test_followup_writes_no_reminder_task_or_baseline(self):
@@ -168,7 +168,7 @@ class NotAssessed(unittest.TestCase):
         self.assertEqual(json.loads(out)["verdict"], "NOT_ASSESSED")
         self.assertEqual(sorted(os.listdir(run_dir)), ["findings.json", "report.html", "report.md", "scored.json"])
         self.assertFalse(os.path.exists(os.path.join(self.library, "servers", "npm-strpad", "baseline.json")))
-        with open(os.path.join(self.library, "register.csv")) as fh:
+        with open(os.path.join(self.library, "register.csv"), encoding="utf-8") as fh:
             self.assertIn("NOT_ASSESSED", fh.read())
 
     def test_presented_as_mcp_is_always_assessed(self):
@@ -197,13 +197,13 @@ class NotAssessed(unittest.TestCase):
         f = copy.deepcopy(OUT_OF_SCOPE)
         f["scope"]["what_it_is"] = "<script>alert(1)</script> [x](javascript:alert(1))"
         res = self._score(f)
-        with open(res["files"]["html"]) as fh:
+        with open(res["files"]["html"], encoding="utf-8") as fh:
             self.assertNotIn("<script>alert", fh.read())
-        with open(res["files"]["markdown"]) as fh:
+        with open(res["files"]["markdown"], encoding="utf-8") as fh:
             self.assertNotRegex(fh.read(), r"(?<!\\)\]\(javascript:")  # brackets escaped, so no live link
 
     def test_in_scope_findings_score_as_before(self):
-        with open(ATL) as fh:
+        with open(ATL, encoding="utf-8") as fh:
             res = self._score(json.load(fh))
         self.assertEqual(res["verdict"], "CONDITIONAL")
 
