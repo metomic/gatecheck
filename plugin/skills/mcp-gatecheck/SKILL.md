@@ -4,7 +4,7 @@ description: Security and GRC inspection of MCP (Model Context Protocol) servers
 license: Apache-2.0
 metadata:
   author: Metomic
-  version: 1.0.15
+  version: 1.0.16
   homepage: https://metomic.io/gatecheck
 ---
 
@@ -102,6 +102,8 @@ Run what your environment allows. Each script is standard-library Python 3, read
 python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --npm <package>@<version> --out <run>/signals.json
 python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --pypi <package>==<version> --out <run>/signals.json
 python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --github <owner>/<repo> --out <run>/signals.json
+#   remote server: add --remote-url https://<server>/mcp (matched against the MCP Registry), and --github
+#   <owner>/<repo> if its core is open source (its go.mod modules are then checked with OSV too)
 
 # Static triage of what users actually install (download only: never install or import)
 mkdir -p <run>/pkg && npm pack <package>@<version> --pack-destination <run>/pkg --ignore-scripts
@@ -117,7 +119,9 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/scan_source.py <run>/pkg/<file>.tgz --out <r
 3. **Operator (hosted servers):** who runs it (legal entity, domain age and registration), and their terms, privacy policy, DPA and data retention.
 4. **What the server tells agents outside its tool list:** pages its tools point to (for example an `llms.txt`, docs or "read this first" pages) can steer an agent as much as a tool description. Read them.
 
-Then read the README and setup docs (auth model, scopes, read-only mode, toolsets), SECURITY.md and the changelog. `references/evidence-playbook.md` says where to look for each archetype and what each finding means.
+The `hints` in `signals.json` say "strong only if desk research agrees" for a reason: no advisory in OSV or GitHub is not the same as no known flaw. If the GitHub check reports "not resolved", find the repository by hand and re-run with `--github`: archival and advisories were not checked. When deps.dev hasn't indexed a new release, `dependencies` falls back to the direct dependencies only (no install), and says so.
+
+Then read the README and setup docs (auth model, scopes, read-only mode, toolsets), SECURITY.md and the changelog. Rate authentication for the clients in the request: a server can offer OAuth to one client and only tokens to another, and the vendor's install docs usually say which. `references/evidence-playbook.md` says where to look for each archetype and what each finding means.
 
 ### Step 4: Capture the tool manifest
 
@@ -133,6 +137,8 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --url https://<server>/mcp
 # A tools/list export the requester gives you (from MCP Inspector, a client, or the vendor), or an earlier
 # Gatecheck manifest: its original capture date, method and version are kept under original_capture
 python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --from-json tools.json --out <run>/manifest.json
+#   the manifest's captured_at is then the original capture's and loaded_at is today: copy its note into
+#   tools_summary.capture_note so the report says the tool list was re-used
 
 # Local server: ONLY inside a disposable sandbox with no real credentials. It runs as the user's account and
 # can read their files. The script prints a warning and waits 3 seconds; --yes skips the wait (sandbox only).
@@ -148,8 +154,11 @@ The output fingerprints every tool, which gives you the drift baseline. It also 
 Read `references/rubric.md`. It defines the nine gates and 23 criteria with what counts as strong, partial and weak. Work in this order:
 
 1. **Gates.** For each gate, set `clear`, `tripped` or `unknown`, with evidence. A tripped gate means FAIL, so check those facts carefully and quote the evidence.
-2. **Criteria.** Rate each one `strong`, `partial`, `weak`, `unknown` or `na`, with one line of evidence. Add a specific `condition` wherever you can name the exact control (e.g. "set `X-MCP-Readonly: true` and toolsets `repos,issues`"), rather than relying on the generic text. A condition you write is treated as **required** (the rating assumes it is in place), and any outstanding required condition keeps the verdict at CONDITIONAL. If it is advice rather than something the rating depends on, add `"condition_priority": "recommended"` next to it.
-3. **Trifecta.** Decide whether this server combines access to private data, exposure to untrusted content and the ability to send data out (EXP-2). Note too whether the requester's agent already has other tools that complete the trifecta. If so, add that as an extra condition.
+2. **Criteria.** Rate each one `strong`, `partial`, `weak`, `unknown` or `na`, with one line of evidence. Add a specific `condition` wherever you can name the exact control (e.g. "set `X-MCP-Readonly: true` and toolsets `repos,issues`"), rather than relying on the generic text. A condition you write is treated as **required** (the rating assumes it is in place), and any outstanding required condition keeps the verdict at CONDITIONAL. If it is advice rather than something the rating depends on, add `"condition_priority": "recommended"` next to it. That is honoured on every rating except `weak` on a key criterion (AUT-1, AUT-2, TOL-1), which is always required. A condition on an `na` criterion is not used: put it in `extra_conditions`. On a FAIL blocked by a gate, the conditions you wrote are listed as "also needed once the blocking issues are fixed".
+3. **Trifecta.** Decide whether this server combines access to private data, exposure to untrusted content and the ability to send data out, and write the decision, leg by leg, in EXP-2's evidence. Note too whether the requester's agent already has other tools that complete the trifecta. If so, add that as an extra condition.
+4. **Extra conditions** are a list of strings (required) or `{"text": ..., "priority": "required" | "recommended"}`. Use them for controls that belong to no single criterion, such as "block these hosts at egress".
+
+Record anything you assumed rather than were told (data tier, write access, clients) in `request.assumptions`. For `assessment.evidence_level`, a remote server with a live tool list and no source is `desk+live-tools`.
 
 Write everything to `<run>/findings.json`. Start from `python3 ${CLAUDE_SKILL_DIR}/scripts/score.py --template`, or copy `assets/findings-template.json`. Fill in `summary` last:
 
@@ -201,7 +210,7 @@ gatecheck-reports/
     <date>_<version>_<mode>/   findings, evidence (signals, scan, manifest), reports, reminders
 ```
 
-- The server id comes from where it is published (`npm-<package>`, `pypi-<package>`, `github-<owner>-<repo>`, and for remote servers `remote-<host>` plus the URL path, except a bare `/mcp` or `/sse`: `https://learn.microsoft.com/api/mcp` is `remote-learn-microsoft-com-api-mcp`), so every run of a server lands in the same folder. For a remote server, pass `--version` to `library.py start` if it reports one (from `serverInfo` in the manifest); otherwise the run folder says `unversioned`. Runs are never overwritten: a second run on the same day gets a `-2` suffix.
+- The server id comes from where it is published (`npm-<package>`, `pypi-<package>`, `github-<owner>-<repo>`, and for remote servers `remote-<host>` plus the URL path, except a bare `/mcp` or `/sse`: `https://learn.microsoft.com/api/mcp` is `remote-learn-microsoft-com-api-mcp`), so every run of a server lands in the same folder. For a remote server, the version comes from `serverInfo` in the manifest, which you don't have yet at Step 3: capture once to a temporary file first if you want it in the folder name, and pass a short form (`remote-da6d0cc`, not a 40-character hash or a sentence) to `library.py start --version`; otherwise the run folder says `unversioned`. `server.version` in the findings is a version string only; explanations go in the evidence. Note that `serverInfo.version` can be the SDK's or a dependency's version: check it against the release you think you are assessing. Runs are never overwritten: a second run on the same day gets a `-2` suffix. `library.py list` also shows runs that were started but never scored.
 - **Before a new assessment,** check `index.md` or run `python3 ${CLAUDE_SKILL_DIR}/scripts/library.py list --library gatecheck-reports` for an earlier decision on the same server, and mention it.
 - To answer questions such as "which servers are due for review?" or "what have we failed?", read `runs.jsonl` rather than opening every report.
 - Reports can contain internal details (systems, users, conditions). If the library is shared, give it the same access controls as other risk records.

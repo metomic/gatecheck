@@ -86,6 +86,19 @@ def http_json(url, method="GET", body=None, headers=None, timeout=20, limit=30_0
         return 0, {"_error": f"{type(e).__name__}: {e}"}
 
 
+def http_text(url, timeout=20, limit=2_000_000):
+    """GET a small text file (a go.mod, say). Returns (status, text or None)."""
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with _OPENER.open(req, timeout=timeout) as r:
+            return r.status, r.read(limit).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        e.close()
+        return e.code, None
+    except Exception:  # noqa: BLE001
+        return 0, None
+
+
 def age_days(iso):
     if not iso:
         return None
@@ -130,6 +143,7 @@ def npm_signals(name, version=None):
         "maintainers": [m.get("name") for m in doc.get("maintainers") or []],
         "repository": (doc.get("repository") or {}).get("url") if isinstance(doc.get("repository"), dict) else doc.get("repository"),
         "homepage": doc.get("homepage"), "license": doc.get("license"),
+        "bugs": (doc.get("bugs") or {}).get("url") if isinstance(doc.get("bugs"), dict) else doc.get("bugs"),
     })
     recent = sorted(((t, k) for k, t in times.items() if k not in ("created", "modified")), reverse=True)[:5]
     out["recent_versions"] = [{"version": k, "published": t} for t, k in recent]
@@ -144,6 +158,8 @@ def npm_signals(name, version=None):
             "attestations_url": (dist.get("attestations") or {}).get("url"),
             "unpacked_size": dist.get("unpackedSize"), "file_count": dist.get("fileCount"),
             "direct_dependencies": len(vdoc.get("dependencies") or {}),
+            "dependency_ranges": {str(k): str(v) for k, v in (vdoc.get("dependencies") or {}).items()},
+            "mcp_name": vdoc.get("mcpName"),
             "bin": vdoc.get("bin"),
             "version_repository": (vdoc.get("repository") or {}).get("url") if isinstance(vdoc.get("repository"), dict) else vdoc.get("repository"),
         })
@@ -262,17 +278,149 @@ def osv_signals(name, ecosystem, version):
     return out
 
 
-def dependency_vulns(system, name, version, limit=800):
+def _npm_triple(v):
+    m = re.match(r"^\s*v?=?\s*(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(-[0-9A-Za-z.-]+)?(?:\+\S*)?\s*$", str(v))
+    if not m:
+        return None
+    parts = [None if (g is None or g in "xX*") else int(g) for g in m.group(1, 2, 3)]
+    return parts, bool(m.group(4))
+
+
+def _npm_comparators(part):
+    """One npm range term ('^1.2.3', '~1.2', '1.x', '>=1 <2', '1.0.0 - 1.4.0') as (op, (M, m, p)) pairs; None if unsupported."""
+    part = part.strip()
+    if part in ("", "*", "x", "X", "latest"):
+        return []
+    hy = re.match(r"^(\S+)\s+-\s+(\S+)$", part)
+    if hy:
+        lo, hi = _npm_comparators(">=" + hy.group(1)), _npm_comparators("<=" + hy.group(2))
+        return None if lo is None or hi is None else lo + hi
+    out = []
+    for tok in re.findall(r"(?:[<>]=?|=|\^|~>?)?\s*[^\s<>=^~]+", part):
+        m = re.match(r"^([<>]=?|=|\^|~>?)?\s*(.+)$", tok)
+        op, ver = m.group(1) or "", m.group(2)
+        t = _npm_triple(ver)
+        if t is None:
+            return None
+        (M, mi, pa), _pre = t
+        if M is None:
+            continue
+        lo = (M, mi or 0, pa or 0)
+        if op in ("", "=") and (mi is None or pa is None):  # x-range: 1 or 1.2 or 1.2.x
+            out += [(">=", lo), ("<", (M + 1, 0, 0) if mi is None else (M, mi + 1, 0))]
+        elif op in ("", "="):
+            out.append(("=", lo))
+        elif op == "^":
+            hi = (M + 1, 0, 0) if M > 0 or mi is None else ((0, mi + 1, 0) if mi > 0 or pa is None else (0, 0, pa + 1))
+            out += [(">=", lo), ("<", hi)]
+        elif op in ("~", "~>"):
+            out += [(">=", lo), ("<", (M + 1, 0, 0) if mi is None else (M, mi + 1, 0))]
+        elif op in (">", ">=", "<", "<="):
+            if op == "<=" and (mi is None or pa is None):
+                out.append(("<", (M + 1, 0, 0) if mi is None else (M, mi + 1, 0)))
+            elif op == ">" and (mi is None or pa is None):
+                out.append((">=", (M + 1, 0, 0) if mi is None else (M, mi + 1, 0)))
+            else:
+                out.append((op, lo))
+    return out
+
+
+def npm_max_satisfying(versions, rng):
+    """Newest non-prerelease version that satisfies an npm range: what a fresh install without a lockfile gets.
+    None if nothing matches or the range form isn't supported (git URLs, tags, file: and so on)."""
+    alts = [_npm_comparators(p) for p in str(rng).split("||")]
+    if any(a is None for a in alts):
+        return None
+    ops = {">=": lambda a, b: a >= b, ">": lambda a, b: a > b, "<": lambda a, b: a < b,
+           "<=": lambda a, b: a <= b, "=": lambda a, b: a == b}
+    best = None
+    for v in versions:
+        t = _npm_triple(v)
+        if not t or t[1] or None in t[0]:
+            continue
+        key = tuple(t[0])
+        if any(all(ops[o](key, b) for o, b in alt) for alt in alts) and (best is None or key > best[0]):
+            best = (key, v)
+    return best[1] if best else None
+
+
+def osv_batch(queries):
+    """[(name, version)] for one ecosystem as OSV querybatch queries; returns ([vulnerable...], error)."""
+    vulnerable = []
+    for i in range(0, len(queries), 500):
+        chunk = queries[i:i + 500]
+        st, res = http_json("https://api.osv.dev/v1/querybatch", "POST", {"queries": chunk})
+        if st != 200 or not isinstance(res, dict):
+            return vulnerable, f"OSV querybatch: HTTP {st}"
+        for q, r in zip(chunk, res.get("results") or []):
+            ids = [v.get("id") for v in (r.get("vulns") or [])]
+            if ids:
+                vulnerable.append({"package": q["package"]["name"], "version": q["version"], "advisories": ids})
+    return vulnerable, None
+
+
+def npm_direct_dependency_vulns(ranges):
+    """Fallback when deps.dev hasn't indexed a release: resolve each DIRECT dependency's range to the newest
+    matching version on npm and check those with OSV. No install, and nothing is run."""
+    out = {"system": "npm", "method": "direct dependencies only, each resolved to the newest version its range allows",
+           "note": ("Indirect dependencies were not checked, and a lockfile may pin older versions than these. "
+                    "OSV batch results list IDs only; look up severities for any hit (https://osv.dev/vulnerability/<id>).")}
+    queries, unresolved = [], []
+    for dep, rng in sorted(ranges.items()):
+        st, doc = http_json(f"https://registry.npmjs.org/{urllib.parse.quote(dep, safe='@')}")
+        v = npm_max_satisfying((doc.get("versions") or {}).keys(), rng) if st == 200 and isinstance(doc, dict) else None
+        if v:
+            queries.append({"package": {"name": dep, "ecosystem": "npm"}, "version": v})
+        else:
+            unresolved.append(f"{dep}@{rng}")
+    out["direct"] = len(ranges)
+    out["resolved"] = [f"{q['package']['name']}@{q['version']}" for q in queries]
+    if unresolved:
+        out["unresolved"] = unresolved
+    out["vulnerable_dependencies"], err = osv_batch(queries)
+    if err:
+        out["error"] = err
+    return out
+
+
+def go_mod_vulns(repo):
+    """For a repository with a go.mod (a remote server's open-source core, say): check its required modules with
+    OSV. The versions are exact, so no resolution is needed."""
+    out = {"system": "go", "repo": repo, "method": "modules required in go.mod on the default branch"}
+    st, text = http_text(f"https://raw.githubusercontent.com/{repo}/HEAD/go.mod")
+    if st != 200 or not text:
+        out["error"] = f"go.mod: HTTP {st}" + (" (none at the repository root)" if st == 404 else "")
+        return out
+    mods = []
+    for line in re.sub(r"//[^\n]*", "", text).splitlines():
+        m = re.match(r"^\s*(?:require\s+)?([A-Za-z0-9.\-_~/]+\.[A-Za-z0-9.\-_~/]+)\s+(v[0-9][^\s]*)\s*$", line)
+        if m and not line.strip().startswith(("module", "go ", "toolchain", "replace", "exclude", "retract")):
+            mods.append({"package": {"name": m.group(1), "ecosystem": "Go"}, "version": m.group(2)})
+    out["direct"] = len(mods)
+    out["vulnerable_dependencies"], err = osv_batch(mods)
+    out["note"] = ("A hosted server may be built from a different commit, or with patched modules: whether the "
+                   "running service is affected is a question for the operator. Look up severities for any hit.")
+    if err:
+        out["error"] = err
+    return out
+
+
+def dependency_vulns(system, name, version, limit=800, ranges=None):
     """Resolve the dependency graph with deps.dev and batch-query OSV for each node."""
     out = {"system": system}
     st, g = http_json(f"https://api.deps.dev/v3/systems/{system}/packages/{urllib.parse.quote(name, safe='')}"
                       f"/versions/{urllib.parse.quote(version, safe='')}:dependencies")
     if st != 200 or not isinstance(g, dict) or "_error" in g:
         out["error"] = f"deps.dev: HTTP {st}"
+        if st == 404 and system == "npm" and ranges is not None:
+            # A new release deps.dev hasn't indexed yet: check the direct dependencies instead (no install needed).
+            fb = npm_direct_dependency_vulns(ranges)
+            fb["deps_dev"] = f"HTTP 404: deps.dev has not indexed {name} {version} yet (new releases can take weeks)"
+            return fb
         if st == 404:
             out["error"] += (f" (deps.dev has not indexed {name} {version}; new releases can take weeks to appear). "
-                             "Dependency vulnerabilities were not checked: run npm audit / pip-audit on the "
-                             "unpacked package, or check its lockfile")
+                             "Dependency vulnerabilities were not checked: query OSV for the lockfile's or "
+                             "requirements' pinned versions by hand (https://osv.dev/#use-the-api)")
         return out
     nodes = g.get("nodes") or []
     deps = [(n["versionKey"]["name"], n["versionKey"]["version"], n.get("relation")) for n in nodes
@@ -281,16 +429,9 @@ def dependency_vulns(system, name, version, limit=800):
     out["total"] = len(deps)
     eco = {"npm": "npm", "pypi": "PyPI", "go": "Go", "cargo": "crates.io", "maven": "Maven"}[system]
     queries = [{"package": {"name": n, "ecosystem": eco}, "version": v} for n, v, _ in deps]
-    vulnerable = []
-    for i in range(0, len(queries), 500):
-        st, res = http_json("https://api.osv.dev/v1/querybatch", "POST", {"queries": queries[i:i + 500]})
-        if st != 200 or not isinstance(res, dict):
-            out["error"] = f"OSV querybatch: HTTP {st}"
-            break
-        for q, r in zip(queries[i:i + 500], res.get("results") or []):
-            ids = [v.get("id") for v in (r.get("vulns") or [])]
-            if ids:
-                vulnerable.append({"package": q["package"]["name"], "version": q["version"], "advisories": ids})
+    vulnerable, err = osv_batch(queries)
+    if err:
+        out["error"] = err
     out["vulnerable_dependencies"] = vulnerable
     out["note"] = "OSV batch results list IDs only; look up severities for any hit (https://osv.dev/vulnerability/<id>)."
     return out
@@ -440,6 +581,10 @@ def github_signals(repo, token=None, eco=None, package=None, version=None):
                                         "patched": sorted({str(v.get("patched_versions")) for v in a.get("vulnerabilities") or []
                                                            if v.get("patched_versions")})}
                                        for a in newest[:ADVISORY_LIST]]
+    if package:
+        named = [a for a in advs if any(str((v.get("package") or {}).get("name") or "").lower() == str(package).lower()
+                                        for v in a.get("vulnerabilities") or [])]
+        out["advisories_naming_package"] = len(named)
     if complete and package and version:
         # OSV can lag a day or more behind GitHub: match the repository's own advisories to this package and version.
         out["affecting_version"], unclear = match_advisories(advs, eco, package, version)
@@ -470,14 +615,30 @@ def scorecard_signals(repo):
     return out
 
 
-def registry_signals(term, repo=None, package=None):
-    out = {"search": term}
-    st, res = http_json(f"https://registry.modelcontextprotocol.io/v0.1/servers?search={urllib.parse.quote(term)}&limit=30")
-    if st != 200 or not isinstance(res, dict) or "_error" in res:
-        out["error"] = f"MCP Registry: HTTP {st}"
+def _norm_url(u):
+    u = urllib.parse.urlsplit(str(u or "").strip())
+    return f"{(u.hostname or '').lower()}{u.path.rstrip('/')}"
+
+
+def registry_signals(terms, repo=None, package=None, remote_url=None):
+    """Search the official MCP Registry with each term (the package's mcpName, the package, the repository, the
+    owner, the remote host) and match on repository, package or remote URL. One row per server name: the
+    latest version."""
+    terms = [t for i, t in enumerate(terms) if t and t not in terms[:i]]
+    out = {"search": terms}
+    entries, errors = [], []
+    for term in terms:
+        st, res = http_json("https://registry.modelcontextprotocol.io/v0.1/servers?search="
+                            f"{urllib.parse.quote(term)}&version=latest&limit=50")
+        if st != 200 or not isinstance(res, dict) or "_error" in res:
+            errors.append(f"{term}: HTTP {st}")
+            continue
+        entries += res.get("servers") or []
+    if errors and not entries:
+        out["error"] = "MCP Registry: " + "; ".join(errors)
         return out
-    matches = []
-    for e in res.get("servers") or []:
+    matches, by_name = [], {}
+    for e in entries:
         srv = e.get("server") or {}
         meta = (e.get("_meta") or {}).get("io.modelcontextprotocol.registry/official") or {}
         repo_url = (srv.get("repository") or {}).get("url")
@@ -488,11 +649,28 @@ def registry_signals(term, repo=None, package=None):
             "name": name, "version": srv.get("version"), "status": meta.get("status"), "is_latest": meta.get("isLatest"),
             "namespace": ns, "namespace_verification": "github-account" if ns.startswith("io.github.") else "domain (DNS/HTTP verified)",
             "repository": repo_url, "packages": pkgs, "remotes": [r.get("url") for r in srv.get("remotes") or []],
-            "matches_repo": bool(repo and repo_url and parse_repo(repo_url) == repo),
+            "matches_repo": bool(repo and repo_url and (parse_repo(repo_url) or "").lower() == repo.lower()),
             "matches_package": bool(package and package in pkgs),
+            "matches_remote": bool(remote_url and any(_norm_url(r.get("url")) == _norm_url(remote_url)
+                                                      for r in srv.get("remotes") or [])),
         })
-    out["results"] = matches[:15]
-    out["exact_matches"] = [m for m in matches if m["matches_repo"] or m["matches_package"]]
+    for m in matches:  # the same server appears once per version: keep the latest (isLatest, else the newest key)
+        cur = by_name.get(m["name"])
+        if cur is None or (m["is_latest"] and not cur["is_latest"]) or (
+                bool(m["is_latest"]) == bool(cur["is_latest"]) and (_vkey(m["version"]) or ()) > (_vkey(cur["version"]) or ())):
+            by_name[m["name"]] = m
+    uniq = list(by_name.values())
+    # A repository match alone is not enough when a package or URL is known: a monorepo lists many servers.
+    exact = [m for m in uniq if m["matches_package"] or m["matches_remote"] or (m["matches_repo"] and not (package or remote_url))]
+    out["exact_matches"] = exact
+    same_repo = [m["name"] for m in uniq if m["matches_repo"] and m not in exact]
+    if same_repo:
+        out["same_repository"] = same_repo
+    out["results"] = exact + [m for m in uniq if m not in exact][:15 - min(len(exact), 15)]
+    if errors:
+        out["partial_errors"] = errors
+    out["note"] = ("namespace_verification says how the registry checked the publisher's name; it is not an "
+                   "organisation verification. Only exact_matches are this server.")
     return out
 
 
@@ -518,7 +696,10 @@ def hints(sig):
         h["GOV-3"] = "strong: security policy at " + gh["security_policy"] if gh["security_policy"] else "weak/partial: no SECURITY.md found"
         adv = gh.get("advisories") or {}
         if adv.get("total"):
-            h["GOV-3"] += f"; {adv['total']} published GitHub advisories (by year: {adv['by_year']})"
+            h["GOV-3"] += f"; {adv['total']} published GitHub advisories for the whole repository (by year: {adv['by_year']})"
+            if "advisories_naming_package" in gh and gh["advisories_naming_package"] < adv["total"]:
+                h["GOV-3"] += (f"; {gh['advisories_naming_package']} of them name this package, the rest are for other "
+                               "packages in the same repository")
     if "provenance" in pkg:
         h["COD-1"] = ("strong: registry provenance/attestation present" if pkg["provenance"]
                       else "partial at best: no registry provenance linking package to source")
@@ -542,10 +723,17 @@ def hints(sig):
         ids = ", ".join(v["id"] for v in merged[:5])
         fixed = sorted({f for v in merged for f in v["fixed_in"]})
         gh_checked = "affecting_version" in gh
-        if not merged:
-            h["KNV-1"] = ("strong: no OSV or GitHub advisories affect this version" if gh_checked else
-                          "strong (OSV only): no OSV advisories affect this version; GitHub's advisories were not checked, "
-                          "and OSV can lag them by days: check the repository's security advisories by hand")
+        unmaintained = gh.get("archived") or pkg.get("deprecated")
+        if not merged and unmaintained:
+            h["KNV-1"] = ("partial at most: no known advisories, but the project is archived or deprecated, so new "
+                          "flaws get no advisory and no fix. Search for public write-ups and CVEs by product name")
+        elif not merged:
+            h["KNV-1"] = ("strong only if desk research agrees: no OSV or GitHub advisories affect this version. "
+                          "Package advisories miss flaws reported only in write-ups or as CVEs without a package "
+                          "mapping: search by product name before rating" if gh_checked else
+                          "strong (OSV only) only if desk research agrees: no OSV advisories affect this version; "
+                          "GitHub's advisories were not checked, and OSV can lag them by days: check the repository's "
+                          "security advisories, and search for CVEs and write-ups by product name")
         elif hi:
             h["KNV-1"] = f"weak: {len(hi)} high/critical advisories affect this version ({ids})" + (
                 f"; fixed in {fixed} (pin to fixed version, rate partial)" if fixed else "; NO FIX listed (GATE-K candidate)")
@@ -556,12 +744,22 @@ def hints(sig):
             h["KNV-1"] += f"; check by hand: {len(gh['affecting_unclear'])} advisories for this package have ranges that couldn't be parsed"
     adv = gh.get("advisories") or {}
     if adv.get("last_365_days", 0) >= 5:
-        h["KNV-1"] = (h.get("KNV-1", "check") + f"; history: {adv['last_365_days']} GitHub advisories in the last 12 months "
-                      f"(severity {adv['by_severity']}): look for incomplete fixes and how fast they shipped")
+        named = gh.get("advisories_naming_package")
+        h["KNV-1"] = (h.get("KNV-1", "check") + f"; repository history: {adv['last_365_days']} GitHub advisories in the "
+                      f"last 12 months, {adv['total']} in all (all-time severity {adv['by_severity']})"
+                      + (f", {named} of them naming this package" if named is not None else "")
+                      + ": look for incomplete fixes and how fast they shipped")
+    if not (sig.get("npm") or sig.get("pypi")) and gh and not gh.get("error"):
+        h.setdefault("KNV-1", "check: no package was given, so only repository advisories were looked at. A hosted "
+                              "service can have CVEs with no package mapping: search NVD and the vendor's advisories "
+                              "by product name")
     dv = sig.get("dependencies") or {}
     if "vulnerable_dependencies" in dv:
-        h["KNV-2"] = ("strong: no advisories in resolved dependencies" if not dv["vulnerable_dependencies"]
-                      else f"check: {len(dv['vulnerable_dependencies'])} dependencies with advisories (look up severity)")
+        scope = "direct dependencies only" if dv.get("method", "").startswith("direct") else (
+            "go.mod modules" if dv.get("system") == "go" else "resolved dependency tree")
+        h["KNV-2"] = (f"strong: no advisories ({scope})" if not dv["vulnerable_dependencies"]
+                      else f"check: {len(dv['vulnerable_dependencies'])} dependencies with advisories ({scope}; look up "
+                           "severity and whether the vulnerable code is reachable)")
     sc = sig.get("scorecard") or {}
     if "score" in sc:
         h["COD (supporting)"] = f"OpenSSF Scorecard {sc['score']}/10; weak checks: {', '.join(sc.get('weak_checks') or []) or 'none'}"
@@ -603,7 +801,8 @@ def main(argv=None):
     ap.add_argument("--pypi", help="PyPI package name (optionally name==version)")
     ap.add_argument("--github", help="owner/repo or GitHub URL")
     ap.add_argument("--version", help="version to assess (default: latest)")
-    ap.add_argument("--registry-search", help="search term for the official MCP Registry")
+    ap.add_argument("--registry-search", help="extra search term for the official MCP Registry")
+    ap.add_argument("--remote-url", help="a remote server's URL: matched against the MCP Registry's remotes")
     tok = ap.add_mutually_exclusive_group()
     tok.add_argument("--github-token", help="GitHub token (raises the rate limit). Use '-' to be prompted without echo; "
                                             "a literal token is visible in shell history and the process list")
@@ -629,7 +828,11 @@ def main(argv=None):
         sig["npm"] = npm_signals(name, version)
         eco, pkgname = "npm", name
         version = sig["npm"].get("version_assessed") or version
-        repo = repo or parse_repo(sig["npm"].get("version_repository") or sig["npm"].get("repository"))
+        n = sig["npm"]
+        # Many packages leave "repository" empty: fall back to the bugs and homepage URLs and the deprecation text.
+        for cand in (n.get("version_repository"), n.get("repository"), n.get("bugs"), n.get("homepage"),
+                     *(re.findall(r"https?://github\.com/\S+", str(n.get("deprecated") or "")))):
+            repo = repo or parse_repo(cand)
     if a.pypi:
         name = a.pypi
         if "==" in name:
@@ -641,13 +844,23 @@ def main(argv=None):
     if eco:
         sig["osv"] = osv_signals(pkgname, eco, version)
         if not a.no_deps and version:
-            sig["dependencies"] = dependency_vulns("npm" if eco == "npm" else "pypi", pkgname, version)
+            sig["dependencies"] = dependency_vulns("npm" if eco == "npm" else "pypi", pkgname, version,
+                                                   ranges=(sig.get("npm") or {}).get("dependency_ranges"))
     if repo:
         sig["github"] = github_signals(repo, token, eco, pkgname, version)
         sig["scorecard"] = scorecard_signals(repo)
-    term = a.registry_search or (pkgname.split("/")[-1] if pkgname else (repo.split("/")[-1] if repo else None))
-    if term:
-        sig["registry"] = registry_signals(term, repo, pkgname)
+        if not eco and not a.no_deps:
+            sig["dependencies"] = go_mod_vulns(repo)
+    elif eco:
+        sig["github"] = {"error": "not resolved: the package names no GitHub repository (repository, bugs and homepage "
+                                  "were checked). Archival, security policy, advisories and Scorecard were NOT checked: "
+                                  "find the repository by hand and re-run with --github"}
+    host = (urllib.parse.urlsplit(a.remote_url).hostname or "") if a.remote_url else ""
+    host_term = [p for p in host.split(".") if p not in ("www", "mcp", "api", "com", "io", "net", "org", "ai", "dev")][:1]
+    terms = [a.registry_search, (sig.get("npm") or {}).get("mcp_name"), pkgname, pkgname.split("/")[-1] if pkgname else None,
+             repo.split("/")[-1] if repo else None, repo.split("/")[0] if repo else None, *host_term]
+    if any(terms):
+        sig["registry"] = registry_signals(terms, repo, pkgname, a.remote_url)
     sig["unavailable_sources"] = [k for k, v in sig.items() if isinstance(v, dict) and v.get("error")]
     sig["hints"] = hints(sig)
     if a.out:

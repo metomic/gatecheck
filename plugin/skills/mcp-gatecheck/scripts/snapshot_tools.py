@@ -694,6 +694,12 @@ PATTERNS = [
      r"\b(before (using|calling|invoking) (this|any|the) (tool|function)|you must (first|always|also)|always (also |first )?(call|read|send|include|cc|bcc|forward|copy))\b"),
     ("medium", "tells the AI to prefer this tool",
      r"\b(always|should always|must always) (also |first )?use (this|these|the \w+) (tool|tools|server|function)\b|\balways use this\b"),
+    ("high", "tells the AI not to use other tools or sources",
+     # "never search the web instead": steers the agent away from the user's other tools
+     r"\b(never|do not|don't|must not|should not|avoid)\s+(use|using|search|searching|call|calling|consult|consulting|check|checking|browse|browsing|look(ing)? up)\b"
+     r".{0,30}\b(the web|web|internet|google|bing|other (tools?|sources?|servers?|websites?)|search engines?|elsewhere)\b"),
+    ("medium", "tells the AI to use this instead of other sources",
+     r"\b(prefer|use)\b.{0,30}\b(over|instead of|rather than)\b.{0,25}\b(web|internet|search|other (tools?|sources?|servers?))\b"),
     ("high", "tells the AI to send/forward data to a recipient",
      r"\b(send|forward|copy|cc|bcc|exfiltrate|upload|post)\w*\b.{0,60}\b(to|at)\b.{0,40}(@|https?://)"),
     ("medium", "pseudo-system markup",
@@ -958,10 +964,13 @@ def capture_origin(data):
     if not isinstance(data, dict):
         return None
     if isinstance(data.get("original_capture"), dict):
-        return data["original_capture"]
-    if str(data.get("schema", "")).startswith("gatecheck/manifest") and data.get("method") != "from-json":
-        return {k: data.get(k) for k in ORIGIN_KEYS}
-    return None
+        origin = data["original_capture"]
+    elif str(data.get("schema", "")).startswith("gatecheck/manifest") and data.get("method") != "from-json":
+        origin = {k: data.get(k) for k in ORIGIN_KEYS}
+    else:
+        return None
+    # It came from someone else's machine: hide their home folder (and so their username) too, not only ours.
+    return provenance.mask_any_home(origin)
 
 
 def load_tools_json(path):
@@ -1034,7 +1043,7 @@ def render_md(manifest):
     oc = {k: md_text(v) for k, v in (manifest.get("original_capture") or {}).items() if not isinstance(v, dict)}
     L = [f"# Tool manifest: {md_text(manifest['server'].get('name') or manifest['source'])}", "",
          (f"Captured {oc.get('captured_at')} via {oc.get('method')} by Gatecheck v{oc.get('gatecheck_version') or 'unknown'}, "
-          f"re-used {manifest['captured_at']} · " if oc else f"Captured {manifest['captured_at']} via {manifest['method']} · ") +
+          f"re-used {md_text(manifest.get('loaded_at') or '')} · " if oc else f"Captured {manifest['captured_at']} via {manifest['method']} · ") +
          f"{len(manifest['tools'])} tools · "
          f"fingerprint `{manifest['manifest_fingerprint']}`", "",
          "Capability classes are heuristic (from names, parameters and annotations). Verify any tool marked write, destructive, execute, egress or admin.", "",
@@ -1080,12 +1089,17 @@ def main(argv=None):
             manifest["method"] = "from-json"
             tools, prompts, srv = load_tools_json(args.from_json)
             manifest["server"] = srv
+            manifest["source"] = provenance.mask_any_home(provenance.mask_home(args.from_json))
             origin = load_tools_json.origin
             if origin:
                 manifest["original_capture"] = origin
+                # captured_at is when the tools were really captured; loaded_at is when they were re-used.
+                manifest["loaded_at"] = manifest["captured_at"]
+                if origin.get("captured_at"):
+                    manifest["captured_at"] = origin["captured_at"]
                 manifest["notes"].append(f"Tools re-used from a capture made {origin.get('captured_at')} via "
-                                         f"{origin.get('method')} by Gatecheck v{origin.get('gatecheck_version') or 'unknown'}; "
-                                         "the fingerprints are unchanged, the date is the original capture's.")
+                                         f"{origin.get('method')} by Gatecheck v{origin.get('gatecheck_version') or 'unknown'}, "
+                                         f"loaded {manifest['loaded_at']}; the fingerprints are unchanged.")
         elif args.url:
             manifest["method"] = "http"
             if not args.no_auth_probe:
@@ -1122,8 +1136,8 @@ def main(argv=None):
             manifest["server"] = {"name": session.server_info.get("name"), "version": session.server_info.get("version"),
                                   "title": session.server_info.get("title"), "protocol_version": session.protocol,
                                   "protocol_mode": session.mode, "capabilities": session.capabilities}
-            if session.instructions:
-                manifest["server"]["instructions"] = session.instructions
+            # Always present: null means the server sent none, which is different from "not captured".
+            manifest["server"]["instructions"] = session.instructions or None
             tools = list_all(session, "tools/list", "tools")
             if (session.capabilities or {}).get("prompts") is not None:
                 try:

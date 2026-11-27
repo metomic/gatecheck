@@ -18,7 +18,8 @@
     "users": "",
     "systems": [],
     "data_tier": "public|internal|confidential|restricted",
-    "write_needed": false
+    "write_needed": false,
+    "assumptions": []
   },
   "scope": {
     "status": "in-scope|out-of-scope",
@@ -29,9 +30,10 @@
   },
   "assessment": {
     "assessor": "",
-    "date": "2026-11-25",
+    "date": "2026-11-27",
     "mode": "new|reinspection",
-    "evidence_level": "desk|desk+source|desk+source+live-tools"
+    "evidence_level": "desk|desk+source|desk+live-tools|desk+source+live-tools",
+    "note": ""
   },
   "tools_summary": {
     "captured": false,
@@ -45,7 +47,8 @@
       "admin": 0
     },
     "flagged": [],
-    "manifest_fingerprint": ""
+    "manifest_fingerprint": "",
+    "capture_note": ""
   },
   "gates": {
     "GATE-G": {
@@ -209,7 +212,12 @@
     "risks": [],
     "alternatives": []
   },
-  "extra_conditions": [],
+  "extra_conditions": [
+    {
+      "text": "",
+      "priority": "required|recommended"
+    }
+  ],
   "vendor_questions": [],
   "evidence_links": [
     {

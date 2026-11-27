@@ -52,7 +52,8 @@ DOC_EXT = {".md", ".rst", ".txt", ".html"}
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".mypy_cache", ".pytest_cache",
              "site-packages", ".next", ".turbo", "coverage", ".idea", ".vscode"}
 TEST_HINT = re.compile(r"(^|/)(tests?|__tests__|spec|specs|fixtures|examples?|docs?|demo|benchmarks?)(/|$)|\.(test|spec)\.[jt]sx?$|_test\.(py|go)$|test_[^/]*\.py$")
-MAX_FILE = 2_000_000
+MAX_FILE = 8_000_000  # bundled servers ship single multi-MB files (playwright: a 3.6 MB core bundle)
+CODE_EXT = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py", ".go", ".rb", ".rs", ".java", ".kt", ".php", ".cs")
 MAX_ARCHIVE_FILES = 20_000                 # entries extracted from one archive
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024      # total uncompressed bytes extracted from one archive
 DOWNGRADE = {"high": "medium", "medium": "low", "low": "info", "info": "info"}
@@ -334,6 +335,7 @@ def scan(root, archive_skipped=None):
                      "has_license": False, "packages": []}
     links = []
     mcp_ev = {"sdk_dependencies": [], "sdk_imports": [], "protocol_strings": [], "tool_registrations": 0, "claims": []}
+    not_scanned = []  # code files too large to read: named, so nobody assumes they were checked
     for entry in archive_skipped or []:
         findings.append({"rule": "archive.unsafe-entry", "severity": "medium", "file": entry["entry"], "line": 0,
                          "snippet": entry["reason"], "meaning": "Archive entry that is a link, a special file or a path "
@@ -352,6 +354,13 @@ def scan(root, archive_skipped=None):
         text = read_text(path)
         if text is None:
             stats["skipped"] += 1
+            if ext in CODE_EXT:
+                try:
+                    size = os.lstat(path).st_size
+                except OSError:
+                    size = 0
+                if size > MAX_FILE:
+                    not_scanned.append({"file": rel, "bytes": size, "reason": f"larger than {MAX_FILE // 1_000_000} MB"})
             continue
         if base == "package.json":
             try:
@@ -484,7 +493,14 @@ def scan(root, archive_skipped=None):
     mcp_ev["tool_registrations"] = tool_defs
     mcp_ev = _redact_obj(mcp_ev)
     mcp_ev["looks_like_mcp"] = mcp_assessment(mcp_ev)
-    if mcp_ev["claims"] and mcp_ev["looks_like_mcp"] == "none":
+    if mcp_ev["claims"] and mcp_ev["looks_like_mcp"] == "none" and not_scanned:
+        trimmed.insert(0, {"rule": "mcp.implementation-not-scanned", "severity": "medium", "file": not_scanned[0]["file"],
+                           "line": 0, "snippet": "; ".join(f"{x['file']} ({x['bytes']} bytes)" for x in not_scanned[:3])[:200],
+                           "meaning": "Presented as an MCP server, but no MCP implementation was found in the files that were "
+                                      "scanned, and some large code files were NOT scanned: the implementation is probably in "
+                                      "one of them. Read them (or the source repository) before drawing any conclusion."})
+        counts["medium"] += 1
+    elif mcp_ev["claims"] and mcp_ev["looks_like_mcp"] == "none":
         trimmed.insert(0, {"rule": "mcp.claim-without-implementation", "severity": "high", "file": mcp_ev["claims"][0].split(":")[0],
                            "line": 0, "snippet": "; ".join(mcp_ev["claims"][:3])[:200],
                            "meaning": "Presented as an MCP server, but no MCP implementation was found in the scanned files "
@@ -496,7 +512,7 @@ def scan(root, archive_skipped=None):
     return {"summary": {"files_scanned": stats["files"], "skipped_binary_or_large": stats["skipped"],
                         "by_severity": {k: counts.get(k, 0) for k in ("high", "medium", "low", "info")},
                         "tool_registrations_seen": tool_defs, "outbound_hosts": len(host_list),
-                        "looks_like_mcp": mcp_ev["looks_like_mcp"]},
+                        "looks_like_mcp": mcp_ev["looks_like_mcp"], "code_files_not_scanned": not_scanned},
             "mcp_evidence": mcp_ev, "package": manifest_info, "outbound_hosts": host_list, "findings": trimmed}
 
 
@@ -512,7 +528,11 @@ def to_md(res, target):
     L = [f"# Source scan: {md_text(target)}", "",
          f"{s['files_scanned']} files scanned · high {s['by_severity']['high']} · medium {s['by_severity']['medium']} · "
          f"low {s['by_severity']['low']} · outbound hosts {s['outbound_hosts']}", "",
-         "Hits are leads to confirm by reading the code, not verdicts.", ""]
+         "Hits are leads to confirm by reading the code, not verdicts. At most 3 hits per rule per file are listed.", ""]
+    if s.get("code_files_not_scanned"):
+        L.append("**Not scanned (too large): " + ", ".join(f"{md_text(x['file'])} ({x['bytes']} bytes)"
+                                                     for x in s["code_files_not_scanned"]) + ". Review these by hand.**")
+        L.append("")
     ev = res.get("mcp_evidence") or {}
     L.append(f"- Looks like an MCP server: **{ev.get('looks_like_mcp', 'unknown')}** (SDK dependencies "
              f"{len(ev.get('sdk_dependencies') or [])}, SDK imports {len(ev.get('sdk_imports') or [])}, protocol strings "

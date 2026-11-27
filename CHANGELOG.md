@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.0.16 (2026-11-27)
+Fixes from two internal runs on v1.0.15: a batch of 20 full inspections (10 npm packages, 10 remote servers) and a calibration run against GitHub's official remote server. Scoring rules are unchanged (rubric v1.0.0), except that the exact score now decides the verdict.
+- **The exact score decides the verdict.** `score.py` rounded the score before comparing it with the thresholds, with Python's round-half-to-even: one server scored 59.5 and passed a line of 60 as CONDITIONAL. The exact score is now compared. The whole number shown is still rounded, but never up to a threshold the exact score is below (59.5 shows as 59 against a line of 60), so it never disagrees with the verdict. `scored.json` also has `score_exact`.
+- **Conditions:**
+  - On a FAIL blocked by a gate, conditions the assessor wrote on individual criteria were silently dropped (all six blocked FAILs in the batch). They are now listed as "Also needed once the blocking issues are fixed".
+  - `extra_conditions` accepts `condition_priority` as well as `priority`; the documented name used to make a condition required without saying so. The format is in the template and SKILL.md.
+  - `condition_priority: "recommended"` is now honoured on a weak criterion too, except a key one (AUT-1, AUT-2, TOL-1). A condition on an `na` criterion gives a warning instead of disappearing.
+  - Hosted servers get hosted wording for GOV-1, AUT-1, AUT-3, EXP-1, HST-2, EGR-1, EGR-2, CHG-1, KNV-1 and GATE-K. Nothing asks you to pin, deploy or block the telemetry host of a server someone else runs.
+  - A FAIL below the threshold no longer says "with the blocking issues resolved" when nothing blocked.
+- **Signals (`collect_signals.py`):**
+  - When npm's `repository` field is empty (5 of the 10 packages), the repository is found from the `bugs` or `homepage` URL or the deprecation message. If none names one, `github` reports "not resolved" instead of being skipped silently.
+  - The KNV-1 hint is never "strong" for an archived or deprecated project, and otherwise says "strong only if desk research agrees". Four servers' decisive flaws had no OSV entry.
+  - Monorepo advisory counts say how many name this package (0 of 37 for most of the reference servers).
+  - When deps.dev hasn't indexed a new release, the direct dependencies are resolved on npm and checked with OSV, with no install. For a repository with a `go.mod` (a remote server's open-source core), its modules are checked with OSV: this finds the `golang.org/x/net` advisories in GitHub's server that the calibration run found by hand.
+  - The MCP Registry is searched by the package's `mcpName`, package, repository and owner, and with `--remote-url` matched on the remote URL. One row per server (the latest version), and a monorepo's other servers are listed separately rather than as matches.
+- **Tool lists (`snapshot_tools.py`):**
+  - Re-used captures: `captured_at` is now the original capture's date, with `loaded_at` for the re-use. Anyone's home folder in an imported manifest is shown as `~`: a colleague's username was copied into 14 library files. `tools_summary.capture_note` puts the re-use in the report.
+  - `server.instructions` is always present (null when the server sent none), so "none" can be told from "not captured".
+  - New poisoning patterns: "never search the web" and similar (high), and "prefer this over web search" (medium). The first is what tripped GATE-E in the batch, and no heuristic caught it.
+- **`scan_source.py`** reads code files up to 8 MB (was 2 MB) and names any larger ones it skips. Playwright's 3.6 MB core bundle, which holds all its MCP code, was skipped without a word. When a package claims to be MCP and the likely implementation wasn't scanned, the finding is now `mcp.implementation-not-scanned` (medium), not a high "claim without implementation".
+- **Library:** `library.py list` shows runs that were started but never scored. `score.py` warns when `server.version` is prose rather than a version.
+- **Template and SKILL.md:** `evidence_level` gains `desk+live-tools`; `request.assumptions` records what was assumed rather than stated; the trifecta decision goes in EXP-2's evidence; rate authentication for the clients in the request; how to get a remote server's version into its run folder.
+- 25 new regression tests (`tests/test_batch_feedback.py`), 176 in total.
+
 ## 1.0.15 (2026-11-27)
 Fixes from a pilot of four full inspections on v1.0.14: server-postgres 0.6.2, server-memory 2.2.1, Microsoft Learn and a public message board for AI agents. The verdicts were right, but the scripts missed the decisive fact for two of the four, and desk research found it. Scoring rules are unchanged (rubric v1.0.0).
 - **Advisories are matched to the package and version.** `collect_signals.py` now checks the repository's own GitHub advisories against the exact package and version, and merges them with OSV. OSV can lag GitHub by days: server-memory 2.2.1 was hinted "strong" while a same-day advisory affected it. Advisories for a monorepo's other packages are ignored. When GitHub couldn't be checked, the hint says "strong (OSV only)" and tells you to look by hand.
