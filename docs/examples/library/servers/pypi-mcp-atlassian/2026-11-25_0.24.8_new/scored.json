@@ -245,17 +245,17 @@
     ]
   },
   "result": {
-    "tool": "gatecheck/1.0.15",
-    "gatecheck_version": "1.0.15",
+    "tool": "gatecheck/1.0.16",
+    "gatecheck_version": "1.0.16",
     "rubric_version": "1.0.0",
     "produced_from": {
       "install": "local-folder",
       "path": "~/gatecheck/plugin/skills/mcp-gatecheck",
-      "commit": "5f353d9192918da710842851462b92d3274601ad",
+      "commit": "a9d684191ece2ad4a5045cfb0ba725a465f26d42",
       "modified": false,
-      "fingerprint": "sha256:cfac2ea118569dcf"
+      "fingerprint": "sha256:1d585cc2d2c06843"
     },
-    "scored_at": "2026-11-27T11:03:09+00:00",
+    "scored_at": "2026-11-27T17:13:22+00:00",
     "verdict": "CONDITIONAL",
     "verdict_reason": "conditions-required",
     "capped_because": [
@@ -264,6 +264,7 @@
       "7 required condition(s) outstanding"
     ],
     "score": 60,
+    "score_exact": 60.0,
     "unknown_share": 6,
     "tier": {
       "key": "confidential",
@@ -687,104 +688,125 @@
       {
         "text": "Capture the exact tool definitions (tools/list) and review them before go-live; this gate cannot be cleared from documentation alone.",
         "priority": "required",
-        "source": "GATE-E"
+        "source": "GATE-E",
+        "custom": false
       },
       {
         "text": "Exclude Jira Service Management and public/anonymous Confluence spaces; require human approval for comment/create tools; don't combine with web-fetch or email tools in the same agent session.",
         "priority": "required",
-        "source": "EXP-2"
+        "source": "EXP-2",
+        "custom": true
       },
       {
         "text": "Set TOOLSETS to the minimum (e.g. default) and ENABLED_TOOLS to exclude all delete_* / remove_* tools; READ_ONLY_MODE=true for users who only need to read.",
         "priority": "required",
-        "source": "TOL-1"
+        "source": "TOL-1",
+        "custom": true
       },
       {
         "text": "Deploy only 0.24.8 or later and subscribe to the repository's security advisories.",
         "priority": "required",
-        "source": "KNV-1"
+        "source": "KNV-1",
+        "custom": true
       },
       {
         "text": "Use OAuth with read-only scopes where possible; otherwise a dedicated, expiring API token per user stored via the client's secret mechanism, never committed to repos or dotfiles.",
         "priority": "required",
-        "source": "AUT-3"
+        "source": "AUT-3",
+        "custom": true
       },
       {
         "text": "Pin mcp-atlassian==0.24.8 (or later reviewed version) in every client config; no ':latest' container tags.",
         "priority": "required",
-        "source": "CHG-1"
+        "source": "CHG-1",
+        "custom": true
       },
       {
         "text": "Run only via stdio on developer machines (not the HTTP transport); if HTTP is ever needed, bind to 127.0.0.1 behind authentication.",
         "priority": "required",
-        "source": "assessor"
+        "source": "assessor",
+        "custom": true
       },
       {
         "text": "Use per-user OAuth/SSO where offered; if only a shared credential is possible, create a dedicated least-privilege service account, store it in a secrets manager and rotate it at least every 90 days.",
         "priority": "recommended",
-        "source": "AUT-1"
+        "source": "AUT-1",
+        "custom": false
       },
       {
         "text": "Prefer the vendor's official server; otherwise record the maintainer's identity and accept only the exact package/commit reviewed.",
         "priority": "recommended",
-        "source": "GOV-1"
+        "source": "GOV-1",
+        "custom": false
       },
       {
         "text": "Issue the narrowest scopes that satisfy the use case (read-only where possible) and restrict access to the named resources only.",
         "priority": "recommended",
-        "source": "AUT-2"
+        "source": "AUT-2",
+        "custom": false
       },
       {
         "text": "Restrict sources to trusted/internal content where possible and turn on any content filtering or lockdown feature.",
         "priority": "recommended",
-        "source": "EXP-1"
+        "source": "EXP-1",
+        "custom": false
       },
       {
         "text": "Confirm processing location and retention in writing (hosted servers); for local servers, keep any token or data cache on encrypted disk and out of synced folders.",
         "priority": "recommended",
-        "source": "HST-2"
+        "source": "HST-2",
+        "custom": false
       },
       {
         "text": "Assign an internal owner who watches releases and advisories for this server; shorten the re-inspection interval.",
         "priority": "recommended",
-        "source": "GOV-2"
+        "source": "GOV-2",
+        "custom": false
       },
       {
         "text": "Require explicit human approval for every destructive or bulk action and disable 'always allow' for those tools.",
         "priority": "recommended",
-        "source": "TOL-3"
+        "source": "TOL-3",
+        "custom": false
       },
       {
         "text": "Pin the exact reviewed version (and digest/hash where possible) and install only from the official registry.",
         "priority": "recommended",
-        "source": "COD-1"
+        "source": "COD-1",
+        "custom": false
       },
       {
         "text": "Install with install scripts disabled, from the lockfile where the package ships one (e.g. npm ci --ignore-scripts, uv sync --frozen, pip install --require-hashes); never use auto-updating launch commands such as '@latest'.",
         "priority": "recommended",
-        "source": "COD-2"
+        "source": "COD-2",
+        "custom": false
       },
       {
         "text": "Restrict what the server process can reach: run it with least-privilege OS permissions (a container for shared or hosted deployments), no access to unrelated credentials, and an egress allow-list where feasible.",
         "priority": "recommended",
-        "source": "COD-3"
+        "source": "COD-3",
+        "custom": false
       },
       {
         "text": "Capture the tool definitions (tools/list) and store the fingerprint as the drift baseline.",
         "priority": "recommended",
-        "source": "CHG-2"
+        "source": "CHG-2",
+        "custom": false
       },
       {
         "text": "Check the resolved dependency tree for advisories (OSV via deps.dev, npm audit, pip-audit or equivalent) before go-live.",
         "priority": "recommended",
-        "source": "KNV-2"
+        "source": "KNV-2",
+        "custom": false
       },
       {
         "text": "Log tool calls centrally (MCP gateway or vendor audit log) with user identity and retain per your logging policy.",
         "priority": "recommended",
-        "source": "CHG-3"
+        "source": "CHG-3",
+        "custom": false
       }
     ],
+    "conditions_after_gates": [],
     "vendor_questions": [],
     "risky_capabilities": [
       "write"
