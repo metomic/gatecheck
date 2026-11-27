@@ -15,14 +15,14 @@
     "next_review": null,
     "run": "servers/npm-strpad/2026-11-26_3.0.2_new",
     "report": "servers/npm-strpad/2026-11-26_3.0.2_new/report.html",
-    "gatecheck_version": "1.0.14",
+    "gatecheck_version": "1.0.15",
     "rubric_version": "1.0.0",
     "produced_from": {
       "install": "local-folder",
       "path": "~/gatecheck/plugin/skills/mcp-gatecheck",
-      "commit": "5d5562284ca86b5cbe771711d6f23580c7c4b8fb",
+      "commit": "5f353d9192918da710842851462b92d3274601ad",
       "modified": false,
-      "fingerprint": "sha256:2634a1cf86e45597"
+      "fingerprint": "sha256:cfac2ea118569dcf"
     }
   }
 }

@@ -1,11 +1,11 @@
 # Gatecheck decision record: mcp-atlassian (community Jira/Confluence server) 0.24.8
 
 **Verdict: CONDITIONAL** (Recommendation: approve only with the conditions below).
-Score **60/100**. Data classification: **Confidential**: PASS needs 80+, CONDITIONAL needs 60+. Unverified evidence: 6% of points.
+Score **60/100**. Data classification: **Confidential**: PASS needs 80+, CONDITIONAL needs 60+. Unverified evidence: 6% of points, 1 gate not verified.
 Not a full PASS because: score 60 is below the PASS threshold of 80 for Confidential data; hard-fail gate(s) could not be checked: GATE-E; 7 required condition(s) outstanding.
 Next re-inspection: **2027-02-25** (3 months).
 
-_Example assessment as of 25 Nov 2026 (advisory facts corrected 26 Nov 2026); the project may have changed since. Produced by Gatecheck v1.0.14._
+_Example assessment as of 25 Nov 2026 (advisory facts corrected 26 Nov 2026); the project may have changed since. Produced by Gatecheck v1.0.15._
 
 ## Summary
 **Usable with conditions, but Atlassian's own Rovo MCP Server is the better choice for confidential Jira/Confluence data.**
@@ -63,7 +63,7 @@ The risks: each engineer stores a powerful token on their laptop; tickets writte
 Further hardening (optional):
 - Require explicit human approval for every destructive or bulk action and disable 'always allow' for those tools. (TOL-3)
 - Pin the exact reviewed version (and digest/hash where possible) and install only from the official registry. (COD-1)
-- Install from the lockfile with install scripts disabled (e.g. npm ci --ignore-scripts, uv sync --frozen, pip install --require-hashes); never use auto-updating launch commands such as '@latest'. (COD-2)
+- Install with install scripts disabled, from the lockfile where the package ships one (e.g. npm ci --ignore-scripts, uv sync --frozen, pip install --require-hashes); never use auto-updating launch commands such as '@latest'. (COD-2)
 - Restrict what the server process can reach: run it with least-privilege OS permissions (a container for shared or hosted deployments), no access to unrelated credentials, and an egress allow-list where feasible. (COD-3)
 - Capture the tool definitions (tools/list) and store the fingerprint as the drift baseline. (CHG-2)
 - Check the resolved dependency tree for advisories (OSV via deps.dev, npm audit, pip-audit or equivalent) before go-live. (KNV-2)
@@ -144,6 +144,6 @@ Tool definitions were not captured. Gate E and drift monitoring depend on captur
 ---
 Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source (live tool manifest not captured) | server type: Community / third-party local server | source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian)
 
-Method: GATECHECK rubric. Produced by Gatecheck v1.0.14, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 5d55622, files sha256:2634a1cf86e45597). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
+Method: GATECHECK rubric. Produced by Gatecheck v1.0.15, rubric v1.0.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 5f353d9, files sha256:cfac2ea118569dcf). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
 
 _Generated with Gatecheck for MCP, a free open-source skill from Metomic (metomic.io/gatecheck)._
