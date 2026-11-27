@@ -321,7 +321,69 @@ def advisory_summary(advs, complete=True):
                     + "; dates are GitHub's publication dates."}
 
 
-def github_signals(repo, token=None):
+_VPART = re.compile(r"[0-9]+|[A-Za-z]+")
+
+
+def _vkey(v):
+    """Comparable key for npm/PyPI-style versions: numeric release parts, then pre-releases before the release."""
+    v = str(v).strip().lstrip("vV=").split("+", 1)[0]
+    core, _, pre = v.partition("-")
+    m = re.match(r"^([0-9][0-9.]*)([A-Za-z].*)?$", core)  # PEP 440 style: 1.0rc1
+    if not m:
+        return None
+    nums = [int(x) for x in m.group(1).strip(".").split(".") if x != ""]
+    pre = pre or (m.group(2) or "")
+    while len(nums) < 4:
+        nums.append(0)
+    pre_parts = tuple((0, int(x)) if x.isdigit() else (1, x.lower()) for x in _VPART.findall(pre))
+    return (tuple(nums[:6]), 0 if pre_parts else 1, pre_parts)
+
+
+def version_in_range(version, rng):
+    """True/False if `version` is in a GitHub advisory range such as '>= 1.0.0, < 2.2.2'; None if it can't tell."""
+    vk = _vkey(version)
+    if vk is None or not rng:
+        return None
+    for part in str(rng).split(","):
+        m = re.match(r"^\s*(>=|<=|>|<|==|=)?\s*([^\s]+)\s*$", part)
+        if not m:
+            return None
+        op, bound = m.group(1) or "=", _vkey(m.group(2))
+        if bound is None:
+            return None
+        ok = {">=": vk >= bound, "<=": vk <= bound, ">": vk > bound, "<": vk < bound,
+              "=": vk == bound, "==": vk == bound}[op]
+        if not ok:
+            return False
+    return True
+
+
+GH_ECOSYSTEM = {"npm": "npm", "PyPI": "pip"}
+
+
+def match_advisories(advs, eco, package, version):
+    """GitHub repository advisories that name this package and whose range covers this version. A monorepo's
+    advisories for its other packages are ignored; ranges that can't be parsed are reported as 'unclear'."""
+    affecting, unclear = [], []
+    want_eco = GH_ECOSYSTEM.get(eco, eco)
+    for a in advs:
+        for v in a.get("vulnerabilities") or []:
+            p = v.get("package") or {}
+            if str(p.get("name") or "").lower() != str(package).lower() or (p.get("ecosystem") and p.get("ecosystem") != want_eco):
+                continue
+            rec = {"ghsa": a.get("ghsa_id"), "cve": a.get("cve_id"), "severity": a.get("severity"),
+                   "published": a.get("published_at"), "summary": a.get("summary"),
+                   "range": v.get("vulnerable_version_range"), "patched": v.get("patched_versions")}
+            hit = version_in_range(version, v.get("vulnerable_version_range"))
+            if hit:
+                affecting.append(rec)
+            elif hit is None:
+                unclear.append(rec)
+            break
+    return affecting, unclear
+
+
+def github_signals(repo, token=None, eco=None, package=None, version=None):
     out = {"repo": repo}
     hdr = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     if token:
@@ -378,6 +440,11 @@ def github_signals(repo, token=None):
                                         "patched": sorted({str(v.get("patched_versions")) for v in a.get("vulnerabilities") or []
                                                            if v.get("patched_versions")})}
                                        for a in newest[:ADVISORY_LIST]]
+    if complete and package and version:
+        # OSV can lag a day or more behind GitHub: match the repository's own advisories to this package and version.
+        out["affecting_version"], unclear = match_advisories(advs, eco, package, version)
+        if unclear:
+            out["affecting_unclear"] = unclear
     if out.get("owner_type") == "Organization":
         st, org = http_json(f"https://api.github.com/orgs/{repo.split('/')[0]}", headers=hdr)
         if st == 200 and isinstance(org, dict):
@@ -459,16 +526,34 @@ def hints(sig):
         h["COD-2"] = f"check: install scripts {pkg['install_scripts']}"
     if osv.get("malware"):
         h["GATE-G"] = f"TRIPPED candidate: malware advisories {osv['malware']}"
-    if "affecting_version" in osv:
-        hi = [v for v in osv["affecting_version"] if v["severity"] in ("HIGH", "CRITICAL") or v["severity"].startswith("CVSS")]
-        if not osv["affecting_version"]:
-            h["KNV-1"] = "strong: no OSV advisories affect this version"
+    if "affecting_version" in osv or "affecting_version" in gh:
+        # One list from both sources, de-duplicated by GHSA/CVE id: OSV can lag GitHub by a day or more.
+        seen, merged = set(), []
+        for v in osv.get("affecting_version") or []:
+            ids = {v.get("id")} | set(v.get("aliases") or [])
+            seen |= ids
+            merged.append({"id": v.get("id"), "severity": str(v.get("severity") or "").upper(), "fixed_in": v.get("fixed_in") or []})
+        for v in gh.get("affecting_version") or []:
+            if v["ghsa"] in seen or (v.get("cve") and v["cve"] in seen):
+                continue
+            merged.append({"id": v["ghsa"], "severity": str(v.get("severity") or "").upper(),
+                           "fixed_in": [v["patched"]] if v.get("patched") else [], "source": "GitHub (not yet in OSV)"})
+        hi = [v for v in merged if v["severity"] in ("HIGH", "CRITICAL") or v["severity"].startswith("CVSS")]
+        ids = ", ".join(v["id"] for v in merged[:5])
+        fixed = sorted({f for v in merged for f in v["fixed_in"]})
+        gh_checked = "affecting_version" in gh
+        if not merged:
+            h["KNV-1"] = ("strong: no OSV or GitHub advisories affect this version" if gh_checked else
+                          "strong (OSV only): no OSV advisories affect this version; GitHub's advisories were not checked, "
+                          "and OSV can lag them by days: check the repository's security advisories by hand")
         elif hi:
-            fixed = sorted({f for v in hi for f in v["fixed_in"]})
-            h["KNV-1"] = f"weak: {len(hi)} high/critical advisories affect this version" + (
+            h["KNV-1"] = f"weak: {len(hi)} high/critical advisories affect this version ({ids})" + (
                 f"; fixed in {fixed} (pin to fixed version, rate partial)" if fixed else "; NO FIX listed (GATE-K candidate)")
         else:
-            h["KNV-1"] = f"partial: {len(osv['affecting_version'])} lower-severity advisories"
+            h["KNV-1"] = f"partial: {len(merged)} lower-severity advisories affect this version ({ids})" + (
+                f"; fixed in {fixed}: assess or require the fixed version" if fixed else "")
+        if gh.get("affecting_unclear"):
+            h["KNV-1"] += f"; check by hand: {len(gh['affecting_unclear'])} advisories for this package have ranges that couldn't be parsed"
     adv = gh.get("advisories") or {}
     if adv.get("last_365_days", 0) >= 5:
         h["KNV-1"] = (h.get("KNV-1", "check") + f"; history: {adv['last_365_days']} GitHub advisories in the last 12 months "
@@ -558,7 +643,7 @@ def main(argv=None):
         if not a.no_deps and version:
             sig["dependencies"] = dependency_vulns("npm" if eco == "npm" else "pypi", pkgname, version)
     if repo:
-        sig["github"] = github_signals(repo, token)
+        sig["github"] = github_signals(repo, token, eco, pkgname, version)
         sig["scorecard"] = scorecard_signals(repo)
     term = a.registry_search or (pkgname.split("/")[-1] if pkgname else (repo.split("/")[-1] if repo else None))
     if term:

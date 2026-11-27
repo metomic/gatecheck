@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.15 (2026-11-27)
+Fixes from a pilot of four full inspections on v1.0.14: server-postgres 0.6.2, server-memory 2.2.1, Microsoft Learn and a public message board for AI agents. The verdicts were right, but the scripts missed the decisive fact for two of the four, and desk research found it. Scoring rules are unchanged (rubric v1.0.0).
+- **Advisories are matched to the package and version.** `collect_signals.py` now checks the repository's own GitHub advisories against the exact package and version, and merges them with OSV. OSV can lag GitHub by days: server-memory 2.2.1 was hinted "strong" while a same-day advisory affected it. Advisories for a monorepo's other packages are ignored. When GitHub couldn't be checked, the hint says "strong (OSV only)" and tells you to look by hand.
+- **New scanner rule `exec.sql-from-input`** (medium): SQL text from the tool's arguments reaching `.query()`, `.execute()` and similar, which is how server-postgres's read-only mode can be bypassed. Also `exec.sql-fstring` for Python. No new findings on the other nine field-test packages.
+- **Re-used tool lists keep their origin.** `snapshot_tools.py --from-json` on an earlier Gatecheck manifest keeps the original capture date, method and version under `original_capture` (in the manifest, its Markdown, the baseline and `server.json`). Re-importing no longer scans Gatecheck's own flags as tool text, which had reported every flag twice. Fingerprints are unchanged.
+- **FAIL records keep the assessor's actions and questions.** Extra conditions (for example "block these hosts") and vendor questions were dropped on FAIL; now they follow the gates' "to clear" text.
+- **Condition wording fits hosted servers.** For remote servers, COD-1, COD-2, COD-3 and KNV-2 use wording about the operator instead of packages, lockfiles and containers. The local wording no longer assumes a lockfile or a container.
+- **"Unverified evidence" counts unchecked gates too** (e.g. "0% of points, 1 gate not verified").
+- **Code in evidence shows as code.** `backticks` become code spans in Markdown and `<code>` in HTML, still escaped.
+- **Capability heuristics:** publishing to the public or to other agents counts as egress; "requires full context" is no longer read as asking for the conversation; a read-only fetch tool that takes a URL keeps the "accepts arbitrary URLs" flag without the "annotated read-only but…" note.
+- **`scan_source.py`:** `prepare` scripts are listed apart from install hooks (they don't run on registry installs), and a licence declared in package.json is reported.
+- **SKILL.md and the prompt edition: desk research is required,** with the searches to run: vulnerabilities (including the repository's advisories page and public write-ups with no GHSA or CVE), archived or newer releases, the operator, and pages the tools point agents to. Also documented: `condition_priority`, the `npm pack` path for scoped packages, how remote server ids are formed, where the verdict sits in `scored.json`, and why scoped names in the register start with `'`.
+- 19 new regression tests (`tests/test_pilot_feedback.py`), 151 in total.
+
 ## 1.0.14 (2026-11-26)
 Fixes from a colleague's test run of v1.0.13 against 20 real MCP servers (10 npm packages run locally, 10 remote).
 - **A local server that stops before the handshake is now reported as such.** filesystem, brave-search, postgres and slack exit at once without an API key, token or argument. v1.0.13 reported `BrokenPipeError` and "may not be an MCP endpoint (wrong URL or path...)", and left the reason in a temp file.

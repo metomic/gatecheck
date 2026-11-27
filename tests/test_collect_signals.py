@@ -39,7 +39,7 @@ class TokenSources(unittest.TestCase):
         """Run main with the network stubbed; return the token github_signals received."""
         got = []
         real_gh, real_http = cs.github_signals, cs.http_json
-        cs.github_signals = lambda repo, token=None: got.append(token) or {}
+        cs.github_signals = lambda repo, token=None, *rest: got.append(token) or {}
         cs.http_json = lambda *a, **k: (404, None)
         try:
             code, _ = run_main(cs, ["--github", "owner/repo", "--no-deps"] + argv)

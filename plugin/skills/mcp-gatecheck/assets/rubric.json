@@ -273,7 +273,9 @@
       "weak": "Closed binary or obfuscated/minified package from a non-vendor, or package contents differ from the repository.",
       "condition": "Pin the exact reviewed version (and digest/hash where possible) and install only from the official registry.",
       "vendor_question": "Are releases built in CI from tagged source, and do you publish provenance or signatures?",
-      "if_unknown": "Confirm the installed artifact comes from the official registry/release channel and matches the reviewed source version."
+      "if_unknown": "Confirm the installed artifact comes from the official registry/release channel and matches the reviewed source version.",
+      "condition_remote": "Use only the endpoint URL the vendor documents, over HTTPS, and record it in the register.",
+      "if_unknown_remote": "Confirm the endpoint is the one the operator documents (not a mirror or look-alike domain) and is served over HTTPS."
     },
     {
       "id": "COD-2",
@@ -283,9 +285,11 @@
       "strong": "Lockfile present, modest dependency tree, no install-time scripts, no runtime download of code.",
       "partial": "Large or loosely pinned dependency tree, or benign build scripts.",
       "weak": "Install scripts that fetch/execute code, or runtime download of code or instructions.",
-      "condition": "Install from the lockfile with install scripts disabled (e.g. npm ci --ignore-scripts, uv sync --frozen, pip install --require-hashes); never use auto-updating launch commands such as '@latest'.",
+      "condition": "Install with install scripts disabled, from the lockfile where the package ships one (e.g. npm ci --ignore-scripts, uv sync --frozen, pip install --require-hashes); never use auto-updating launch commands such as '@latest'.",
       "vendor_question": "Does installation run any scripts, and are all dependencies pinned with a lockfile?",
-      "if_unknown": "Inspect the package's install scripts and lockfile before go-live."
+      "if_unknown": "Inspect the package's install scripts and lockfile before go-live.",
+      "condition_remote": "Ask the operator how they control releases and dependencies of the hosted service (release process, dependency scanning).",
+      "if_unknown_remote": "Ask the operator how releases and dependencies of the hosted service are controlled: its code and lockfile can't be inspected."
     },
     {
       "id": "COD-3",
@@ -297,7 +301,9 @@
       "weak": "Model-controlled input reaches shell, eval, unrestricted filesystem paths or raw SQL.",
       "condition": "Restrict what the server process can reach: run it with least-privilege OS permissions (a container for shared or hosted deployments), no access to unrelated credentials, and an egress allow-list where feasible.",
       "vendor_question": "How do you validate tool inputs before they reach the shell, filesystem, network or database?",
-      "if_unknown": "Review how tool inputs reach the shell, filesystem, network and database (static scan plus reading the tool handlers)."
+      "if_unknown": "Review how tool inputs reach the shell, filesystem, network and database (static scan plus reading the tool handlers).",
+      "condition_remote": "Limit what the hosted server can reach on your side to the data and scopes the use case needs.",
+      "if_unknown_remote": "Confirm what the hosted server can reach on your side (scopes, connected data) and how the operator separates customers."
     },
     {
       "id": "HST-1",
@@ -398,9 +404,11 @@
       "strong": "No known advisories in runtime dependencies.",
       "partial": "Low/medium advisories, or High/Critical in code paths not reachable at runtime.",
       "weak": "High/Critical advisories in runtime dependencies.",
-      "condition": "Upgrade or override the vulnerable dependency before deployment and rebuild the container.",
+      "condition": "Upgrade or override the vulnerable dependency before deployment, and rebuild any container image the server runs in.",
       "vendor_question": "When will the vulnerable dependency be upgraded?",
-      "if_unknown": "Check the resolved dependency tree for advisories (OSV via deps.dev, npm audit, pip-audit or equivalent) before go-live."
+      "if_unknown": "Check the resolved dependency tree for advisories (OSV via deps.dev, npm audit, pip-audit or equivalent) before go-live.",
+      "condition_remote": "Ask the operator to confirm the vulnerable component is patched in the hosted service before go-live.",
+      "if_unknown_remote": "Ask the operator how they track and patch vulnerable dependencies in the hosted service."
     }
   ],
   "tiers": {

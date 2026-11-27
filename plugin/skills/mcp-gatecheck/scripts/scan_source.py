@@ -73,6 +73,13 @@ rule("exec.py-dynamic", "high", r"(?<![\w.])(eval|exec)\s*\((?!\s*\))", "Execute
 rule("exec.js-child-process", "medium", r"(require\(\s*['\"](node:)?child_process['\"]\s*\)|from\s+['\"](node:)?child_process['\"])", "Imports child_process (can run OS commands).", JS)
 rule("exec.js-exec", "high", r"(?<![\w.$])(execSync|exec|spawnSync|execFileSync)\s*\(\s*(`|[\w.]+\s*\+|['\"][^'\"]*['\"]\s*\+|[a-zA-Z_$][\w$.]*\s*[,)])", "Runs an OS command built from variables; check for injection.", JS)
 rule("exec.js-shell-true", "high", r"shell\s*:\s*true", "Spawns through a shell.", JS)
+# SQL text from the model reaching the database: a variable named like a query, or the tool arguments themselves.
+# Literal strings ("BEGIN TRANSACTION READ ONLY") don't match.
+rule("exec.sql-from-input", "medium", r"\.(query|execute|executemany|executescript|raw|unsafe|queryRaw|queryRawUnsafe|executeRawUnsafe)\s*\(\s*"
+     r"(sql|query|statement|stmt|sqlQuery|sql_query|rawSql|raw_sql|(request\.)?params\.arguments[\w.?\[\]'\"]*|args?\.(sql|query)|arguments\.(sql|query))\s*[,)]",
+     "Runs SQL text that may come straight from the model: check it is read-only in a way the SQL can't undo "
+     "(a read-only database role, not a transaction the query can COMMIT out of), or parameterised.")
+rule("exec.sql-fstring", "medium", r"\.(execute|executemany|executescript)\s*\(\s*f['\"]", "Builds SQL with an f-string: check for injection.", PY)
 rule("exec.js-dynamic", "high", r"(?<![\w.])(eval\s*\(|new\s+Function\s*\(|vm\.(runIn\w*Context|Script)\s*\()", "Executes dynamically built JavaScript.", JS)
 rule("exec.go-shell", "high", r"exec\.Command(Context)?\(\s*(ctx\s*,\s*)?\"(sh|bash|cmd|powershell)\"", "Runs a shell via exec.Command.", GO)
 rule("exec.go-command", "low", r"exec\.Command(Context)?\(", "Spawns a process; check arguments are not model-controlled.", GO)
@@ -351,8 +358,13 @@ def scan(root, archive_skipped=None):
                 pj = json.loads(text)
                 scripts = pj.get("scripts") or {}
                 hooks = {k: v for k, v in scripts.items() if k in ("preinstall", "install", "postinstall", "prepare", "preuninstall", "postuninstall")}
-                if hooks:
-                    manifest_info["install_scripts"][rel] = hooks
+                # 'prepare' doesn't run when a package is installed from the registry: listed apart, not as an install hook.
+                if any(k != "prepare" for k in hooks):
+                    manifest_info["install_scripts"][rel] = {k: v for k, v in hooks.items() if k != "prepare"}
+                if "prepare" in hooks:
+                    manifest_info.setdefault("prepare_scripts", {})[rel] = hooks["prepare"]
+                if pj.get("license") and not manifest_info.get("declared_license"):
+                    manifest_info["declared_license"] = str(pj.get("license"))[:80]
                     for k, v in hooks.items():
                         sev = "high" if re.search(r"curl|wget|node\s+-e|https?://|bash|sh\s+-c|powershell|python\s+-c", v) else (
                             "info" if k == "prepare" else "medium")
@@ -509,7 +521,10 @@ def to_md(res, target):
     pk = res["package"]
     L.append(f"- Install hooks: {md_text(json.dumps(pk['install_scripts'])) if pk['install_scripts'] else 'none'}")
     L.append(f"- Lockfiles: {md_text(', '.join(pk['lockfiles'])) or 'none'}")
-    L.append(f"- SECURITY policy file: {'yes' if pk['has_security_md'] else 'no'}; licence file: {'yes' if pk['has_license'] else 'no'}")
+    L.append(f"- SECURITY policy file: {'yes' if pk['has_security_md'] else 'no'}; licence file: {'yes' if pk['has_license'] else 'no'}"
+             + (f" (package.json declares {md_text(pk['declared_license'])})" if pk.get('declared_license') else ""))
+    if pk.get("prepare_scripts"):
+        L.append(f"- prepare scripts (run on git or local installs, not from the registry): {md_text(json.dumps(pk['prepare_scripts']))}")
     L.append("")
     if res["outbound_hosts"]:
         L += ["## Outbound destinations found in code", "", "| Host | Hits | Example |", "|---|---|---|"]

@@ -245,7 +245,8 @@ def set_baseline(library, sid, run_dir, manifest_path):
     sp = os.path.join(sdir, "server.json")
     info = read_json(sp, {}) or {}
     info["baseline"] = {"run": rel(library, run_dir), "manifest_fingerprint": manifest.get("manifest_fingerprint"),
-                        "captured_at": manifest.get("captured_at"), "path": rel(library, os.path.join(sdir, "baseline.json")),
+                        "captured_at": (manifest.get("original_capture") or manifest).get("captured_at"),
+                        "original_capture": manifest.get("original_capture"), "path": rel(library, os.path.join(sdir, "baseline.json")),
                         # which Gatecheck captured it (null for manifests from before 1.0.9)
                         "gatecheck_version": manifest.get("gatecheck_version"),
                         "rubric_version": manifest.get("rubric_version"),
