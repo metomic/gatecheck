@@ -33,6 +33,7 @@ import calendar
 import datetime as dt
 import html
 import json
+import math
 import os
 import re
 import sys
@@ -95,7 +96,7 @@ def make_template(rubric):
         "request": {
             "requested_by": "", "business_owner": "", "use_case": "", "clients": [],
             "users": "", "systems": [], "data_tier": "public|internal|confidential|restricted",
-            "write_needed": False
+            "write_needed": False, "assumptions": []
         },
         "scope": {
             "status": "in-scope|out-of-scope", "presented_as_mcp": True,
@@ -103,13 +104,13 @@ def make_template(rubric):
         },
         "assessment": {
             "assessor": "", "date": dt.date.today().isoformat(), "mode": "new|reinspection",
-            "evidence_level": "desk|desk+source|desk+source+live-tools",
+            "evidence_level": "desk|desk+source|desk+live-tools|desk+source+live-tools",
             "note": ""
         },
         "tools_summary": {
             "captured": False, "total": 0,
             "capabilities": {"read": 0, "write": 0, "destructive": 0, "execute": 0, "egress": 0, "admin": 0},
-            "flagged": [], "manifest_fingerprint": ""
+            "flagged": [], "manifest_fingerprint": "", "capture_note": ""
         },
         "gates": {g["id"]: {"status": "clear|tripped|unknown", "evidence": ""} for g in rubric["gates"]},
         "criteria": {c["id"]: {"rating": "strong|partial|weak|unknown|na", "evidence": "", "condition": ""}
@@ -117,18 +118,31 @@ def make_template(rubric):
         "summary": {
             "headline": "", "plain_english": "", "strengths": [], "risks": [], "alternatives": []
         },
-        "extra_conditions": [],
+        "extra_conditions": [{"text": "", "priority": "required|recommended"}],
         "vendor_questions": [],
         "evidence_links": [{"label": "", "url": ""}]
     }
 
 
 # --------------------------------------------------------------------------- scoring
+def shown_score(exact, lines):
+    """Round half up for display, but never up across one of `lines` (a threshold the exact value is below)."""
+    n = int(math.floor(exact + 0.5))
+    for line in sorted(lines, reverse=True):
+        if exact < line <= n:
+            n = line - 1
+    return n
+
+
 def score(findings, rubric):
     warnings = []
     server = findings.get("server", {})
     request = findings.get("request", {})
     assess = findings.get("assessment", {})
+    ver = str(server.get("version") or "")
+    if len(ver) > 40 or re.search(r"\s", ver):
+        warnings.append(f"server.version '{ver[:60]}' is not a version: put a short version string here (for a remote "
+                        "server, serverInfo.version shortened, or leave it empty) and any explanation in the evidence.")
     tier_key = str(request.get("data_tier", "confidential")).lower().strip()
     if tier_key not in rubric["tiers"]:
         warnings.append(f"Unknown data_tier '{tier_key}', assuming 'confidential'.")
@@ -149,6 +163,9 @@ def score(findings, rubric):
         if status not in VALID_GATE:
             warnings.append(f"{g['id']}: invalid status '{status}', treated as unknown.")
             status = "unknown"
+        if not self_operated:  # a hosted server: you can't pin or deploy a version, the operator does
+            g = {**g, "clears_when": g.get("clears_when_remote", g["clears_when"]),
+                 "condition_if_unknown": g.get("condition_if_unknown_remote", g["condition_if_unknown"])}
         gate_results.append({**g, "status": status, "evidence": raw.get("evidence", "")})
     tripped = [g for g in gate_results if g["status"] == "tripped"]
     unknown_gates = [g for g in gate_results if g["status"] == "unknown"]
@@ -196,8 +213,12 @@ def score(findings, rubric):
     applicable = [c for c in crit_results if c["value"] is not None]
     max_pts = sum(c["weight"] for c in applicable) or 1
     earned = sum(c["earned"] for c in applicable)
-    total = round(100.0 * earned / max_pts)
-    unknown_pts = round(100.0 * sum(c["weight"] for c in applicable if c["rating"] == "unknown") / max_pts)
+    # Thresholds are compared with the exact score. The whole number shown is rounded half up, but never across a
+    # threshold, so it can't disagree with the verdict (59.5 shows as 59 against a line of 60; 35.9 shows as 36).
+    exact = round(100.0 * earned / max_pts, 6)
+    total = shown_score(exact, (tier["conditional"], tier["pass"]))
+    unknown_exact = round(100.0 * sum(c["weight"] for c in applicable if c["rating"] == "unknown") / max_pts, 6)
+    unknown_pts = shown_score(unknown_exact, (30,))
 
     # ---- areas
     areas = []
@@ -228,34 +249,51 @@ def score(findings, rubric):
     conditions = []
     seen = set()
 
-    def add_cond(text, priority, source):
+    def add_cond(text, priority, source, custom=False):
         key = text.strip().lower()
         if not text or key in seen:
             return
         seen.add(key)
-        conditions.append({"text": text.strip(), "priority": priority, "source": source})
+        conditions.append({"text": text.strip(), "priority": priority, "source": source, "custom": custom})
 
     for g in unknown_gates:
         add_cond(g["condition_if_unknown"], "required", g["id"])
+    for c in crit_results:
+        if c["value"] is None and c["custom_condition"]:
+            warnings.append(f"{c['id']}: rated na, so its condition is not used. Put it in extra_conditions if it "
+                            "still applies.")
     for c in sorted(applicable, key=lambda x: -x["weight"]):
         custom = c["custom_condition"]
-        prio_custom = (c.get("custom_priority") or "required").lower()
+        prio_custom = c["custom_priority"].lower()
+        if prio_custom and prio_custom not in ("required", "recommended"):
+            warnings.append(f"{c['id']}: condition_priority '{prio_custom}' is not required or recommended; "
+                            "treated as required.")
+            prio_custom = ""
         if c["rating"] == "weak":
-            add_cond(custom or c["condition"], "required" if (custom or c["weight"] >= 4 or c.get("key")) else "recommended", c["id"])
+            prio = "required" if (custom or c["weight"] >= 4 or c.get("key")) else "recommended"
+            # An explicit priority on the assessor's own condition is honoured, except on a key criterion.
+            if custom and prio_custom and not c.get("key"):
+                prio = prio_custom
+            add_cond(custom or c["condition"], prio, c["id"], bool(custom))
         elif c["rating"] == "unknown":
             prio = "required" if (c["weight"] >= 5 or c.get("key")) else "recommended"
             text = c.get("if_unknown") or f"Obtain evidence for {c['title'].lower()} ({c['id']}): {c['vendor_question']}"
-            add_cond(custom or text, prio, c["id"])
+            add_cond(custom or text, (prio_custom or prio) if custom else prio, c["id"], bool(custom))
         elif custom:
             # The assessor rated this criterion assuming a specific control: it is a condition of approval.
-            add_cond(custom, prio_custom if prio_custom in ("required", "recommended") else "required", c["id"])
+            add_cond(custom, prio_custom or "required", c["id"], True)
         elif c["rating"] == "partial":
             add_cond(c["condition"], "recommended", c["id"])
     for extra in findings.get("extra_conditions") or []:
         if isinstance(extra, str):
-            add_cond(extra, "required", "assessor")
-        elif isinstance(extra, dict):
-            add_cond(extra.get("text", ""), extra.get("priority", "required"), "assessor")
+            add_cond(extra, "required", "assessor", True)
+        elif isinstance(extra, dict) and str(extra.get("text") or "").strip():
+            # "priority" and "condition_priority" are both accepted (the criteria use condition_priority).
+            prio = str(extra.get("priority") or extra.get("condition_priority") or "required").lower().strip()
+            if prio not in ("required", "recommended"):
+                warnings.append(f"extra_conditions: priority '{prio}' is not required or recommended; treated as required.")
+                prio = "required"
+            add_cond(extra.get("text", ""), prio, "assessor", True)
     conditions.sort(key=lambda x: 0 if x["priority"] == "required" else 1)  # stable: keeps weight order within each group
     required = [c for c in conditions if c["priority"] == "required"]
     conditions_all = list(conditions)
@@ -273,11 +311,11 @@ def score(findings, rubric):
     caps_reasons = []
     if tripped:
         verdict, reason = "FAIL", "blocked"
-    elif total < tier["conditional"]:
+    elif exact < tier["conditional"]:
         verdict = "FAIL"
-        reason = "insufficient-evidence" if unknown_pts >= 30 else "below-threshold"
+        reason = "insufficient-evidence" if unknown_exact >= 30 else "below-threshold"
     else:
-        if total < tier["pass"]:
+        if exact < tier["pass"]:
             caps_reasons.append(f"score {total} is below the PASS threshold of {tier['pass']} for {tier['label']} data")
         if unknown_gates:
             caps_reasons.append("hard-fail gate(s) could not be checked: " + ", ".join(g["id"] for g in unknown_gates))
@@ -292,12 +330,15 @@ def score(findings, rubric):
 
     if verdict == "FAIL" and reason == "blocked":
         # What clears each tripped gate, then the assessor's own extra actions (often the most useful lines on a
-        # FAIL: "block these hosts"). Rubric conditions for individual criteria are dropped: they don't matter
-        # until the gates clear.
-        conditions = [{"text": f"{g['title']}: {g['clears_when']}", "priority": "required", "source": g["id"]} for g in tripped]
+        # FAIL: "block these hosts"). Conditions the assessor wrote on individual criteria are kept separately,
+        # as what is also needed once the gates clear; the rubric's generic ones are dropped until then.
+        conditions = [{"text": f"{g['title']}: {g['clears_when']}", "priority": "required", "source": g["id"],
+                       "custom": False} for g in tripped]
         conditions += [c for c in conditions_all if c["source"] == "assessor"]
+        after_gates = [c for c in conditions_all if c["custom"] and c["source"] != "assessor"]
         vendor_qs_blocked = True
     else:
+        after_gates = []
         vendor_qs_blocked = False
 
     # ---- review cadence
@@ -305,7 +346,12 @@ def score(findings, rubric):
     review_reasons = []
     if verdict == "FAIL":
         months = None
-        review_reasons.append("Not recommended for approval: re-assess when the requester resubmits with the blocking issues resolved.")
+        if reason == "blocked":
+            review_reasons.append("Not recommended for approval: re-assess when the requester resubmits with the "
+                                  "blocking issues resolved.")
+        else:
+            review_reasons.append("Not recommended for approval: re-assess when the requester resubmits with new "
+                                  "evidence or a safer configuration that raises the score.")
     else:
         months = tier["base_review_months"]
         review_reasons.append(f"{tier['label']} data: baseline {months}-month review.")
@@ -346,6 +392,7 @@ def score(findings, rubric):
         "verdict_reason": reason,
         "capped_because": caps_reasons,
         "score": total,
+        "score_exact": round(exact, 1),
         "unknown_share": unknown_pts,
         "tier": {"key": tier_key, **tier},
         "archetype": {"key": arch_key, **arch},
@@ -357,6 +404,7 @@ def score(findings, rubric):
         "criteria": [{k: c.get(k) for k in ("id", "area", "title", "weight", "rating", "earned", "evidence")}
                      for c in crit_results],
         "conditions": conditions,
+        "conditions_after_gates": after_gates,
         "vendor_questions": vendor_qs,
         "risky_capabilities": risky_caps,
         "review": {"months": months, "next_review": next_review, "reasons": review_reasons,
@@ -562,6 +610,10 @@ def render_md(f, r):
             L.append("Further hardening (optional):")
             L += [f"- {md(c['text'])} ({md(c['source'])})" for c in extra]
             L.append("")
+    if r.get("conditions_after_gates"):
+        L.append("Also needed once the blocking issues are fixed:")
+        L += [f"- {md(c['text'])} ({md(c['source'])})" for c in r["conditions_after_gates"]]
+        L.append("")
     if r["tripped_gates"]:
         L.append("### Blocking issues")
         for g in r["gates"]:
@@ -584,6 +636,9 @@ def render_md(f, r):
     if ts.get("captured"):
         caps = ts.get("capabilities", {})
         L.append(f"{md(ts.get('total', 0))} tools captured. " + ", ".join(f"{md(k)}: {md(v)}" for k, v in caps.items()) + ".")
+        if ts.get("capture_note"):
+            L.append("")
+            L.append(md(ts["capture_note"]))
         if ts.get("manifest_fingerprint"):
             L.append(f"Baseline fingerprint: `{md(ts['manifest_fingerprint'])}`")
         for fl in ts.get("flagged") or []:
@@ -627,6 +682,8 @@ def render_md(f, r):
     L.append(f"- Use case: {md(q.get('use_case', ''))}")
     L.append(f"- AI clients: {md(', '.join(map(str, q.get('clients') or [])))}; users: {md(q.get('users', ''))}")
     L.append(f"- Systems/data: {md(', '.join(map(str, q.get('systems') or [])))}; write access needed: {md(q.get('write_needed'))}")
+    if q.get("assumptions"):
+        L.append("- Assumed (not stated by the requester): " + "; ".join(md(x) for x in q["assumptions"]))
     L.append("")
     L.append("---")
     L.append(f"Assessed {md(a.get('date', ''))} by {md(a.get('assessor', 'n/a'))} | evidence level: {md(a.get('evidence_level', 'n/a'))} | "
@@ -765,6 +822,9 @@ def render_html(f, r):
         if extra:
             H.append("<p class='meta'><b>Further hardening (optional):</b></p><ul class='meta'>" +
                      "".join(f"<li>{rich(c['text'])} ({esc(c['source'])})</li>" for c in extra) + "</ul>")
+    if r.get("conditions_after_gates"):
+        H.append("<p><b>Also needed once the blocking issues are fixed:</b></p><ul>" +
+                 "".join(f"<li>{rich(c['text'])} ({esc(c['source'])})</li>" for c in r["conditions_after_gates"]) + "</ul>")
     H.append("<h2>Hard-fail gates</h2><table><tr><th>Gate</th><th>Check</th><th>Result</th><th>Evidence</th></tr>")
     for g in r["gates"]:
         H.append(f"<tr><td>{esc(g['id'])}</td><td>{esc(g['title'])}</td><td class='st-{g['status']}'>{esc(GATE_ICON[g['status']])}</td>"
@@ -778,6 +838,8 @@ def render_html(f, r):
     if ts.get("captured"):
         caps = ts.get("capabilities", {})
         H.append(f"<p>{esc(ts.get('total', 0))} tools captured · " + " · ".join(f"{esc(k)}: <b>{esc(n)}</b>" for k, n in caps.items()) + "</p>")
+        if ts.get("capture_note"):
+            H.append(f"<p class='meta'>{rich(ts['capture_note'])}</p>")
         if ts.get("manifest_fingerprint"):
             H.append(f"<p class='meta'>Baseline fingerprint <code>{esc(ts['manifest_fingerprint'])}</code></p>")
         if ts.get("flagged"):
@@ -808,6 +870,8 @@ def render_html(f, r):
              f"<tr><th>Use case</th><td colspan='3'>{esc(q.get('use_case'))}</td></tr>"
              f"<tr><th>AI clients</th><td>{esc(', '.join(q.get('clients') or []))}</td><th>Users</th><td>{esc(q.get('users'))}</td></tr>"
              f"<tr><th>Systems / data</th><td>{esc(', '.join(q.get('systems') or []))}</td><th>Write needed</th><td>{esc(q.get('write_needed'))}</td></tr>"
+             + (f"<tr><th>Assumed</th><td colspan='3'>{esc('; '.join(map(str, q['assumptions'])))}</td></tr>"
+                if q.get("assumptions") else "") +
              "</table>")
     H.append(f"<div class='foot'>Assessed {esc(a.get('date', ''))} by {esc(a.get('assessor', 'n/a'))} · "
              f"{esc(r['archetype']['label'])} · source: {esc(s.get('source', ''))} · evidence level: {esc(a.get('evidence_level', 'n/a'))}<br>"

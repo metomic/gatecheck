@@ -7,7 +7,7 @@ Contents: [How a verdict is reached](#how-a-verdict-is-reached) · [Hard-fail ga
 ## How a verdict is reached
 
 1. **Gates first.** Each of the nine gates is `clear`, `tripped` or `unknown`. **Any tripped gate means FAIL.**
-2. **Score.** There are 23 criteria with weights totalling 100. The ratings are worth: strong = 1, partial = 0.5, weak = 0, unknown = 0, and `na` drops out. Score = earned ÷ applicable weight × 100.
+2. **Score.** There are 23 criteria with weights totalling 100. The ratings are worth: strong = 1, partial = 0.5, weak = 0, unknown = 0, and `na` drops out. Score = earned ÷ applicable weight × 100. The exact score is compared with the thresholds; the whole number shown is rounded, but never up to a threshold the exact score is below, so it never disagrees with the verdict.
 3. **Thresholds by data classification.** The more sensitive the data, the higher the bar:
 
 | Data tier | PASS at or above | CONDITIONAL at or above | Otherwise | Base review |

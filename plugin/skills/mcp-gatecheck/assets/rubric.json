@@ -135,7 +135,9 @@
       "title": "Unpatched high/critical vulnerability",
       "trips_when": "A High or Critical advisory affects the version you would deploy and no fixed version exists (or the vulnerability is known to be actively exploited and unpatched).",
       "clears_when": "No High/Critical advisory affects the deployable version, or a fixed version exists and will be pinned.",
-      "condition_if_unknown": "Check OSV/GHSA/NVD for the exact package and version before go-live."
+      "condition_if_unknown": "Check OSV/GHSA/NVD for the exact package and version before go-live.",
+      "clears_when_remote": "No High/Critical advisory affects the hosted service, or the operator confirms the fix is deployed.",
+      "condition_if_unknown_remote": "Check NVD, GHSA and the operator's advisories for the hosted service before go-live."
     }
   ],
   "criteria": [
@@ -148,6 +150,7 @@
       "partial": "Identifiable individual or company with a public track record and a linked source repository, but no verification.",
       "weak": "Anonymous or unlinkable publisher, package and repository do not match, or a brand-new account.",
       "condition": "Prefer the vendor's official server; otherwise record the maintainer's identity and accept only the exact package/commit reviewed.",
+      "condition_remote": "Prefer the vendor's official hosted server; otherwise record the operator's legal identity and the exact endpoint URL that was reviewed.",
       "vendor_question": "Who is the accountable maintainer or company for this server, and how can we verify that the published package was built from your repository?"
     },
     {
@@ -182,6 +185,7 @@
       "partial": "Per-user API tokens or personal access tokens supplied by each user.",
       "weak": "One shared service account or static key used by everyone, or no authentication.",
       "condition": "Use per-user OAuth/SSO where offered; if only a shared credential is possible, create a dedicated least-privilege service account, store it in a secrets manager and rotate it at least every 90 days.",
+      "condition_remote": "Connect with per-user OAuth or SSO where the client supports it; where only a token is possible, issue each user their own least-privilege token with an expiry of 90 days or less, never a shared one.",
       "vendor_question": "Do you support per-user OAuth 2.1 (or enterprise-managed authorisation via our IdP) so actions are attributable to individual users?"
     },
     {
@@ -205,6 +209,7 @@
       "partial": "Long-lived token held in an environment variable or config file, with documented rotation.",
       "weak": "Plaintext secrets in shared config files or repositories, tokens written to logs, or long-lived tokens with no rotation.",
       "condition": "Keep credentials out of plaintext config (use the client's secret storage or a secrets manager) and set a rotation date.",
+      "condition_remote": "Keep tokens in the client's secret storage rather than plaintext config, set an expiry, and revoke them when a user leaves or the approval lapses.",
       "vendor_question": "How long do issued tokens live, where are they stored, and are they ever logged?"
     },
     {
@@ -250,6 +255,7 @@
       "partial": "Returns outsider-authored content (inbound email, public issues, tickets, shared docs) with limited mitigation.",
       "weak": "Returns arbitrary untrusted content (e.g. fetches any URL or public content) with no mitigation.",
       "condition": "Restrict sources to trusted/internal content where possible and turn on any content filtering or lockdown feature.",
+      "condition_remote": "Limit the server to trusted or internal content (repositories, spaces or projects you control) and use any content-filtering mode the operator offers, without relying on it as a security boundary.",
       "vendor_question": "Does the server return content authored by people outside the organisation, and do you filter or label it?"
     },
     {
@@ -326,6 +332,7 @@
       "partial": "Partly documented.",
       "weak": "Undocumented, or tool payloads are stored or logged indefinitely.",
       "condition": "Confirm processing location and retention in writing (hosted servers); for local servers, keep any token or data cache on encrypted disk and out of synced folders.",
+      "condition_remote": "Confirm in writing where the operator processes and stores tool traffic, how long it is kept, and that it is not used for training.",
       "vendor_question": "Where is tool-call data processed and stored, for how long, and is it used for training or analytics?"
     },
     {
@@ -337,6 +344,7 @@
       "partial": "Extra destinations (e.g. error reporting) that are documented and optional.",
       "weak": "Undocumented destinations found in code or traffic.",
       "condition": "Enforce an egress allow-list of the documented destinations (container network policy, proxy or MCP gateway).",
+      "condition_remote": "Confirm with the operator which third parties the hosted service sends your data to, and route client traffic through a proxy or MCP gateway if you need to restrict it.",
       "vendor_question": "Please list every network destination the server contacts and why."
     },
     {
@@ -348,6 +356,7 @@
       "partial": "Opt-out telemetry without content.",
       "weak": "Telemetry includes content or cannot be disabled.",
       "condition": "Disable telemetry via the documented setting and block the telemetry host at egress.",
+      "condition_remote": "Ask the operator what telemetry or usage data the hosted service records from tool calls, and turn it off where the account settings allow.",
       "vendor_question": "What telemetry is collected, does it include tool inputs/outputs, and how is it disabled?"
     },
     {
@@ -359,6 +368,7 @@
       "partial": "Releases exist but changelog is thin, or a remote service changes with notice only.",
       "weak": "Only 'latest', auto-updating, or silent changes.",
       "condition": "Pin the approved version in every client config and treat upgrades as change requests.",
+      "condition_remote": "Subscribe to the operator's changelog or release notes, and treat a change to the tool list (see CHG-2) as a change request.",
       "vendor_question": "How do you announce changes to tools, and can customers pin a version?"
     },
     {
@@ -393,8 +403,10 @@
       "partial": "Only low/medium advisories, or a High/Critical that is fixed in a newer version you will pin to.",
       "weak": "Open High/Critical advisory affecting the version, or repeated slow fixes.",
       "condition": "Deploy only the fixed version (or later) and subscribe to advisories for the package.",
+      "condition_remote": "Confirm the operator has deployed the fix to the hosted service before go-live, and subscribe to the operator's security advisories.",
       "vendor_question": "Are there any known vulnerabilities in the current release, and what is your patch SLA?",
-      "if_unknown": "Check OSV/GHSA/NVD for advisories affecting the exact version before go-live."
+      "if_unknown": "Check OSV/GHSA/NVD for advisories affecting the exact version before go-live.",
+      "if_unknown_remote": "Check NVD, GHSA and the operator's own advisories for the hosted service and its open-source core before go-live."
     },
     {
       "id": "KNV-2",

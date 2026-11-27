@@ -263,6 +263,23 @@ def baseline_path(library, sid):
     return p
 
 
+def unscored_runs(library):
+    """{server_id: [run folder, ...]} for run folders that have no scored result yet."""
+    root, out = os.path.join(library, SERVERS), {}
+    if not os.path.isdir(root):
+        return out
+    for sid in sorted(os.listdir(root)):
+        sdir = os.path.join(root, sid)
+        if not os.path.isdir(sdir):
+            continue
+        runs = [rel(library, os.path.join(sdir, d)) for d in sorted(os.listdir(sdir))
+                if os.path.isdir(os.path.join(sdir, d)) and re.match(r"\d{4}-\d{2}-\d{2}_", d)
+                and not any(f.endswith("scored.json") for f in os.listdir(os.path.join(sdir, d)))]
+        if runs:
+            out[sid] = runs
+    return out
+
+
 def _md(x):
     s = str(x if x is not None else "")
     return s.replace("<", "&lt;").replace("|", "\\|").replace("`", "'").replace("[", "\\[").replace("]", "\\]") \
@@ -368,6 +385,15 @@ def main(argv=None):
     rows = [{"server_id": i.get("server_id"), "name": i.get("name"), **{k: (i.get("latest") or {}).get(k) for k in
              ("verdict", "score", "version", "date", "next_review", "report", "gatecheck_version")}, "baseline": bool(i.get("baseline"))}
             for i in servers(a.library)]
+    pending = unscored_runs(a.library)
+    if pending:
+        # Started but never scored (still in progress, run in parallel, or abandoned): otherwise invisible.
+        known = {r["server_id"]: r for r in rows}
+        for sid, runs in pending.items():
+            if sid not in known:
+                known[sid] = {"server_id": sid, "name": None}
+                rows.append(known[sid])
+            known[sid]["unscored_runs"] = runs
     print(json.dumps(rows, indent=2, ensure_ascii=True))
     return 0
 

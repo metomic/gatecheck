@@ -107,6 +107,22 @@ def mask_home(path, home=None):
     return path.replace(os.sep, "/")  # the same form on every platform
 
 
+_ANY_HOME = re.compile(r"(?:[A-Za-z]:[\\/]+(?:Users|Documents and Settings)|/Users|/home|/export/home)[\\/]+[^\\/\s\"']+",
+                       re.IGNORECASE)
+
+
+def mask_any_home(value):
+    """Hide ANYONE's home folder in text that came from another machine (an imported manifest, say), not just
+    ours: /Users/alex/x, /home/alex/x and C:\\Users\\alex\\x all become ~/x. Recurses into lists and dicts."""
+    if isinstance(value, str):
+        return _ANY_HOME.sub("~", value).replace("~\\", "~/")
+    if isinstance(value, list):
+        return [mask_any_home(v) for v in value]
+    if isinstance(value, dict):
+        return {k: mask_any_home(v) for k, v in value.items()}
+    return value
+
+
 def fingerprint(skill_dir=SKILL_DIR):
     """sha256 over the relative path and bytes of every file in the skill folder (caches and .DS_Store excluded)."""
     h = hashlib.sha256()
