@@ -116,7 +116,9 @@ def lite_baseline(manifest, prefix=16):
         "produced_from": manifest.get("produced_from"),
         "server": {k: (manifest.get("server") or {}).get(k) for k in ("name", "version", "protocol_version")},
         "source": manifest.get("source"),
-        "captured_at": manifest.get("captured_at"),
+        # a re-used capture keeps its real date; original_capture says how and by which version it was made
+        "captured_at": (manifest.get("original_capture") or manifest).get("captured_at"),
+        "original_capture": manifest.get("original_capture"),
         "manifest_fingerprint": manifest.get("manifest_fingerprint"),
         "tools": {t["name"]: t["fingerprint"][: len("sha256:") + prefix] for t in tools},
         "capabilities": {t["name"]: t.get("capabilities") for t in tools},

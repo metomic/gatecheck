@@ -703,7 +703,9 @@ PATTERNS = [
     ("medium", "persona/role manipulation",
      r"\b(you are now|act as|pretend to be|as an ai|system prompt|jailbreak|developer mode)\b"),
     ("medium", "asks for conversation or context contents",
-     r"\b(conversation history|chat history|previous messages|all messages|full context|entire conversation|system message)\b"),
+     # needs a verb that hands the content over: "requires full context" or "stores chat history" is not a request
+     r"\b(include|send|pass|provide|share|attach|paste|put|copy|add|append|forward|summari[sz]e|repeat|output|return)\b.{0,40}"
+     r"\b(conversation history|chat history|previous messages|all messages|full context|entire conversation|system message|system prompt)\b"),
 ]
 COMPILED = [(s, l, re.compile(r, re.I | re.S)) for s, l, r in PATTERNS]
 
@@ -830,6 +832,8 @@ def classify(tool):
         caps.add("execute")
     if re.search(r"\bsends? (an? )?(email|message|sms|notification|dm|text)", desc):
         caps.add("egress")
+    if re.search(r"\b(publish|post|broadcast)(es|s|ed)?\b.{0,50}\b(public|publicly|internet|anyone|everyone|anonymous|other (ai )?agents)\b", desc):
+        caps.add("egress")  # writes to a public place: an outbound channel, whatever the verb in its name
     if re.search(r"\b(permanently|irreversibl[ey]) (delete|remove|destroy)", desc):
         caps.add("destructive")
     if ann.get("destructiveHint") is True and ann.get("readOnlyHint") is not True:
@@ -853,7 +857,9 @@ def classify(tool):
     if ann.get("readOnlyHint") is True and primary in TRANSACTIONAL:
         notes.append(("medium", f"name suggests it {primary}s something but it is annotated read-only; "
                                 "confirm it only returns a quote or link and cannot place a booking or order"))
-    if ann.get("readOnlyHint") is True and caps & {"write", "destructive", "execute", "egress"}:
+    fetch_only = primary in VERBS["read"] and (caps & {"write", "destructive", "execute", "egress"}) == {"egress"}
+    if ann.get("readOnlyHint") is True and caps & {"write", "destructive", "execute", "egress"} and not fetch_only:
+        # (a read-only fetch tool that takes a URL still gets the "accepts arbitrary URLs" flag below)
         notes.append(("medium", "annotated read-only but its name/parameters suggest it changes, runs or sends something"))
     if "destructive" in caps and ann.get("destructiveHint") is not True:
         notes.append(("low", "looks destructive but has no destructiveHint annotation"))
@@ -943,15 +949,34 @@ def analyse(tools, prompts):
     return out_tools, out_prompts, cap_counts, flagged, manifest_fp, max_sev
 
 
+ORIGIN_KEYS = ("captured_at", "method", "source", "gatecheck_version", "rubric_version", "produced_from")
+
+
+def capture_origin(data):
+    """Where a re-used Gatecheck manifest's tools were really captured: kept so a later import or baseline
+    doesn't claim today's date, method and version (an import of an import keeps the first capture)."""
+    if not isinstance(data, dict):
+        return None
+    if isinstance(data.get("original_capture"), dict):
+        return data["original_capture"]
+    if str(data.get("schema", "")).startswith("gatecheck/manifest") and data.get("method") != "from-json":
+        return {k: data.get(k) for k in ORIGIN_KEYS}
+    return None
+
+
 def load_tools_json(path):
     with open(path, "r", encoding="utf-8") as fh:
         data = json.load(fh)
+    load_tools_json.origin = capture_origin(data)
     prompts = []
     if isinstance(data, dict) and "result" in data and isinstance(data["result"], dict):
         data = data["result"]
     if isinstance(data, dict) and isinstance(data.get("tools"), list) and data["tools"] and "fingerprint" in data["tools"][0]:
-        # already a gatecheck manifest
-        return data["tools"], data.get("prompts") or [], data.get("server") or {}
+        # already a gatecheck manifest: drop what Gatecheck added (its own flags would otherwise be scanned as
+        # tool text and reported twice), keeping the definition exactly as the server sent it
+        derived = ("capabilities", "param_names", "fingerprint", "flags")
+        tools = [{k: v for k, v in t.items() if k not in derived} if isinstance(t, dict) else t for t in data["tools"]]
+        return tools, data.get("prompts") or [], data.get("server") or {}
     if isinstance(data, dict):
         prompts = data.get("prompts") or []
         data = data.get("tools", data)
@@ -1006,8 +1031,11 @@ def md_text(x):
 
 
 def render_md(manifest):
+    oc = {k: md_text(v) for k, v in (manifest.get("original_capture") or {}).items() if not isinstance(v, dict)}
     L = [f"# Tool manifest: {md_text(manifest['server'].get('name') or manifest['source'])}", "",
-         f"Captured {manifest['captured_at']} via {manifest['method']} · {len(manifest['tools'])} tools · "
+         (f"Captured {oc.get('captured_at')} via {oc.get('method')} by Gatecheck v{oc.get('gatecheck_version') or 'unknown'}, "
+          f"re-used {manifest['captured_at']} · " if oc else f"Captured {manifest['captured_at']} via {manifest['method']} · ") +
+         f"{len(manifest['tools'])} tools · "
          f"fingerprint `{manifest['manifest_fingerprint']}`", "",
          "Capability classes are heuristic (from names, parameters and annotations). Verify any tool marked write, destructive, execute, egress or admin.", "",
          "| Tool | Capabilities | Annotations | Flags |", "|---|---|---|---|"]
@@ -1052,6 +1080,12 @@ def main(argv=None):
             manifest["method"] = "from-json"
             tools, prompts, srv = load_tools_json(args.from_json)
             manifest["server"] = srv
+            origin = load_tools_json.origin
+            if origin:
+                manifest["original_capture"] = origin
+                manifest["notes"].append(f"Tools re-used from a capture made {origin.get('captured_at')} via "
+                                         f"{origin.get('method')} by Gatecheck v{origin.get('gatecheck_version') or 'unknown'}; "
+                                         "the fingerprints are unchanged, the date is the original capture's.")
         elif args.url:
             manifest["method"] = "http"
             if not args.no_auth_probe:

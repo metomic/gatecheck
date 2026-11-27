@@ -4,7 +4,7 @@ description: Security and GRC inspection of MCP (Model Context Protocol) servers
 license: Apache-2.0
 metadata:
   author: Metomic
-  version: 1.0.14
+  version: 1.0.15
   homepage: https://metomic.io/gatecheck
 ---
 
@@ -104,11 +104,20 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --pypi <package>==<versio
 python3 ${CLAUDE_SKILL_DIR}/scripts/collect_signals.py --github <owner>/<repo> --out <run>/signals.json
 
 # Static triage of what users actually install (download only: never install or import)
-npm pack <package>@<version> --pack-destination <run>     # or: pip download --no-deps -d <run> <package>==<version>
-python3 ${CLAUDE_SKILL_DIR}/scripts/scan_source.py <run>/<package>-<version>.tgz --out <run>/scan.json
+mkdir -p <run>/pkg && npm pack <package>@<version> --pack-destination <run>/pkg --ignore-scripts
+#   or: pip download --no-deps -d <run>/pkg <package>==<version>
+#   npm flattens a scoped name: @scope/name 1.2.3 is saved as <run>/pkg/scope-name-1.2.3.tgz
+python3 ${CLAUDE_SKILL_DIR}/scripts/scan_source.py <run>/pkg/<file>.tgz --out <run>/scan.json
 ```
 
-Then read the human evidence: the README and setup docs (auth model, scopes, read-only mode, toolsets), SECURITY.md, the changelog, the vendor's trust page, privacy policy and DPA for hosted servers, and any published incidents. `references/evidence-playbook.md` says where to look for each archetype and what each finding means.
+**Then do the desk research. It is required, not a follow-up.** The scripts are a starting point: they miss advisories published in the last day or two (OSV lags GitHub), flaws that were disclosed publicly without a GHSA or CVE, and everything about who runs a hosted server. In a pilot of four servers, the decisive fact for two of them came only from desk research. Run at least these searches and record what you found, with links, in `evidence_links`:
+
+1. **Vulnerabilities:** search "<package> vulnerability", "<package> security advisory" and "<package> CVE", and open the repository's security advisories page (`github.com/<owner>/<repo>/security/advisories`). Check every advisory against the exact version you are assessing. A public write-up (a vendor or security-lab blog) with no GHSA or CVE still counts as evidence.
+2. **Status:** is the project archived or deprecated (repository banner, npm deprecation message, a README pointing elsewhere)? Is there a newer release than the one you are assessing, including one published during the assessment? If so, say so in the record.
+3. **Operator (hosted servers):** who runs it (legal entity, domain age and registration), and their terms, privacy policy, DPA and data retention.
+4. **What the server tells agents outside its tool list:** pages its tools point to (for example an `llms.txt`, docs or "read this first" pages) can steer an agent as much as a tool description. Read them.
+
+Then read the README and setup docs (auth model, scopes, read-only mode, toolsets), SECURITY.md and the changelog. `references/evidence-playbook.md` says where to look for each archetype and what each finding means.
 
 ### Step 4: Capture the tool manifest
 
@@ -121,7 +130,8 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --url https://<server>/mcp
 #   they control (chmod 600) and add --header-file <that file>. Never put a token on the command line
 #   or in the chat, and don't read it from environment variables.
 
-# A tools/list export the requester gives you (from MCP Inspector, a client, or the vendor)
+# A tools/list export the requester gives you (from MCP Inspector, a client, or the vendor), or an earlier
+# Gatecheck manifest: its original capture date, method and version are kept under original_capture
 python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --from-json tools.json --out <run>/manifest.json
 
 # Local server: ONLY inside a disposable sandbox with no real credentials. It runs as the user's account and
@@ -138,7 +148,7 @@ The output fingerprints every tool, which gives you the drift baseline. It also 
 Read `references/rubric.md`. It defines the nine gates and 23 criteria with what counts as strong, partial and weak. Work in this order:
 
 1. **Gates.** For each gate, set `clear`, `tripped` or `unknown`, with evidence. A tripped gate means FAIL, so check those facts carefully and quote the evidence.
-2. **Criteria.** Rate each one `strong`, `partial`, `weak`, `unknown` or `na`, with one line of evidence. Add a specific `condition` wherever you can name the exact control (e.g. "set `X-MCP-Readonly: true` and toolsets `repos,issues`"), rather than relying on the generic text.
+2. **Criteria.** Rate each one `strong`, `partial`, `weak`, `unknown` or `na`, with one line of evidence. Add a specific `condition` wherever you can name the exact control (e.g. "set `X-MCP-Readonly: true` and toolsets `repos,issues`"), rather than relying on the generic text. A condition you write is treated as **required** (the rating assumes it is in place), and any outstanding required condition keeps the verdict at CONDITIONAL. If it is advice rather than something the rating depends on, add `"condition_priority": "recommended"` next to it.
 3. **Trifecta.** Decide whether this server combines access to private data, exposure to untrusted content and the ability to send data out (EXP-2). Note too whether the requester's agent already has other tools that complete the trifecta. If so, add that as an extra condition.
 
 Write everything to `<run>/findings.json`. Start from `python3 ${CLAUDE_SKILL_DIR}/scripts/score.py --template`, or copy `assets/findings-template.json`. Fill in `summary` last:
@@ -153,7 +163,7 @@ Write everything to `<run>/findings.json`. Start from `python3 ${CLAUDE_SKILL_DI
 python3 ${CLAUDE_SKILL_DIR}/scripts/score.py <run>/findings.json --library gatecheck-reports
 ```
 
-This writes `report.html` (a one-page decision record), `report.md` and `scored.json` into `<run>`, and updates the library's `runs.jsonl`, the server's `server.json` and `index.md`. Re-scoring the same run (after correcting a rating) updates that run rather than adding a new one. The verdict logic is deterministic and documented in `references/rubric.md`. Don't override it. If you disagree with the result, change a rating and the evidence behind it, and say why.
+This writes `report.html` (a one-page decision record), `report.md` and `scored.json` (the findings plus the computed `result`: read the verdict from `scored.json["result"]["verdict"]`) into `<run>`, and updates the library's `runs.jsonl`, the server's `server.json` and `index.md`. Re-scoring the same run (after correcting a rating) updates that run rather than adding a new one. The verdict logic is deterministic and documented in `references/rubric.md`. Don't override it. If you disagree with the result, change a rating and the evidence behind it, and say why.
 
 Without code execution, apply the same arithmetic by hand from `assets/rubric.json`: score = earned ÷ applicable weight × 100. Write the record using the section order of the Markdown report.
 
@@ -191,7 +201,7 @@ gatecheck-reports/
     <date>_<version>_<mode>/   findings, evidence (signals, scan, manifest), reports, reminders
 ```
 
-- The server id comes from where it is published (`npm-<package>`, `pypi-<package>`, `github-<owner>-<repo>`, `remote-<host>`), so every run of a server lands in the same folder. Runs are never overwritten: a second run on the same day gets a `-2` suffix.
+- The server id comes from where it is published (`npm-<package>`, `pypi-<package>`, `github-<owner>-<repo>`, and for remote servers `remote-<host>` plus the URL path, except a bare `/mcp` or `/sse`: `https://learn.microsoft.com/api/mcp` is `remote-learn-microsoft-com-api-mcp`), so every run of a server lands in the same folder. For a remote server, pass `--version` to `library.py start` if it reports one (from `serverInfo` in the manifest); otherwise the run folder says `unversioned`. Runs are never overwritten: a second run on the same day gets a `-2` suffix.
 - **Before a new assessment,** check `index.md` or run `python3 ${CLAUDE_SKILL_DIR}/scripts/library.py list --library gatecheck-reports` for an earlier decision on the same server, and mention it.
 - To answer questions such as "which servers are due for review?" or "what have we failed?", read `runs.jsonl` rather than opening every report.
 - Reports can contain internal details (systems, users, conditions). If the library is shared, give it the same access controls as other risk records.

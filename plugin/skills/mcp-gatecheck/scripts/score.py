@@ -181,6 +181,10 @@ def score(findings, rubric):
             # Operator assurance is about a third party; when you run it yourself it does not apply.
             rating = "na"
         value = rubric["ratings"][rating]
+        if not self_operated:
+            # A hosted server has no package, lockfile or container of yours: use the wording for remote servers.
+            c = {**c, "condition": c.get("condition_remote", c.get("condition")),
+                 "if_unknown": c.get("if_unknown_remote", c.get("if_unknown"))}
         crit_results.append({
             **c, "rating": rating, "value": value,
             "earned": None if value is None else c["weight"] * value,
@@ -254,6 +258,7 @@ def score(findings, rubric):
             add_cond(extra.get("text", ""), extra.get("priority", "required"), "assessor")
     conditions.sort(key=lambda x: 0 if x["priority"] == "required" else 1)  # stable: keeps weight order within each group
     required = [c for c in conditions if c["priority"] == "required"]
+    conditions_all = list(conditions)
 
     # ---- capability / risk flags
     ts = findings.get("tools_summary") or {}
@@ -286,7 +291,11 @@ def score(findings, rubric):
         reason = "meets-threshold" if verdict == "PASS" else "conditions-required"
 
     if verdict == "FAIL" and reason == "blocked":
+        # What clears each tripped gate, then the assessor's own extra actions (often the most useful lines on a
+        # FAIL: "block these hosts"). Rubric conditions for individual criteria are dropped: they don't matter
+        # until the gates clear.
         conditions = [{"text": f"{g['title']}: {g['clears_when']}", "priority": "required", "source": g["id"]} for g in tripped]
+        conditions += [c for c in conditions_all if c["source"] == "assessor"]
         vendor_qs_blocked = True
     else:
         vendor_qs_blocked = False
@@ -322,7 +331,8 @@ def score(findings, rubric):
     for c in ([] if vendor_qs_blocked else applicable):
         if c["rating"] == "weak" or (c["rating"] == "unknown" and not c.get("if_unknown")):
             vendor_qs.append(c["vendor_question"])
-    for q in ([] if vendor_qs_blocked else (findings.get("vendor_questions") or [])):
+    # The assessor's own questions are kept even on FAIL: they say what would be needed to reconsider.
+    for q in (findings.get("vendor_questions") or []):
         if q and q not in vendor_qs:
             vendor_qs.append(q)
 
@@ -433,13 +443,30 @@ def split_conditions(conds, max_recommended=6):
     return req + rec[:max_recommended], rec[max_recommended:]
 
 
+def unverified_text(r):
+    """'6% of points' plus any gates that couldn't be checked: an unchecked gate is unverified evidence too."""
+    n = sum(1 for g in r.get("gates") or [] if g.get("status") == "unknown")
+    return f"{r['unknown_share']}% of points" + (f", {n} gate{'s' if n != 1 else ''} not verified" if n else "")
+
+
 def md(x, inline=True):
     """Make untrusted text inert in Markdown: no raw HTML, no link or code syntax. Inline values also lose
     line breaks so they cannot start new blocks."""
     t = str(x if x is not None else "")
-    t = t.replace("<", "&lt;")  # "<" is what opens raw HTML; a lone ">" is harmless
-    t = t.replace("[", "\\[").replace("]", "\\]").replace("`", "'")
     t = t.replace("\r\n", "\n").replace("\r", "\n")
+    parts = t.split("`")
+    if len(parts) % 2 == 0:  # unbalanced backticks: no code spans at all
+        parts = ["'".join(parts)]
+    out = []
+    for i, p in enumerate(parts):
+        if i % 2:
+            # A code span shows its contents literally (no HTML, links or emphasis), so it is safe as is.
+            code = " ".join(p.split("\n")).strip()
+            out.append(f"`{code}`" if code else "''")
+        else:
+            p = p.replace("<", "&lt;")  # "<" is what opens raw HTML; a lone ">" is harmless
+            out.append(p.replace("[", "\\[").replace("]", "\\]"))
+    t = "".join(out)
     return " ".join(t.split("\n")) if inline else t
 
 
@@ -490,7 +517,7 @@ def render_md(f, r):
         L.append(f"Blocked by hard-fail gate(s): **{md(', '.join(r['tripped_gates']))}**. Scoring is not meaningful once a gate trips.")
     L.append(f"Score **{r['score']}/100**. Data classification: **{md(r['tier']['label'])}**: PASS needs "
              f"{r['tier']['pass']}+, CONDITIONAL needs {r['tier']['conditional']}+. "
-             f"Unverified evidence: {r['unknown_share']}% of points.")
+             f"Unverified evidence: {md(unverified_text(r))}.")
     if r["capped_because"]:
         L.append("Not a full PASS because: " + md("; ".join(r["capped_because"])) + ".")
     if r["review"]["next_review"]:
@@ -652,8 +679,16 @@ def esc(x):
     return html.escape(str(x if x is not None else ""))
 
 
+def rich(x):
+    """esc() plus `code` spans as <code>: for evidence and conditions, which often quote code."""
+    parts = str(x if x is not None else "").split("`")
+    if len(parts) % 2 == 0:
+        return esc("'".join(parts))
+    return "".join(f"<code>{esc(p)}</code>" if i % 2 and p.strip() else esc(p) for i, p in enumerate(parts))
+
+
 def ul(items):
-    return "<ul>" + "".join(f"<li>{esc(i)}</li>" for i in items) + "</ul>" if items else "<p class='meta'>None recorded.</p>"
+    return "<ul>" + "".join(f"<li>{rich(i)}</li>" for i in items) + "</ul>" if items else "<p class='meta'>None recorded.</p>"
 
 
 def render_html(f, r):
@@ -700,13 +735,13 @@ def render_html(f, r):
                 if r["verdict_reason"] == "blocked" else f"<div class='score'><b>{r['score']}</b>/100")
              + f"<div class='s'>Data classification: {esc(r['tier']['label'])}</div>"
              f"<div class='s'>PASS needs {r['tier']['pass']}+</div><div class='s'>CONDITIONAL needs {r['tier']['conditional']}+</div>"
-             f"<div class='s'>Unverified: {r['unknown_share']}% of points</div></div></div>")
+             f"<div class='s'>Unverified: {esc(unverified_text(r))}</div></div></div>")
     if sm.get("headline") or sm.get("plain_english"):
         H.append("<h2>Summary</h2><div class='plain'>")
         if sm.get("headline"):
             H.append(f"<p><b>{esc(sm['headline'])}</b></p>")
         if sm.get("plain_english"):
-            H.append("".join(f"<p>{esc(p)}</p>" for p in str(sm["plain_english"]).split("\n\n")))
+            H.append("".join(f"<p>{rich(p)}</p>" for p in str(sm["plain_english"]).split("\n\n")))
         H.append("</div>")
     H.append("<h2>GATECHECK scorecard</h2><div class='cards'>")
     for ar in r["areas"]:
@@ -724,16 +759,16 @@ def render_html(f, r):
         H.append("<table><tr><th>#</th><th>Priority</th><th>Condition</th><th>Ref</th><th>Owner</th><th>Due</th></tr>")
         for i, c in enumerate(main, 1):
             cls = "req" if c["priority"] == "required" else "rec"
-            H.append(f"<tr><td>{i}</td><td class='{cls}'>{esc(c['priority'])}</td><td>{esc(c['text'])}</td>"
+            H.append(f"<tr><td>{i}</td><td class='{cls}'>{esc(c['priority'])}</td><td>{rich(c['text'])}</td>"
                      f"<td class='ref'>{esc(c['source'])}</td><td></td><td></td></tr>")
         H.append("</table>")
         if extra:
             H.append("<p class='meta'><b>Further hardening (optional):</b></p><ul class='meta'>" +
-                     "".join(f"<li>{esc(c['text'])} ({esc(c['source'])})</li>" for c in extra) + "</ul>")
+                     "".join(f"<li>{rich(c['text'])} ({esc(c['source'])})</li>" for c in extra) + "</ul>")
     H.append("<h2>Hard-fail gates</h2><table><tr><th>Gate</th><th>Check</th><th>Result</th><th>Evidence</th></tr>")
     for g in r["gates"]:
         H.append(f"<tr><td>{esc(g['id'])}</td><td>{esc(g['title'])}</td><td class='st-{g['status']}'>{esc(GATE_ICON[g['status']])}</td>"
-                 f"<td>{esc(g['evidence'])}</td></tr>")
+                 f"<td>{rich(g['evidence'])}</td></tr>")
     H.append("</table>")
     H.append("<div class='two'><div><h2>Key risks</h2>" + ul(sm.get("risks") or []) + "</div>"
              "<div><h2>Strengths</h2>" + ul(sm.get("strengths") or []) + "</div></div>")
@@ -751,13 +786,13 @@ def render_html(f, r):
         H.append("<p>Tool definitions were not captured, so poisoning (gate E) and future drift cannot be checked until they are.</p>")
     if r["vendor_questions"]:
         H.append("<h2>Questions for the vendor or maintainer</h2><ol>" +
-                 "".join(f"<li>{esc(x)}</li>" for x in r["vendor_questions"]) + "</ol>")
+                 "".join(f"<li>{rich(x)}</li>" for x in r["vendor_questions"]) + "</ol>")
     H.append("<h2>Re-inspection plan</h2>" + ul(r["review"]["reasons"]) +
              "<p><b>Re-inspect immediately if:</b></p>" + ul(r["review"]["event_triggers"]))
     H.append("<h2>Criteria detail</h2><table><tr><th>ID</th><th>Criterion</th><th>Wt</th><th>Rating</th><th>Evidence</th></tr>")
     for c in r["criteria"]:
         H.append(f"<tr><td>{esc(c['id'])}</td><td>{esc(c['title'])}</td><td>{c['weight']}</td><td>{esc(c['rating'])}</td>"
-                 f"<td>{esc(c['evidence'])}</td></tr>")
+                 f"<td>{rich(c['evidence'])}</td></tr>")
     H.append("</table>")
     links = [l for l in (f.get("evidence_links") or []) if isinstance(l, dict) and l.get("url")]
     if links:

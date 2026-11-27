@@ -245,17 +245,17 @@
     ]
   },
   "result": {
-    "tool": "gatecheck/1.0.14",
-    "gatecheck_version": "1.0.14",
+    "tool": "gatecheck/1.0.15",
+    "gatecheck_version": "1.0.15",
     "rubric_version": "1.0.0",
     "produced_from": {
       "install": "local-folder",
       "path": "~/gatecheck/plugin/skills/mcp-gatecheck",
-      "commit": "5d5562284ca86b5cbe771711d6f23580c7c4b8fb",
+      "commit": "5f353d9192918da710842851462b92d3274601ad",
       "modified": false,
-      "fingerprint": "sha256:2634a1cf86e45597"
+      "fingerprint": "sha256:cfac2ea118569dcf"
     },
-    "scored_at": "2026-11-26T15:28:27+00:00",
+    "scored_at": "2026-11-27T11:03:09+00:00",
     "verdict": "CONDITIONAL",
     "verdict_reason": "conditions-required",
     "capped_because": [
@@ -760,7 +760,7 @@
         "source": "COD-1"
       },
       {
-        "text": "Install from the lockfile with install scripts disabled (e.g. npm ci --ignore-scripts, uv sync --frozen, pip install --require-hashes); never use auto-updating launch commands such as '@latest'.",
+        "text": "Install with install scripts disabled, from the lockfile where the package ships one (e.g. npm ci --ignore-scripts, uv sync --frozen, pip install --require-hashes); never use auto-updating launch commands such as '@latest'.",
         "priority": "recommended",
         "source": "COD-2"
       },
