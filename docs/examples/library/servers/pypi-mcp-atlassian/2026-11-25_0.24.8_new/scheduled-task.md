@@ -12,7 +12,7 @@ Version: 0.24.8
 Server type: Community / third-party local server
 Source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian)
 Previous verdict: CONDITIONAL (score 60/100, Confidential data) on 2026-11-25
-Produced by: Gatecheck v1.2.1, rubric v1.2.1, from local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 03d74de. If a different Gatecheck version or install produces the new record, say so in it.
+Produced by: Gatecheck v1.2.1, rubric v1.2.1, from local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 853e915. If a different Gatecheck version or install produces the new record, say so in it.
 Business owner: Head of Engineering (example)
 GRC owner: n/a
 Use case: Let Claude Code and Cursor read Jira issues and Confluence pages, create/update Jira issues and add comments

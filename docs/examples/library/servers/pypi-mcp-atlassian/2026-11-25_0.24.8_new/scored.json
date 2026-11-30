@@ -251,11 +251,11 @@
     "produced_from": {
       "install": "local-folder",
       "path": "~/gatecheck/plugin/skills/mcp-gatecheck",
-      "commit": "03d74de0ec22b209d2dfa487339a2ce52b3cca25",
+      "commit": "853e9154b32700e08b5e0f1b888d082f7b22f7fb",
       "modified": false,
-      "fingerprint": "sha256:b248529f0877b311"
+      "fingerprint": "sha256:5522766fc6a6c7d7"
     },
-    "scored_at": "2026-11-30T11:48:35+00:00",
+    "scored_at": "2026-11-30T12:01:42+00:00",
     "verdict": "CONDITIONAL",
     "verdict_reason": "conditions-required",
     "capped_because": [
@@ -288,6 +288,7 @@
     "fail_rules": [],
     "setup_conditions": 0,
     "approved_version": "",
+    "auth_not_scored": null,
     "supplied_evidence": [],
     "relies_on_supplied": [],
     "requester_supplied": [],
