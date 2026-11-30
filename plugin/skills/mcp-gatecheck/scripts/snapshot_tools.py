@@ -962,7 +962,9 @@ def text_fields(obj, path="", _d=0):
         yield path, obj
     elif isinstance(obj, dict):
         for k, v in obj.items():
-            if k in ("$schema", "$id", "$ref", "type", "format", "pattern"):
+            # Schema keywords whose value is a plain string carry no prose. A dict under one of these names is not a
+            # keyword but something else (a parameter called "format", say) and is checked like any other.
+            if k in ("$schema", "$id", "$ref", "type", "format", "pattern") and isinstance(v, str):
                 continue
             yield from text_fields(v, f"{path}.{k}" if path else k, _d + 1)
             if isinstance(k, str) and path.endswith("properties"):
