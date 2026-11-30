@@ -48,6 +48,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -529,6 +530,44 @@ def _discover_as(issuer, timeout, mcp_url):
 
 
 # =========================================================================== transport: stdio
+def strip_userinfo(url):
+    """A proxy URL without any user:password@ part (the untrusted server must not receive proxy credentials)."""
+    try:
+        u = urllib.parse.urlsplit(url)
+    except ValueError:
+        return "", True
+    if "@" not in u.netloc:
+        return url, False
+    return urllib.parse.urlunsplit(u._replace(netloc=u.netloc.rpartition("@")[2])), True
+
+
+_SECRET_WORD = r"(?:token|secret|password|passwd|pwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|auth|credentials?)"
+_CMD_SECRETS = [
+    # --api-key=VALUE, --token VALUE, -password VALUE
+    (re.compile(r"(?i)(--?[\w-]*" + _SECRET_WORD + r"[\w-]*)(=|\s+)(?!-)(\S+)"), r"\1\2[redacted]"),
+    # API_KEY=VALUE, GITHUB_TOKEN=VALUE (an environment assignment on the command line)
+    (re.compile(r"(?i)\b([A-Z0-9_]*" + _SECRET_WORD + r"[A-Z0-9_]*)=(\S+)"), r"\1=[redacted]"),
+    # user:password@ in a URL
+    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"), r"\1[redacted]@"),
+    # well-known token shapes
+    (re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}"
+                r"|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b"), "[redacted]"),
+    (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[redacted]"),
+]
+
+
+def redact_command(cmd, values=()):
+    """The --stdio command line as stored in the manifest: obvious secrets (and any --env value) removed. The
+    manifest gets shared, and a test key passed on the command line would otherwise travel with it."""
+    s = str(cmd or "")
+    for v in values:
+        if v and len(v) >= 4:
+            s = s.replace(v, "[redacted]")
+    for rx, rep in _CMD_SECRETS:
+        s = rx.sub(rep, s)
+    return s
+
+
 class StdioSession:
     def __init__(self, cmd, extra_env, timeout, cwd=None):
         self.timeout = timeout
@@ -544,13 +583,19 @@ class StdioSession:
                         "TEMP": self.tmp_home, "TMP": self.tmp_home})
         # Proxy/CA settings are passed through so package launchers work behind corporate proxies;
         # no other variables (and therefore no credentials) are inherited.
+        self.log = []
         for k in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE",
                   "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "PIP_CERT"):
             if k in os.environ:
                 env[k] = os.environ[k]
+                if k.lower() == "https_proxy":  # a proxy URL can carry user:password@: never hand that over
+                    env[k], stripped = strip_userinfo(os.environ[k])
+                    if stripped:
+                        self.log.append(f"{k}: proxy credentials were removed before starting the server")
         env.update(extra_env)
-        self.stderr_path = os.path.join(self.tmp_home, "server-stderr.log")
-        self._stderr = open(self.stderr_path, "wb")
+        # Outside the server's home folder (removed on close), so the log survives and the server can't rewrite it.
+        fd, self.stderr_path = tempfile.mkstemp(prefix="gatecheck-stderr-", suffix=".log")
+        self._stderr = os.fdopen(fd, "wb")
         # start_new_session puts the server in its own process group, so close() can also stop anything
         # it spawned (npx/uvx launch the real server as a grandchild).
         # On Windows the command line is passed as is (CreateProcess parses it; POSIX shell quoting would
@@ -560,14 +605,12 @@ class StdioSession:
                                      start_new_session=os.name == "posix",
                                      creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0)
         self._lines = []
-        self.log = []
         self._cv = threading.Condition()
         threading.Thread(target=self._reader, daemon=True).start()
         self._id = 0
         self.mode = None
         self.protocol = None
         self.server_info, self.capabilities, self.instructions = {}, {}, None
-        self.log = []
 
     def _kill_group(self, sig):
         try:
@@ -713,6 +756,8 @@ class StdioSession:
         except Exception:
             pass
         self._stderr.close()
+        # The temporary home held whatever the server (or npx/uvx) wrote there: don't leave it behind.
+        shutil.rmtree(self.tmp_home, ignore_errors=True)
 
 
 def list_all(session, method, key):
@@ -1289,7 +1334,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     manifest = {"schema": "gatecheck/manifest@1", "captured_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
-                "source": args.url or args.stdio or args.from_json, "server": {}, "notes": [], **provenance.stamp()}
+                "source": args.url or (redact_command(args.stdio, [kv.partition("=")[2] for kv in args.env])
+                                       if args.stdio else None) or args.from_json,
+                "server": {}, "notes": [], **provenance.stamp()}
     tools, prompts, session, connected = [], [], None, False
     resources, templates = [], []
     if args.oauth and not args.url:
@@ -1394,8 +1441,9 @@ def main(argv=None):
         if session is not None and getattr(session, "log", None):
             manifest["notes"] += session.log  # why each handshake attempt failed
         if e.status in (401, 403):
-            manifest["notes"].append("Server requires authentication. Re-run with --header 'Authorization: Bearer <low-privilege test token>' "
-                                     "or export tools/list from an authenticated client and use --from-json.")
+            manifest["notes"].append("Server requires authentication. Re-run with --header-file FILE holding "
+                                     "'Authorization: Bearer <low-privilege test token>' (not --header, which leaves it in "
+                                     "shell history), or export tools/list from an authenticated client and use --from-json.")
     except Exception as e:  # noqa: BLE001 - report any failure as data
         manifest["error"] = f"{type(e).__name__}: {e}"
         if session is not None and getattr(session, "log", None):
@@ -1461,7 +1509,8 @@ def main(argv=None):
                                  "another API), or the server is down. Poisoning and drift cannot be checked."),
             "server-exited": f"The server stopped (exit code {exit_code}) before the MCP handshake. Local servers usually "
                              "do this when a required API key, token, setting or argument is missing: check its README, "
-                             "then pass low-privilege test values with --env KEY=VALUE or on the command line. The last "
+                             "then pass low-privilege test values with --env KEY=VALUE (not on the command line, which is "
+                             "recorded in this manifest). The last "
                              "lines of its error output are in stderr_tail. Poisoning and drift cannot be checked.",
         }[status])
     manifest["status"] = status

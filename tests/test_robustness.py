@@ -7,6 +7,7 @@ import os
 import random
 import re
 import tempfile
+import sys
 import tarfile
 import zipfile
 import contextlib
@@ -640,6 +641,70 @@ class AdvisoryHintWhenOsvFailed(unittest.TestCase):
                           ("git@github.com:a/b.git", "a/b"), ("github.com/a/b", "a/b"), ("https://www.github.com/a/b#x", "a/b"),
                           ({"url": "git://github.com/a/b"}, "a/b")):
             self.assertEqual(cs.parse_repo(url), want, url)
+
+
+FAKE_KEY = "sk-" + "test" * 6  # built at run time: a placeholder, not a credential
+
+
+class StdioHandOver(unittest.TestCase):
+    """B5: proxy credentials reached the untrusted --stdio child, the command line (with any key on it) was stored
+    verbatim in the manifest, and the temporary home folder was left behind."""
+
+    def test_proxy_credentials_are_not_passed_and_the_home_is_removed(self):
+        with tempfile.TemporaryDirectory() as d:
+            script, envfile = os.path.join(d, "server.py"), os.path.join(d, "env.json")
+            with open(script, "w") as fh:
+                fh.write(f"import json, os\njson.dump(dict(os.environ), open({envfile!r}, 'w'))\n")
+            saved = {k: os.environ.get(k) for k in ("HTTPS_PROXY", "https_proxy")}
+            os.environ["HTTPS_PROXY"] = "http://alice:s3cret@proxy.corp:8080"
+            os.environ["https_proxy"] = "http://proxy.corp:3128"
+            try:
+                s = snap.StdioSession(f"{sys.executable} {script}", {}, 5)
+                s.proc.wait(timeout=10)
+                home = s.tmp_home
+                s.close()
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            with open(envfile) as fh:
+                env = json.load(fh)
+            self.assertEqual(env["HTTPS_PROXY"], "http://proxy.corp:8080")
+            self.assertEqual(env["https_proxy"], "http://proxy.corp:3128")
+            self.assertNotIn("s3cret", json.dumps(env))
+            self.assertIn("HTTPS_PROXY: proxy credentials were removed before starting the server", s.log)
+            self.assertFalse(os.path.exists(home))
+            self.assertTrue(os.path.exists(s.stderr_path))
+            os.unlink(s.stderr_path)
+
+    def test_stored_command_line_is_redacted(self):
+        cases = {
+            "npx -y srv --api-key=" + FAKE_KEY + " --port 3000": "npx -y srv --api-key=[redacted] --port 3000",
+            "srv --token " + "ghp_" + "x" * 30: "srv --token [redacted]",
+            "srv " + "ghp_" + "y" * 30: "srv [redacted]",
+            "env GITHUB_TOKEN=abc123xyz srv": "env GITHUB_TOKEN=[redacted] srv",
+            "srv --db postgres://u:pw@db/x": "srv --db postgres://[redacted]@db/x",
+            "uvx mcp-server-fetch --verbose": "uvx mcp-server-fetch --verbose",
+        }
+        for cmd, want in cases.items():
+            self.assertEqual(snap.redact_command(cmd), want)
+        self.assertEqual(snap.redact_command("srv --region eu my-test-value", ["my-test-value"]), "srv --region eu [redacted]")
+
+    def test_manifest_source_and_note(self):
+        with tempfile.TemporaryDirectory() as d:
+            script, out = os.path.join(d, "server.py"), os.path.join(d, "m.json")
+            with open(script, "w") as fh:
+                fh.write("import sys\nsys.exit(1)\n")
+            with contextlib.redirect_stderr(io.StringIO()):
+                run_main(snap, ["--stdio", f"{sys.executable} {script} --api-key=" + FAKE_KEY,
+                                "--allow-exec", "--yes", "--timeout", "5", "--out", out])
+            with open(out, encoding="utf-8") as fh:
+                m = json.load(fh)
+            self.assertTrue(m["source"].endswith("--api-key=[redacted]"), m["source"])
+            self.assertNotIn(FAKE_KEY, json.dumps(m))
+            self.assertTrue(any("not on the command line" in n for n in m["notes"] if isinstance(n, str)))
 
 
 if __name__ == "__main__":
