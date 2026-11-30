@@ -7,6 +7,9 @@ import os
 import random
 import re
 import tempfile
+import contextlib
+import io
+import copy
 import threading
 import http.server
 import time
@@ -274,6 +277,79 @@ class MalformedOAuthMetadata(unittest.TestCase):
         finally:
             snap.probe_auth = real
         self.assertIn("Auth probe could not be completed (ZeroDivisionError)", p["notes"][0])
+
+
+EXAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "examples",
+                       "conditional-mcp-atlassian.findings.json")
+
+
+class MalformedFindings(unittest.TestCase):
+    """A6: malformed pieces of a findings file gave a traceback. They now count as missing (fail closed), with a
+    warning naming the field; a file that can't be read at all is a clean error and exit code 2."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rubric = score.load_json(score.DEFAULT_RUBRIC)
+        with open(EXAMPLE, encoding="utf-8") as fh:
+            cls.base = json.load(fh)
+        cls.ref = score.score(copy.deepcopy(cls.base), cls.rubric)
+
+    def _score(self, change):
+        f = copy.deepcopy(self.base)
+        change(f)
+        r = score.score(f, self.rubric)
+        score.render_md(f, r)
+        score.render_html(f, r)
+        return r
+
+    def test_bare_strings_count_as_missing(self):
+        r = self._score(lambda f: f["gates"].__setitem__("GATE-A1", "clear"))
+        self.assertIn("GATE-A1", r["unknown_gates"])
+        self.assertIn("GATE-A1: should be an object with a status, not str; treated as unknown.", r["warnings"])
+        r = self._score(lambda f: f["criteria"].__setitem__("GOV-1", "strong"))
+        self.assertEqual(next(c for c in r["criteria"] if c["id"] == "GOV-1")["rating"], "unknown")
+        self.assertLessEqual(r["score_exact"], self.ref["score_exact"])
+        for sect in ("server", "tools_summary", "request", "assessment", "summary", "gates", "criteria"):
+            r = self._score(lambda f: f.__setitem__(sect, "text"))
+            self.assertIn(f"{sect} should be an object, not str; ignored.", r["warnings"])
+            self.assertIn(r["verdict"], ("CONDITIONAL", "FAIL"))
+
+    def test_condition_as_a_list_is_kept_as_one_condition(self):
+        def change(f):
+            f["criteria"]["AUT-3"]["condition"] = ["Use a read-only token", "rotate it monthly"]
+        r = self._score(change)
+        self.assertTrue(any(c["text"] == "Use a read-only token; rotate it monthly" for c in r["conditions"]))
+        self.assertTrue(any(w.startswith("AUT-3: condition should be text, not list") for w in r["warnings"]))
+
+    def test_capability_counts_as_text(self):
+        r = self._score(lambda f: f["tools_summary"]["capabilities"].__setitem__("write", "2"))
+        self.assertIn("write", r["risky_capabilities"])
+        self.assertIn("tools_summary.capabilities.write should be a number, not text; read as 2.", r["warnings"])
+        r = self._score(lambda f: f["tools_summary"]["capabilities"].__setitem__("egress", "some"))
+        self.assertIn("egress", r["risky_capabilities"])
+        r = self._score(lambda f: f["tools_summary"].__setitem__("capabilities", ["write"]))
+        self.assertEqual(r["risky_capabilities"], list(score.RISKY_CAPS))
+
+    def test_lists_of_the_wrong_type(self):
+        def change(f):
+            f["request"]["clients"] = [1, None, "Claude"]
+            f["summary"]["risks"] = 5
+            f["vendor_questions"] = True
+        r = self._score(change)
+        self.assertIn("summary.risks should be a list, not int; ignored.", r["warnings"])
+
+    def test_unreadable_files_exit_2_without_a_traceback(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in (("list.json", "[1, 2]"), ("bad.json", "{not json"), ("str.json", '"x"')):
+                p = os.path.join(d, name)
+                with open(p, "w") as fh:
+                    fh.write(text)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code, out = run_main(score, [p, "--out-dir", d])
+                self.assertEqual(code, 2, name)
+                self.assertTrue(err.getvalue().startswith("error: "), err.getvalue())
+                self.assertEqual(out, "")
 
 
 if __name__ == "__main__":

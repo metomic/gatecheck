@@ -198,8 +198,78 @@ def _refs(raw):
     return [str(x).strip() for x in (r if isinstance(r, list) else [r]) if str(x).strip()]
 
 
+FINDINGS_SECTIONS = ("server", "request", "assessment", "scope", "tools_summary", "summary", "gates", "criteria")
+FINDINGS_LISTS = (("summary", "risks"), ("summary", "strengths"), ("summary", "alternatives"), ("request", "clients"),
+                  ("request", "systems"), ("request", "assumptions"), ("request", "client_auth"), ("tools_summary", "flagged"),
+                  (None, "extra_conditions"), (None, "vendor_questions"), (None, "evidence_links"),
+                  (None, "supplied_evidence"), (None, "assisted_checks"))
+
+
+def _as_text(v):
+    """A condition written as a list of strings becomes one condition; any other value its string form."""
+    if isinstance(v, list):
+        return "; ".join(str(x).strip() for x in v if x is not None and str(x).strip())
+    return str(v)
+
+
+def normalise_findings(f, warnings):
+    """Repair the shapes score() and the renderers rely on, in place, so a malformed findings file gives warnings
+    naming the field instead of a traceback. A malformed piece counts as missing (a gate or criterion is then
+    unknown, which fails closed); a well-formed file is left exactly as it is. Returns True when the capability
+    counts were unreadable, so every risky capability is assumed present."""
+    for k in FINDINGS_SECTIONS:
+        if k in f and f[k] is None:
+            f[k] = {}  # null: the same as leaving it out
+        elif k in f and not isinstance(f[k], dict):
+            warnings.append(f"{k} should be an object, not {type(f[k]).__name__}; ignored.")
+            f[k] = {}
+    for kind in ("gates", "criteria"):
+        items = f.get(kind) or {}
+        for item_id in list(items):
+            if items[item_id] is not None and not isinstance(items[item_id], dict):
+                what = "status" if kind == "gates" else "rating"
+                warnings.append(f"{item_id}: should be an object with a {what}, not {type(items[item_id]).__name__}; "
+                                "treated as unknown.")
+                items[item_id] = {}
+    for item_id, raw in (f.get("criteria") or {}).items():
+        for k in ("condition", "condition_priority", "condition_source"):
+            v = (raw or {}).get(k)
+            if v and not isinstance(v, str):
+                raw[k] = _as_text(v)
+                warnings.append(f"{item_id}: {k} should be text, not {type(v).__name__}; read as '{raw[k][:80]}'.")
+    for sect, k in FINDINGS_LISTS:
+        holder = f if sect is None else (f.get(sect) or {})
+        v = holder.get(k)
+        if v is not None and not isinstance(v, (list, str, dict)):
+            warnings.append(f"{k if sect is None else sect + '.' + k} should be a list, not {type(v).__name__}; ignored.")
+            holder[k] = []
+    for i, extra in enumerate(f.get("extra_conditions") or []):
+        if isinstance(extra, dict) and extra.get("text") and not isinstance(extra["text"], str):
+            extra["text"] = _as_text(extra["text"])
+            warnings.append(f"extra_conditions[{i}].text should be text; read as '{extra['text'][:80]}'.")
+    ts = f.get("tools_summary") or {}
+    caps = ts.get("capabilities")
+    if caps is not None and not isinstance(caps, dict):
+        warnings.append("tools_summary.capabilities should be an object of counts; unreadable, so every risky "
+                        "capability is assumed present.")
+        ts["capabilities"] = {}
+        return True
+    for k, v in (caps or {}).items():
+        if v is None or isinstance(v, (int, float)):  # (bool is an int)
+            continue
+        try:
+            caps[k] = float(v) if "." in str(v) else int(str(v).strip())
+        except ValueError:
+            caps[k] = 1
+            warnings.append(f"tools_summary.capabilities.{k} '{str(v)[:40]}' is not a number; treated as present.")
+        else:
+            warnings.append(f"tools_summary.capabilities.{k} should be a number, not text; read as {caps[k]}.")
+    return False
+
+
 def score(findings, rubric):
     warnings = []
+    caps_unreadable = normalise_findings(findings, warnings)
     server = findings.get("server", {})
     request = findings.get("request", {})
     assess = findings.get("assessment", {})
@@ -251,7 +321,7 @@ def score(findings, rubric):
     # ---- gates
     gate_results = []
     for g in rubric["gates"]:
-        raw = (findings.get("gates") or {}).get(g["id"], {}) or {}
+        raw = (findings.get("gates") or {}).get(g["id"], {}) or {}  # (normalise_findings: always a dict)
         status = str(raw.get("status", "unknown")).lower().strip()
         if status not in VALID_GATE:
             warnings.append(f"{g['id']}: invalid status '{status}', treated as unknown.")
@@ -506,7 +576,7 @@ def score(findings, rubric):
     # ---- capability / risk flags
     ts = findings.get("tools_summary") or {}
     caps = ts.get("capabilities") or {}
-    risky_caps = [k for k in RISKY_CAPS if (caps.get(k) or 0) > 0]
+    risky_caps = list(RISKY_CAPS) if caps_unreadable else [k for k in RISKY_CAPS if (caps.get(k) or 0) > 0]
     if not ts.get("captured") and request.get("write_needed"):
         risky_caps = risky_caps or ["write"]
     key_weak = [c for c in applicable if c.get("key") and c["rating"] == "weak"]
@@ -1086,7 +1156,7 @@ def render_md(f, r):
         L.append("")
     L.append("## Tool inventory")
     if ts.get("captured"):
-        caps = ts.get("capabilities", {})
+        caps = ts.get("capabilities") or {}
         L.append(f"{md(ts.get('total', 0))} tools captured. " + ", ".join(f"{md(k)}: {md(v)}" for k, v in caps.items()) + ".")
         if ts.get("capture_note"):
             L.append("")
@@ -1313,7 +1383,7 @@ def render_html(f, r):
             + "</li>" for c in r["assisted_checks"]) + "</ol>")
     H.append("<h2>Tool inventory</h2>")
     if ts.get("captured"):
-        caps = ts.get("capabilities", {})
+        caps = ts.get("capabilities") or {}
         H.append(f"<p>{esc(ts.get('total', 0))} tools captured · " + " · ".join(f"{esc(k)}: <b>{esc(n)}</b>" for k, n in caps.items()) + "</p>")
         if ts.get("capture_note"):
             H.append(f"<p class='meta'>{rich(ts['capture_note'])}</p>")
@@ -1347,8 +1417,8 @@ def render_html(f, r):
     H.append("<h2>Request context</h2><table>"
              f"<tr><th>Requested by</th><td>{esc(q.get('requested_by'))}</td><th>Business owner</th><td>{esc(q.get('business_owner'))}</td></tr>"
              f"<tr><th>Use case</th><td colspan='3'>{esc(q.get('use_case'))}</td></tr>"
-             f"<tr><th>AI clients</th><td>{esc(', '.join(q.get('clients') or []))}</td><th>Users</th><td>{esc(q.get('users'))}</td></tr>"
-             f"<tr><th>Systems / data</th><td>{esc(', '.join(q.get('systems') or []))}</td><th>Write needed</th><td>{esc(q.get('write_needed'))}</td></tr>"
+             f"<tr><th>AI clients</th><td>{esc(', '.join(map(str, q.get('clients') or [])))}</td><th>Users</th><td>{esc(q.get('users'))}</td></tr>"
+             f"<tr><th>Systems / data</th><td>{esc(', '.join(map(str, q.get('systems') or [])))}</td><th>Write needed</th><td>{esc(q.get('write_needed'))}</td></tr>"
              + (f"<tr><th>Assumed</th><td colspan='3'>{esc('; '.join(map(str, q['assumptions'])))}</td></tr>"
                 if q.get("assumptions") else "")
              + "".join(f"<tr><th>Sign-in from {esc(ca['client'])}</th><td colspan='3'>{esc(ca['route'])}"
@@ -1381,7 +1451,15 @@ def main(argv=None):
         return 0
     if not args.findings:
         ap.error("findings file required (or --template)")
-    findings = load_json(args.findings)
+    try:
+        findings = load_json(args.findings)
+    except (OSError, ValueError) as e:  # missing file, invalid JSON or encoding
+        print(f"error: cannot read findings {args.findings}: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    if not isinstance(findings, dict):
+        print(f"error: findings {args.findings} must be a JSON object (the shape of score.py --template), "
+              f"not a {type(findings).__name__}", file=sys.stderr)
+        return 2
     result = score(findings, rubric)
 
     s = findings.get("server", {})
