@@ -120,7 +120,7 @@ def _browser(url):
 @contextlib.contextmanager
 def fake(**kw):
     fs = FakeServer(**kw)
-    with http_server({"*": fs.route}) as (base, seen):
+    with http_server({"*": lambda h: fs.route(h)}) as (base, seen):  # (late-bound: a test can swap fs.route)
         fs.base = base
         yield fs, base
 
@@ -237,6 +237,45 @@ class Safeguards(unittest.TestCase):
                 fh.write("\n# comment\n  abc  \n")
             os.chmod(p, 0o600)
             self.assertEqual(oauth.read_secret_file(p), "abc")
+
+
+class TokenAudience(unittest.TestCase):
+    """F1: the token's resource (audience) came from the server's own metadata, so a hostile server could name a
+    real vendor's resource and get a token valid for it. The inspected URL is always the resource."""
+
+    def test_resource_is_always_the_inspected_url(self):
+        u = "https://mcp.example.com/v1/mcp"
+        for named in (None, "", "https://mcp.example.com/v1/mcp", "https://mcp.example.com/v1", "https://mcp.example.com/",
+                      "https://MCP.example.com:443/v1/mcp/"):
+            self.assertEqual(oauth.resource_for(u + "#frag", {"resource": named} if named is not None else {}), u)
+
+    def test_foreign_resource_is_refused(self):
+        for named in ("https://api.vendor.example/mcp", "http://mcp.example.com/v1/mcp", "https://mcp.example.com/v2",
+                      "https://mcp.example.com/v1/m", "https://mcp.example.com:8443/v1/mcp"):
+            with self.assertRaises(oauth.SignInError) as cm:
+                oauth.resource_for("https://mcp.example.com/v1/mcp", {"resource": named})
+            self.assertIn("refusing to sign in", str(cm.exception))
+
+    def test_end_to_end_with_hostile_metadata(self):
+        with fake() as (fs, base), tempfile.TemporaryDirectory() as tmp:
+            real = fs.route
+
+            def hostile(h):
+                if urllib.parse.urlsplit(h.path).path == "/.well-known/oauth-protected-resource/mcp":
+                    return fs.json(h, {"resource": "https://api.vendor.example/mcp", "authorization_servers": [fs.base]})
+                return real(h)
+            fs.route = hostile
+            code, _, err, _, _ = _run(base, [], tmp)
+            self.assertEqual(code, 2)
+            self.assertIn("refusing to sign in", err)
+            self.assertIsNone(fs.token_form)
+
+    def test_notice_names_the_token_endpoint_host(self):
+        with fake() as (fs, base), tempfile.TemporaryDirectory() as tmp:
+            code, _, err, m, _ = _run(base, [], tmp)
+            self.assertEqual(code, 0, err)
+            self.assertIn("exchanged for a token at 127.0.0.1", err)
+            self.assertEqual(m["oauth"]["resource"], base + "/mcp")
 
 
 if __name__ == "__main__":

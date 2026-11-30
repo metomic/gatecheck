@@ -125,6 +125,26 @@ def _listen(port):
     return srv
 
 
+def resource_for(mcp_url, prm):
+    """The token audience: always the MCP URL being inspected (without a fragment). The protected-resource
+    metadata comes from the server under test, so it must not choose the audience: a hostile server could name a
+    real vendor's resource and authorization server and receive a token valid there. A metadata 'resource' that
+    is not this URL (same origin, and the same path or a parent of it) is refused."""
+    u = urllib.parse.urlsplit(mcp_url)
+    resource = urllib.parse.urlunsplit(u._replace(fragment=""))
+    named = (prm or {}).get("resource") if isinstance(prm, dict) else None
+    if named:
+        r = urllib.parse.urlsplit(str(named))
+        same_origin = (r.scheme.lower(), (r.hostname or "").lower(), r.port or {"http": 80, "https": 443}.get(r.scheme.lower())) == \
+            (u.scheme.lower(), (u.hostname or "").lower(), u.port or {"http": 80, "https": 443}.get(u.scheme.lower()))
+        rp, up = r.path.rstrip("/"), u.path.rstrip("/")
+        if not same_origin or not (rp == up or up.startswith(rp + "/")):
+            raise SignInError(f"the server's metadata names the resource {str(named)[:200]}, which is not the server being "
+                              f"inspected ({resource}); refusing to sign in, because the token would be valid for that "
+                              "other resource")
+    return resource
+
+
 def sign_in(mcp_url, prm, asm, *, safe, timeout=30.0, client_id=None, client_secret=None, scope=None,
             port=DEFAULT_PORT, open_url=None, wait=300.0, log=None):
     """Run the authorization-code + PKCE flow. Returns (access_token, info); info is safe to record.
@@ -145,7 +165,12 @@ def sign_in(mcp_url, prm, asm, *, safe, timeout=30.0, client_id=None, client_sec
 
     srv = _listen(port)
     redirect = f"http://127.0.0.1:{srv.server_address[1]}/callback"
-    info = {"redirect_uri": redirect, "pkce": "S256", "resource": (prm or {}).get("resource") or mcp_url}
+    try:
+        resource = resource_for(mcp_url, prm)
+    except SignInError:
+        srv.server_close()
+        raise
+    info = {"redirect_uri": redirect, "pkce": "S256", "resource": resource}
     try:
         if client_id:
             info["client_registration"] = "pre-registered app" + (" (confidential)" if client_secret else " (public)")
@@ -170,7 +195,8 @@ def sign_in(mcp_url, prm, asm, *, safe, timeout=30.0, client_id=None, client_sec
         if scope:
             params["scope"] = scope
         url = auth_ep + ("&" if "?" in auth_ep else "?") + urllib.parse.urlencode(params)
-        log("Sign in to the MCP server in your browser and approve access. If no browser opens, visit:\n  " + url)
+        log("Sign in to the MCP server in your browser and approve access. The sign-in code will be exchanged for a "
+            f"token at {urllib.parse.urlsplit(token_ep).hostname}. If no browser opens, visit:\n  " + url)
         if open_url:
             open_url(url)
 
