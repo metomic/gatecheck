@@ -293,6 +293,19 @@ class HttpSession:
                 pass
 
 
+def as_notes(asm):
+    """What the authorization server metadata says about whether a given AI client can sign in at all (v1.3.0)."""
+    notes = []
+    if not asm.get("registration_endpoint") and not asm.get("client_id_metadata_document_supported"):
+        notes.append("No dynamic client registration and no client ID metadata documents: each AI client needs a "
+                     "pre-registered app with the operator. Check which clients have one.")
+    if "urn:ietf:params:oauth:grant-type:jwt-bearer" in (asm.get("grant_types_supported") or []) or \
+            asm.get("authorization_grant_profiles_supported"):
+        notes.append("Advertises a JWT-bearer / identity-assertion grant: this may support enterprise-managed "
+                     "authorisation through the customer's identity provider.")
+    return notes
+
+
 def probe_auth(url, timeout):
     """Unauthenticated probe: does the endpoint demand auth, and what does its
     OAuth protected-resource metadata (RFC 9728) advertise?"""
@@ -330,7 +343,9 @@ def probe_auth(url, timeout):
                 out["authorization_server_metadata"] = {k: asm.get(k) for k in (
                     "issuer", "code_challenge_methods_supported", "grant_types_supported",
                     "registration_endpoint", "client_id_metadata_document_supported",
-                    "authorization_response_iss_parameter_supported", "scopes_supported") if k in asm}
+                    "authorization_response_iss_parameter_supported", "scopes_supported",
+                    "token_endpoint_auth_methods_supported", "authorization_grant_profiles_supported") if k in asm}
+                out["notes"] += as_notes(asm)
     if out["unauthenticated_initialize"] == "accepted":
         out["notes"].append("Endpoint accepted an unauthenticated session. Check whether any tool exposes non-public data (GATE-A1).")
     elif out["unauthenticated_initialize"] and out["unauthenticated_initialize"].startswith("HTTP 401"):

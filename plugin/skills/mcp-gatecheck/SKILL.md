@@ -4,7 +4,7 @@ description: Security and GRC inspection of MCP (Model Context Protocol) servers
 license: Apache-2.0
 metadata:
   author: Metomic
-  version: 1.2.1
+  version: 1.3.0
   homepage: https://metomic.io/gatecheck
 ---
 
@@ -134,7 +134,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/scan_source.py <run>/pkg/<file>.tgz --out <r
 
 The `hints` in `signals.json` say "strong only if desk research agrees" for a reason: no advisory in OSV or GitHub is not the same as no known flaw. If the GitHub check reports "not resolved", find the repository by hand and re-run with `--github`: archival and advisories were not checked. When deps.dev hasn't indexed a new release, `dependencies` falls back to the direct dependencies only (no install), and says so.
 
-Then read the README and setup docs (auth model, scopes, read-only mode, toolsets), SECURITY.md and the changelog. Rate authentication for the clients in the request: a server can offer OAuth to one client and only tokens to another, and the vendor's install docs usually say which. `references/evidence-playbook.md` says where to look for each archetype and what each finding means.
+Then read the README and setup docs (auth model, scopes, read-only mode, toolsets), SECURITY.md and the changelog. Rate authentication for the clients in the request: a server can offer OAuth to one client and only tokens to another, and the vendor's install docs usually say which. Record each in `request.client_auth` (client, sign-in route, result). The auth probe in Step 4 reports whether the server supports dynamic client registration or client ID metadata documents (if neither, each client needs an app the operator has pre-registered) and whether it advertises an identity-assertion grant (possible enterprise-managed authorisation). For a hosted server, rate the code and build criteria from the operator's assurance and leave COD-3 and KNV-2 unknown when nothing can be inspected: they aren't scored (see `references/rubric.md`, Hosted services). If you can't sign in to capture the tools, rate TOL-2 from the vendor's tool documentation (at most partial) and list a signed-in export as an assisted check. `references/evidence-playbook.md` says where to look for each archetype and what each finding means.
 
 ### Step 4: Capture the tool manifest
 

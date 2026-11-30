@@ -113,7 +113,8 @@ def make_template(rubric):
             "requested_by": "", "business_owner": "", "use_case": "", "clients": [],
             "users": "", "systems": [], "data_tier": "public|internal|confidential|restricted",
             "server_data_tier": "", "server_data_tier_basis": "",
-            "write_needed": False, "business_use": True, "business_use_evidence": "", "assumptions": []
+            "write_needed": False, "business_use": True, "business_use_evidence": "", "assumptions": [],
+            "client_auth": [{"client": "", "route": "per-user OAuth|PAT|shared key|none", "result": ""}]
         },
         "scope": {
             "status": "in-scope|out-of-scope", "presented_as_mcp": True,
@@ -312,6 +313,15 @@ def score(findings, rubric):
             creds = "needed"
     no_creds_rating = {"none": {"AUT-1": "na", "AUT-2": "na", "AUT-3": "na"},
                        "ambient": {"AUT-1": "na", "AUT-3": "na"}}.get(creds, {})
+    # Hosted services (v1.3.0): their code and runtime dependencies can't be inspected, so an unknown COD-3 or
+    # KNV-2 is not scored rather than scored zero; the operator's assurance (HST-1) and its advisory record
+    # (KNV-1) carry that risk. Anything actually rated (an open-source core, a pen-test letter) stays scored.
+    not_inspectable = ("COD-3", "KNV-2") if not self_operated else ()
+    # Tool definitions never seen (a hosted server with GATE-E unknown): CHG-2 isn't scored on top of the gate, and TOL-2 can be at
+    # most partial (from the vendor's tool documentation), since its annotations and schemas weren't read.
+    # Hosted only: a local package's definitions can be read in its code even when GATE-E is still unknown.
+    defs_unseen = not self_operated and any(g["id"] == "GATE-E" and g["status"] == "unknown" for g in gate_results)
+    not_scored = []
     lifecycle = str(server.get("lifecycle") or "active").lower().strip()
     if lifecycle not in ("active", "archived", "deprecated"):
         warnings.append(f"server.lifecycle '{lifecycle}' is not active, archived or deprecated; treated as active.")
@@ -334,6 +344,16 @@ def score(findings, rubric):
                 warnings.append(f"{c['id']}: rated {rating}, but server.credentials is '{creds}', so it is "
                                 f"{no_creds_rating[c['id']]}. If the server does hold credentials, fix server.credentials.")
             rating = no_creds_rating[c["id"]]
+        if c["id"] in not_inspectable and rating == "unknown":
+            rating = "na"
+            not_scored.append(c["id"])
+        if defs_unseen and c["id"] == "CHG-2" and rating == "unknown":
+            rating = "na"
+            not_scored.append(c["id"])
+        if defs_unseen and c["id"] == "TOL-2" and rating == "strong":
+            warnings.append("TOL-2: rated strong, but the tool definitions weren't seen (GATE-E unknown); at most "
+                            "partial from the vendor's documentation.")
+            rating = "partial"
         refs = _refs(raw)
         if refs and not check_refs(c["id"], refs) and rating in ("strong", "partial"):
             bad = [f"{x} ({', '.join(docs[x]['failed_checks'])} not confirmed)" if x in docs else f"{x} (missing)"
@@ -511,6 +531,17 @@ def score(findings, rubric):
 
     # ---- verdict
     caps_reasons = []
+    # What holds a result at CONDITIONAL whatever the score; also shown on a below-threshold FAIL, so an approver
+    # can see whether PASS is reachable at all once the score rises.
+    other_caps = []
+    if unknown_gates:
+        other_caps.append("hard-fail gate(s) could not be checked: " + ", ".join(g["id"] for g in unknown_gates))
+    if key_weak:
+        other_caps.append("key least-privilege control(s) weak: " + ", ".join(c["id"] for c in key_weak))
+    if exp2 and exp2["rating"] == "weak" and tier_key in ("confidential", "restricted"):
+        other_caps.append("lethal trifecta present with sensitive data")
+    if required:
+        other_caps.append(f"{len(required)} required condition(s) outstanding")
     if tripped:
         verdict, reason = "FAIL", "blocked"
     elif fail_rules:
@@ -521,14 +552,7 @@ def score(findings, rubric):
     else:
         if exact < thr["pass"]:
             caps_reasons.append(f"score {total} is below the PASS threshold of {thr['pass']} for {thr['label']} data")
-        if unknown_gates:
-            caps_reasons.append("hard-fail gate(s) could not be checked: " + ", ".join(g["id"] for g in unknown_gates))
-        if key_weak:
-            caps_reasons.append("key least-privilege control(s) weak: " + ", ".join(c["id"] for c in key_weak))
-        if exp2 and exp2["rating"] == "weak" and tier_key in ("confidential", "restricted"):
-            caps_reasons.append("lethal trifecta present with sensitive data")
-        if required:
-            caps_reasons.append(f"{len(required)} required condition(s) outstanding")
+        caps_reasons += other_caps
         verdict = "PASS" if not caps_reasons else "CONDITIONAL"
         reason = "meets-threshold" if verdict == "PASS" else "conditions-required"
 
@@ -628,7 +652,9 @@ def score(findings, rubric):
         "request_tier": {"key": tier_key, **tier},  # the request's tier (review dates, trifecta cap)
         "archetype": {"key": arch_key, **arch},
         "fail_rules": fail_rules,
-        "setup_conditions": len(setup) if verdict != "FAIL" else 0,
+        "setup_conditions": sum(1 for c in conditions if c["priority"] == "setup"),
+        "would_also_cap": other_caps if reason in ("below-threshold", "insufficient-evidence") else [],
+        "evidence_basis": {"hosted": not self_operated, "not_scored": not_scored},
         "approved_version": str(server.get("approved_version") or "").strip(),
         "auth_not_scored": {"credentials": creds, "basis": creds_basis} if creds in ("none", "ambient") else None,
         "supplied_evidence": list(docs.values()),
@@ -671,6 +697,7 @@ def not_assessed(findings, rubric, scope, tier_key, tier, arch_key, arch, warnin
         "request_tier": {"key": tier_key, **tier},
         "archetype": {"key": arch_key, **arch},
         "fail_rules": [], "setup_conditions": 0, "approved_version": "", "auth_not_scored": None,
+        "would_also_cap": [], "evidence_basis": {"hosted": False, "not_scored": []},
         "supplied_evidence": [], "relies_on_supplied": [], "requester_supplied": [], "open_questions": None,
         "assisted_checks": [],
         "gates": [], "tripped_gates": [], "unknown_gates": [], "areas": [], "criteria": [],
@@ -779,6 +806,34 @@ def supplied_text(r):
         return ""
     return (f"Relies on {n} supplied document{'s' if n != 1 else ''}"
             + (f" ({q} from the requester)" if q else "") + f": {SUPPLIED_NOTE}")
+
+
+def client_auth(q):
+    """request.client_auth: how each requested client signs in (the skill asks to rate auth for those clients)."""
+    out = []
+    for x in q.get("client_auth") or []:
+        if isinstance(x, dict) and str(x.get("client") or "").strip():
+            out.append({k: str(x.get(k) or "").strip() for k in ("client", "route", "result")})
+    return out
+
+
+def basis_text(r):
+    """Why some criteria weren't scored: a hosted service's code can't be inspected; tool definitions unseen."""
+    eb = r.get("evidence_basis") or {}
+    ns = eb.get("not_scored") or []
+    parts = []
+    code = [x for x in ns if x in ("COD-3", "KNV-2")]
+    if eb.get("hosted"):
+        parts.append("Evidence basis: hosted service. Its code can't be inspected, so code and build criteria are rated "
+                     "from the operator's assurance" + (f", and {' and '.join(code)} were not scored" if code else "") + ".")
+    if "CHG-2" in ns:
+        parts.append("The tool definitions weren't seen, so CHG-2 isn't scored until they are captured (GATE-E covers the gap).")
+    return " ".join(parts)
+
+
+def would_cap_text(r):
+    w = r.get("would_also_cap") or []
+    return ("Even above the PASS line it would be held at CONDITIONAL by: " + "; ".join(w) + ".") if w else ""
 
 
 def auth_text(r):
@@ -902,6 +957,10 @@ def render_md(f, r):
              f"Unverified evidence: {md(unverified_text(r))}.")
     if r["capped_because"]:
         L.append("Not a full PASS because: " + md("; ".join(r["capped_because"])) + ".")
+    if would_cap_text(r):
+        L.append(md(would_cap_text(r)))
+    if basis_text(r):
+        L.append(md(basis_text(r)))
     if auth_text(r):
         L.append(md(auth_text(r)))
     if open_text(r):
@@ -1045,6 +1104,8 @@ def render_md(f, r):
     L.append(f"- Systems/data: {md(', '.join(map(str, q.get('systems') or [])))}; write access needed: {md(q.get('write_needed'))}")
     if q.get("assumptions"):
         L.append("- Assumed (not stated by the requester): " + "; ".join(md(x) for x in q["assumptions"]))
+    for ca in client_auth(q):
+        L.append(f"- Sign-in from {md(ca['client'])}: {md(ca['route'])}" + (f" ({md(ca['result'])})" if ca["result"] else ""))
     L.append("")
     L.append("---")
     L.append(f"Assessed {md(a.get('date', ''))} by {md(a.get('assessor', 'n/a'))} | evidence level: {md(a.get('evidence_level', 'n/a'))} | "
@@ -1160,7 +1221,7 @@ def render_html(f, r):
              + f"<div class='s'>Data classification: {esc(tier_text(r))}</div>"
              f"<div class='s'>PASS needs {r['tier']['pass']}+</div><div class='s'>CONDITIONAL needs {r['tier']['conditional']}+</div>"
              f"<div class='s'>Unverified: {esc(unverified_text(r))}</div></div></div>")
-    for extra_line in (auth_text(r), open_text(r), supplied_text(r)):
+    for extra_line in (would_cap_text(r), basis_text(r), auth_text(r), open_text(r), supplied_text(r)):
         if extra_line:
             H.append(f"<p class='meta'>{esc(extra_line)}</p>")
     if sm.get("headline") or sm.get("plain_english"):
@@ -1254,7 +1315,9 @@ def render_html(f, r):
              f"<tr><th>AI clients</th><td>{esc(', '.join(q.get('clients') or []))}</td><th>Users</th><td>{esc(q.get('users'))}</td></tr>"
              f"<tr><th>Systems / data</th><td>{esc(', '.join(q.get('systems') or []))}</td><th>Write needed</th><td>{esc(q.get('write_needed'))}</td></tr>"
              + (f"<tr><th>Assumed</th><td colspan='3'>{esc('; '.join(map(str, q['assumptions'])))}</td></tr>"
-                if q.get("assumptions") else "") +
+                if q.get("assumptions") else "")
+             + "".join(f"<tr><th>Sign-in from {esc(ca['client'])}</th><td colspan='3'>{esc(ca['route'])}"
+                       + (f" ({esc(ca['result'])})" if ca["result"] else "") + "</td></tr>" for ca in client_auth(q)) +
              "</table>")
     H.append(f"<div class='foot'>Assessed {esc(a.get('date', ''))} by {esc(a.get('assessor', 'n/a'))} · "
              f"{esc(r['archetype']['label'])} · source: {esc(s.get('source', ''))} · evidence level: {esc(a.get('evidence_level', 'n/a'))}<br>"

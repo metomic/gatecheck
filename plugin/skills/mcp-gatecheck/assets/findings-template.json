@@ -27,7 +27,14 @@
     "write_needed": false,
     "business_use": true,
     "business_use_evidence": "",
-    "assumptions": []
+    "assumptions": [],
+    "client_auth": [
+      {
+        "client": "",
+        "route": "per-user OAuth|PAT|shared key|none",
+        "result": ""
+      }
+    ]
   },
   "scope": {
     "status": "in-scope|out-of-scope",

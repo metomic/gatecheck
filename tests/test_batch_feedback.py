@@ -52,7 +52,8 @@ def _run(f):
 
 class P1ExactScoreDecides(unittest.TestCase):
     def test_59_5_is_below_a_line_of_60(self):
-        r, md, _ = _run(_findings(WOLFRAM))
+        # KNV-2 weak rather than unknown: since v1.3.0 an unknown KNV-2 on a hosted server isn't scored.
+        r, md, _ = _run(_findings(dict(WOLFRAM, **{"KNV-2": "weak"})))
         self.assertEqual(r["score_exact"], 59.5)
         self.assertEqual(r["score"], 59)  # not rounded up across the line, so it never contradicts the verdict
         self.assertEqual((r["verdict"], r["verdict_reason"]), ("FAIL", "below-threshold"))
