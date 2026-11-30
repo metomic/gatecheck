@@ -2,10 +2,10 @@
 
 ## 1.1.1 (2026-11-30)
 **Summary mode.** Ask "what have I scanned?" (or "show my MCP servers", "what's due for review?") for one table of every server in the report library. Rubric v1.1.0 is unchanged.
-- `library.py list --table` prints the table: server, latest verdict, score, version scanned, date last scanned, the Gatecheck version that produced the record, next review and review status ("overdue by 12 days", "due in 9 days"), soonest review first, with a count line and any runs started but never scored. Read-only.
+- `library.py list --table` prints the table: server, latest verdict, score, version scanned, date last scanned, the Gatecheck version that produced the record, next review and review status ("overdue by 12 days", "due in 9 days"), soonest review first, with a count line and any runs started but never scored. Long free-text versions from older records are shortened to 24 characters. Read-only.
 - SKILL.md has a Summary mode, and the skill's description now covers questions about servers already checked. The prompt edition builds the same table from the records it can see.
 - `index.md` gains a review status column (as of the last rebuild).
-- 8 new tests (`tests/test_summary.py`), 206 in total.
+- 9 new tests (`tests/test_summary.py`), 207 in total.
 
 ## 1.1.0 (2026-11-30)
 **Rubric v1.1.0.** Scoring changes from the pilot (4 servers), the batch (20) and the GitHub calibration, all run on rubric v1.0.0. Re-scored with the new rules, 8 of the 25 internal records change verdict; the review document lists each one and why. Records made with rubric v1.0.0 keep it: `scored.json`, the register and every report say which rubric produced them.

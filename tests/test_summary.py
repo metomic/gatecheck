@@ -85,6 +85,19 @@ class SummaryTable(unittest.TestCase):
         row = next(l for l in out.splitlines() if "evil" in l)
         self.assertEqual(row.count(" | "), out.splitlines()[0].count(" | "))  # same number of cells as the header
 
+    def test_long_free_text_versions_are_shortened(self):
+        with open(ATL, encoding="utf-8") as fh:
+            f = json.load(fh)
+        f["server"]["version"] = "unversioned (serverInfo reports 1.0.0; endpoint is not versioned)"
+        p = os.path.join(self.tmp.name, "long.json")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(f, fh)
+        run_main(score, [p, "--library", self.lib, "--quiet"])
+        out = self._table("2026-12-01")
+        self.assertIn("| unversioned (serverInfo… |", out)
+        self.assertNotIn("endpoint is not versioned", out)
+        self.assertEqual(lib._short("2.4.1"), "2.4.1")
+
     def test_empty_library(self):
         code, out = run_main(lib, ["list", "--table", "--library", os.path.join(self.tmp.name, "none")])
         self.assertEqual(code, 0)

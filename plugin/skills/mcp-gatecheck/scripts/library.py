@@ -334,6 +334,12 @@ def _review_order(i):
     return str((i.get("latest") or {}).get("next_review") or "9999")
 
 
+def _short(text, limit=24):
+    """Long free-text versions in older records ('unversioned (serverInfo reports 1.0.0; ...)') stretch the table."""
+    text = " ".join(str(text if text is not None else "").split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
 def summary_table(library, today=None):
     """One Markdown table of every server scanned into this library: its latest verdict, the version and date
     scanned, and when it is next due. Read-only. Used by `library.py list --table` and the skill's Summary mode."""
@@ -347,7 +353,7 @@ def summary_table(library, today=None):
         counts[lt.get("verdict") or "unknown"] = counts.get(lt.get("verdict") or "unknown", 0) + 1
         st = review_status(lt, today)
         L.append(f"| {_md(i.get('name') or i.get('server_id'))} | {_md(lt.get('verdict'))} | "
-                 f"{_md('' if lt.get('score') is None else lt.get('score'))} | {_md(lt.get('version'))} | "
+                 f"{_md('' if lt.get('score') is None else lt.get('score'))} | {_md(_short(lt.get('version')))} | "
                  f"{_md(lt.get('date'))} | {_md('v' + lt['gatecheck_version'] if lt.get('gatecheck_version') else 'unknown')} | "
                  f"{_md(_next_review_text(lt))} | {('**' + st + '**') if st.startswith('overdue') else st} |")
     if not rows:
