@@ -25,6 +25,7 @@ scan = load_script("scan_source")
 score = load_script("score")
 followup = load_script("followup")
 diff = load_script("diff_tools")
+library = load_script("library")
 
 
 class LinearTimePoisonChecks(unittest.TestCase):
@@ -460,6 +461,40 @@ class MalformedRegistryMetadata(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(sig["npm"]["error"], "npm registry: unexpected response (KeyError); not checked")
         self.assertIn("npm", sig["unavailable_sources"])
+
+
+class UnreadableServerJson(unittest.TestCase):
+    """A6: a server.json that exists but does not parse was silently replaced by a fresh one, dropping the
+    server's approved baseline and history. It is now left alone and the run stops with a clear error."""
+
+    def test_score_refuses_to_reset_it(self):
+        with tempfile.TemporaryDirectory() as lib:
+            run_main(score, [EXAMPLE, "--library", lib, "--quiet"])
+            sid = os.listdir(os.path.join(lib, "servers"))[0]
+            sp = os.path.join(lib, "servers", sid, "server.json")
+            for broken in ('{"baseline": {"run": "x"', "[1, 2]"):
+                with open(sp, "w") as fh:
+                    fh.write(broken)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code, _ = run_main(score, [EXAMPLE, "--library", lib, "--quiet"])
+                self.assertEqual(code, 2)
+                self.assertIn("was not changed", err.getvalue())
+                with open(sp) as fh:
+                    self.assertEqual(fh.read(), broken)
+
+    def test_set_baseline_refuses_too(self):
+        with tempfile.TemporaryDirectory() as lib:
+            sdir = os.path.join(lib, "servers", "npm-x")
+            os.makedirs(sdir)
+            with open(os.path.join(sdir, "server.json"), "w") as fh:
+                fh.write("{oops")
+            m = os.path.join(lib, "m.json")
+            with open(m, "w") as fh:
+                json.dump({"tools": [{"name": "a"}], "manifest_fingerprint": "sha256:1"}, fh)
+            with self.assertRaises(library.LibraryError):
+                library.set_baseline(lib, "npm-x", sdir, m)
+            self.assertFalse(os.path.exists(os.path.join(sdir, "baseline.json")))
 
 
 if __name__ == "__main__":

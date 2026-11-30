@@ -188,6 +188,27 @@ def read_json(path, default=None):
         return default
 
 
+class LibraryError(Exception):
+    """The library holds a file Gatecheck must not overwrite (it exists but cannot be read)."""
+
+
+def read_server_info(path):
+    """A server's server.json, or {} when there is none yet. One that exists but cannot be read is an error, not
+    an empty record: rewriting it would silently drop the server's approved baseline and history."""
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            info = json.load(fh)
+    except (OSError, ValueError) as e:
+        raise LibraryError(f"{path} exists but cannot be read ({type(e).__name__}); it was not changed. Restore it "
+                           "from a backup or version control (or move it aside) and run this again.") from e
+    if not isinstance(info, dict):
+        raise LibraryError(f"{path} is not a JSON object; it was not changed. Restore it from a backup or version "
+                           "control (or move it aside) and run this again.")
+    return info
+
+
 # --------------------------------------------------------------------------- catalogue
 def record_run(library, sid, run_dir, findings, result):
     """Add or update this run's line in runs.jsonl and the server's server.json; rebuild index.md."""
@@ -202,6 +223,8 @@ def record_run(library, sid, run_dir, findings, result):
         "rubric_version": result.get("rubric_version"),
         "produced_from": result.get("produced_from"),
     }
+    sp = os.path.join(server_dir(library, sid), "server.json")
+    info = read_server_info(sp)  # first, so an unreadable server.json stops the run before anything is written
     runs_path = os.path.join(library, RUNS)
     lines = []
     if os.path.exists(runs_path):
@@ -217,8 +240,6 @@ def record_run(library, sid, run_dir, findings, result):
     lines.sort(key=lambda e: (str(e.get("date")), str(e.get("run"))))
     write_atomic(runs_path, "".join(json.dumps(e, ensure_ascii=True, sort_keys=True) + "\n" for e in lines))
 
-    sp = os.path.join(server_dir(library, sid), "server.json")
-    info = read_json(sp, {}) or {}
     info.update({"server_id": sid, "name": s.get("name"), "source": s.get("source"),
                  "source_type": s.get("source_type"), "publisher": s.get("publisher")})
     info.setdefault("first_assessed", entry["date"])
@@ -244,9 +265,9 @@ def set_baseline(library, sid, run_dir, manifest_path):
     if not usable_baseline(manifest):
         raise ValueError("refusing to set a baseline from a manifest with no captured tools")
     sdir = server_dir(library, sid)
-    write_json(os.path.join(sdir, "baseline.json"), manifest)
     sp = os.path.join(sdir, "server.json")
-    info = read_json(sp, {}) or {}
+    info = read_server_info(sp)
+    write_json(os.path.join(sdir, "baseline.json"), manifest)
     info["baseline"] = {"run": rel(library, run_dir), "manifest_fingerprint": manifest.get("manifest_fingerprint"),
                         "captured_at": (manifest.get("original_capture") or manifest).get("captured_at"),
                         "original_capture": manifest.get("original_capture"), "path": rel(library, os.path.join(sdir, "baseline.json")),

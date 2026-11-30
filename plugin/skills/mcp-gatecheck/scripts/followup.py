@@ -325,7 +325,11 @@ def main(argv=None):
             if os.path.realpath(kept) != os.path.realpath(a.manifest):
                 shutil.copyfile(a.manifest, kept)
             if r["verdict"] != "FAIL":  # only an approved run sets the baseline that later runs are compared against
-                written["baseline"] = library.set_baseline(a.library, sid, out_dir, kept)
+                try:
+                    written["baseline"] = library.set_baseline(a.library, sid, out_dir, kept)
+                except library.LibraryError as e:
+                    print(f"error: baseline not set: {e}", file=sys.stderr)
+                    return 2
         else:
             p = os.path.join(out_dir, names["baseline"])
             with open(p, "w", encoding="utf-8", errors="backslashreplace") as fh:

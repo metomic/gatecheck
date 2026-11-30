@@ -1492,7 +1492,11 @@ def main(argv=None):
         fh.write(render_html(findings, result))
     files = {"scored": out_json, "markdown": out_md, "html": out_html}
     if run:
-        library.record_run(args.library, run[0], run[1], findings, result)
+        try:
+            library.record_run(args.library, run[0], run[1], findings, result)
+        except library.LibraryError as e:
+            print(f"error: the record was written to {run[1]}, but the library was not updated: {e}", file=sys.stderr)
+            return 2
         files.update({"server_id": run[0], "run_dir": run[1], "index": os.path.join(args.library, library.INDEX)})
 
     if not args.quiet:
