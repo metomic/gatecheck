@@ -844,5 +844,67 @@ class LookAlikeServerIds(unittest.TestCase):
             self.assertIsNone(followup.manifest_mismatch(f, {"method": "from-json", "source": "t.json"}))
 
 
+class SilentAcceptanceWarnings(unittest.TestCase):
+    """C1: values the scorer accepted silently now get a warning; the result is otherwise exactly as before."""
+
+    def _pair(self, change):
+        rubric = score.load_json(score.DEFAULT_RUBRIC)
+        with open(EXAMPLE, encoding="utf-8") as fh:
+            f = json.load(fh)
+        change(f)
+        r = score.score(f, rubric)
+        return r, [w for w in r["warnings"]]
+
+    def test_each_warning(self):
+        def change(f):
+            f["gates"]["GATE_T"] = {"status": "clear"}
+            f["criteria"]["XYZ-1"] = {"rating": "strong"}
+            del f["gates"]["GATE-K"]
+            f["request"]["business_use"] = "yes"
+            f["scope"] = {"status": "maybe"}
+            del f["request"]["data_tier"]
+            f["assessment"]["date"] = "25/11/2026"
+            f["server"]["official_alternative"] = "None"
+            f["assessment"]["mode"] = "recheck"
+            f["request"]["client_auth"] = ["Claude via OAuth"]
+            f["supplied_evidence"] = [{"id": "E1", "title": "SOC 2", "issuer": "", "dated": "", "valid_until": "2020-01-01",
+                                       "supplied_by": "vendor", "supplier_role": "vendor"}]
+        r, w = self._pair(change)
+        for text in ("gates: 'GATE_T' is not a rubric gate id; ignored.",
+                     "criteria: 'XYZ-1' is not a rubric criterion id; ignored.",
+                     "gates: GATE-K not given; treated as unknown.",
+                     "request.business_use should be true or false, not 'yes'; only false counts as no business use.",
+                     "scope.status 'maybe' is not in-scope or out-of-scope; treated as in-scope.",
+                     "request.data_tier is missing; assuming 'confidential'.",
+                     "assessment.date '25/11/2026' is not a date (YYYY-MM-DD); today's date is used for the review schedule.",
+                     "server.official_alternative 'None' looks like a placeholder; leave it empty when there is no "
+                     "official alternative (any text counts as one).",
+                     "assessment.mode 'recheck' is not new, reinspection or update; treated as new.",
+                     "request.client_auth[0] should be an object with client, route and result; ignored.",
+                     "E1: issuer is empty; say who issued the document.",
+                     "E1: dated is empty; give the document's date."):
+            self.assertIn(text, w)
+
+    def test_update_without_updates_and_expired_document(self):
+        def change(f):
+            f["assessment"]["mode"] = "update"
+            f["assessment"]["updates"] = ""
+            f["supplied_evidence"] = [{"id": "E1", "title": "SOC 2", "issuer": "A", "dated": "2025-01-01",
+                                       "valid_until": "2026-01-01", "supplied_by": "vendor", "supplier_role": "vendor"}]
+        _, w = self._pair(change)
+        self.assertIn("assessment.mode is update but assessment.updates is empty: name the earlier run this updates.", w)
+        self.assertIn("E1: valid_until 2026-01-01 is before the assessment date 2026-11-25.", w)
+
+    def test_results_are_unchanged_by_the_warnings(self):
+        def change(f):
+            f["gates"]["GATE_T"] = {"status": "clear"}
+            f["request"]["business_use"] = "no"
+            f["server"]["official_alternative"] = "n/a"
+        r, _ = self._pair(change)
+        ref, _ = self._pair(lambda f: (f["server"].__setitem__("official_alternative", "n/a"),))
+        for k in ("verdict", "score_exact", "conditions", "review"):
+            self.assertEqual(r[k], ref[k])
+
+
 if __name__ == "__main__":
     unittest.main()

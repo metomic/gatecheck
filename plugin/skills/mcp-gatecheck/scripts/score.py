@@ -193,6 +193,66 @@ def supplied_documents(findings, warnings):
     return docs
 
 
+PLACEHOLDERS = {"none", "n/a", "na", "null", "nil", "-", "--", "no", "unknown", "tbd", "todo", "?"}
+MODES = ("new", "reinspection", "update")
+
+
+def _is_date(s):
+    try:
+        dt.date.fromisoformat(str(s)[:10])
+        return True
+    except ValueError:
+        return False
+
+
+def input_warnings(f, rubric, docs, warnings):
+    """Warnings for values the scorer would otherwise accept silently. Warnings only: each value is still treated
+    exactly as before (an unknown key ignored, a missing tier assumed confidential, and so on)."""
+    gate_ids, crit_ids = [g["id"] for g in rubric["gates"]], {c["id"] for c in rubric["criteria"]}
+    gates, crits = f.get("gates") or {}, f.get("criteria") or {}
+    for k in gates:
+        if k not in gate_ids:
+            warnings.append(f"gates: '{k}' is not a rubric gate id; ignored.")
+    for k in crits:
+        if k not in crit_ids:
+            warnings.append(f"criteria: '{k}' is not a rubric criterion id; ignored.")
+    missing = [g for g in gate_ids if g not in gates]
+    out_of_scope = str((f.get("scope") or {}).get("status", "")).lower().strip() == "out-of-scope"
+    if missing and not out_of_scope:  # (something out of scope is not scored, so its gates don't matter)
+        warnings.append(f"gates: {', '.join(missing)} not given; treated as unknown.")
+    q, a, s, sc = f.get("request") or {}, f.get("assessment") or {}, f.get("server") or {}, f.get("scope") or {}
+    if "business_use" in q and not isinstance(q["business_use"], bool):
+        warnings.append(f"request.business_use should be true or false, not '{str(q['business_use'])[:40]}'; "
+                        "only false counts as no business use.")
+    if "status" in sc and str(sc["status"]).lower().strip() not in ("in-scope", "out-of-scope"):
+        warnings.append(f"scope.status '{str(sc['status'])[:40]}' is not in-scope or out-of-scope; treated as in-scope.")
+    if "data_tier" not in q:
+        warnings.append("request.data_tier is missing; assuming 'confidential'.")
+    if a.get("date") and not _is_date(a["date"]):
+        warnings.append(f"assessment.date '{str(a['date'])[:40]}' is not a date (YYYY-MM-DD); today's date is used "
+                        "for the review schedule.")
+    alt = str(s.get("official_alternative") or "").strip()
+    if alt.lower().rstrip(".") in PLACEHOLDERS:
+        warnings.append(f"server.official_alternative '{alt[:40]}' looks like a placeholder; leave it empty when there "
+                        "is no official alternative (any text counts as one).")
+    mode = a.get("mode")
+    if mode is not None and mode not in MODES:
+        warnings.append(f"assessment.mode '{str(mode)[:40]}' is not new, reinspection or update; treated as new.")
+    elif mode == "update" and not str(a.get("updates") or "").strip():
+        warnings.append("assessment.mode is update but assessment.updates is empty: name the earlier run this updates.")
+    for i, ca in enumerate(q.get("client_auth") or []):
+        if not isinstance(ca, dict):
+            warnings.append(f"request.client_auth[{i}] should be an object with client, route and result; ignored.")
+    a_date = str(a.get("date") or "")[:10] if _is_date(a.get("date") or "") else None
+    for d in docs.values():
+        if not d["issuer"]:
+            warnings.append(f"{d['id']}: issuer is empty; say who issued the document.")
+        if not d["dated"]:
+            warnings.append(f"{d['id']}: dated is empty; give the document's date.")
+        if a_date and _is_date(d["valid_until"]) and d["valid_until"][:10] < a_date:
+            warnings.append(f"{d['id']}: valid_until {d['valid_until'][:10]} is before the assessment date {a_date}.")
+
+
 def _refs(raw):
     r = raw.get("evidence_refs") or []
     return [str(x).strip() for x in (r if isinstance(r, list) else [r]) if str(x).strip()]
@@ -307,6 +367,7 @@ def score(findings, rubric):
     self_operated = bool(arch.get("self_operated"))
 
     docs = supplied_documents(findings, warnings)
+    input_warnings(findings, rubric, docs, warnings)
 
     def check_refs(item_id, refs):
         """True when every referenced document exists and passed its checks; records where each one is used."""
