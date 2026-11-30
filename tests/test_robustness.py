@@ -22,6 +22,7 @@ cs = load_script("collect_signals")
 scan = load_script("scan_source")
 score = load_script("score")
 followup = load_script("followup")
+diff = load_script("diff_tools")
 
 
 class LinearTimePoisonChecks(unittest.TestCase):
@@ -350,6 +351,40 @@ class MalformedFindings(unittest.TestCase):
                 self.assertEqual(code, 2, name)
                 self.assertTrue(err.getvalue().startswith("error: "), err.getvalue())
                 self.assertEqual(out, "")
+
+
+class NonStringToolNames(unittest.TestCase):
+    """A6: a tool whose name is a list (the server chooses it) made diff_tools and followup crash (unhashable)."""
+
+    def _manifest(self, d, name, tools):
+        src = os.path.join(d, name + ".tools.json")
+        with open(src, "w") as fh:
+            json.dump({"tools": tools}, fh)
+        out = os.path.join(d, name + ".json")
+        run_main(snap, ["--from-json", src, "--out", out])
+        return out
+
+    def test_drift_is_reported_not_crashed(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = self._manifest(d, "base", [{"name": "get_item", "description": "Get an item."}])
+            cur = self._manifest(d, "cur", [{"name": ["get_item"], "description": "Get an item."}])
+            code, out = run_main(diff, [base, cur, "--out", os.path.join(d, "drift.json")])
+            r = json.loads(out)
+            self.assertEqual(r["severity"], "high")  # (its definition could not be analysed: flagged)
+            self.assertEqual({(c["tool"], c["change"]) for c in r["changes"]},
+                             {('["get_item"]', "added"), ("get_item", "removed")})
+            self.assertEqual(code, 2)
+
+    def test_followup_writes_a_baseline(self):
+        with tempfile.TemporaryDirectory() as d:
+            m = self._manifest(d, "m", [{"name": ["a", "b"], "description": "x"}, {"name": "ok", "description": "y"}])
+            run_main(score, [EXAMPLE, "--out-dir", d, "--quiet"])
+            scored = [os.path.join(d, n) for n in os.listdir(d) if n.endswith(".scored.json")][0]
+            code, _ = run_main(followup, ["--scored", scored, "--manifest", m, "--out-dir", d])
+            self.assertEqual(code, 0)
+            base = [os.path.join(d, n) for n in os.listdir(d) if n.endswith(".baseline.json")][0]
+            with open(base, encoding="utf-8") as fh:
+                self.assertEqual(sorted(json.load(fh)["tools"]), ['["a", "b"]', "ok"])
 
 
 if __name__ == "__main__":

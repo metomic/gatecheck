@@ -59,6 +59,12 @@ def changed_span(a, b, context=40, limit=300):
         return ("…" if start else "") + seg + ("…" if end < len(x) and not seg.endswith("…") else "")
     return part(a), part(b)
 
+def tool_key(name):
+    """A tool's name as a dictionary key. The name comes from the server: one that is not a string (a list, say)
+    is keyed by its JSON text, so it is compared like any other name instead of crashing the comparison."""
+    return name if isinstance(name, str) else json.dumps(name, sort_keys=True, ensure_ascii=False)
+
+
 def load(path):
     with open(path, "r", encoding="utf-8") as fh:
         d = json.load(fh)
@@ -71,8 +77,9 @@ def load(path):
     return {"lite": False, "server": d.get("server", {}), "fingerprint": d.get("manifest_fingerprint"),
             "gatecheck_version": d.get("gatecheck_version"),
             # None = this manifest predates resource capture (v1.2.1), so resources can't be compared
-            "resources": None if res is None else {(r.get("uri") or r.get("uriTemplate") or r.get("name")): r for r in res},
-            "tools": {t["name"]: t for t in tools}}
+            "resources": None if res is None else {tool_key(r.get("uri") or r.get("uriTemplate") or r.get("name")): r
+                                                   for r in res if isinstance(r, dict)},
+            "tools": {tool_key(t.get("name")): t for t in tools if isinstance(t, dict)}}
 
 
 def same_fp(a, b):

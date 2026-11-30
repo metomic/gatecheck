@@ -107,6 +107,12 @@ def build_ics(events):
     return "\r\n".join(fold(l) for l in lines) + "\r\n"
 
 
+def tool_key(name):
+    """A tool's name as a dictionary key. The name comes from the server: one that is not a string (a list, say)
+    is keyed by its JSON text, so it is compared like any other name instead of crashing the comparison."""
+    return name if isinstance(name, str) else json.dumps(name, sort_keys=True, ensure_ascii=False)
+
+
 def lite_baseline(manifest, prefix=16):
     tools = manifest.get("tools") or []
     return {
@@ -121,8 +127,9 @@ def lite_baseline(manifest, prefix=16):
         "captured_at": (manifest.get("original_capture") or manifest).get("captured_at"),
         "original_capture": manifest.get("original_capture"),
         "manifest_fingerprint": manifest.get("manifest_fingerprint"),
-        "tools": {t["name"]: t["fingerprint"][: len("sha256:") + prefix] for t in tools},
-        "capabilities": {t["name"]: t.get("capabilities") for t in tools},
+        "tools": {tool_key(t.get("name")): str(t.get("fingerprint") or "")[: len("sha256:") + prefix]
+                  for t in tools if isinstance(t, dict)},
+        "capabilities": {tool_key(t.get("name")): t.get("capabilities") for t in tools if isinstance(t, dict)},
     }
 
 
