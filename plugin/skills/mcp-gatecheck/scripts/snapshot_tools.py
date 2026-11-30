@@ -819,6 +819,9 @@ VERBS = {
              "screenshot", "snapshot"},
 }
 ALL_VERBS = set().union(*VERBS.values())
+# Browser actions that are ordinary nouns in other tool names: write verbs only after one of these prefixes.
+BROWSER_ONLY_VERBS = {"type", "select", "hover"}
+BROWSER_PREFIXES = {"browser", "puppeteer", "playwright", "selenium", "chrome", "webdriver"}
 # Verbs that are clearly actions wherever they appear in a name.
 ANYWHERE = {"destructive": {"delete", "remove", "destroy", "purge", "truncate", "wipe", "erase"},
             "execute": {"exec", "execute", "shell", "bash", "eval", "powershell", "terminal"},
@@ -1030,11 +1033,18 @@ def classify(tool):
     desc = (tool.get("description") or "").lower()
     caps = set()
     primary = None
-    if toks and toks[0] in ALL_VERBS:
+
+    def is_verb(i):
+        # type, select and hover are actions only straight after a browser prefix (browser_type,
+        # puppeteer_select); elsewhere they are nouns (issue_type_list, user_select_options).
+        if toks[i] in BROWSER_ONLY_VERBS:
+            return i == 1 and toks[0] in BROWSER_PREFIXES
+        return toks[i] in ALL_VERBS
+    if toks and is_verb(0):
         primary = toks[0]
-    elif len(toks) > 1 and toks[1] in ALL_VERBS:
+    elif len(toks) > 1 and is_verb(1):
         primary = toks[1]  # a vendor prefix first: slack_get_channel_history, puppeteer_navigate
-    elif toks and toks[-1] in ALL_VERBS:
+    elif toks and is_verb(len(toks) - 1):
         primary = toks[-1]
     if primary:
         caps.update(_verb_classes(primary))
