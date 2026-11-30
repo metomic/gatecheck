@@ -104,6 +104,7 @@ Checks the scripts can't make but the user can, to settle open items. List the r
 
 | Check | How | Settles |
 |---|---|---|
+| Tool list from a server that needs sign-in | `snapshot_tools.py --url ... --oauth` with a test account: approve in the browser and Gatecheck lists the tools with an in-memory token. Without dynamic client registration, register an app with the vendor first (redirect `http://127.0.0.1:8765/callback`) and pass `--client-id` / `--client-secret-file` | GATE-E, TOL-1, TOL-2, CHG-2 |
 | OAuth sign-in from the requested client | Add the remote server with the client's OAuth flow (e.g. `claude mcp add --transport http ...`, then `/mcp` to sign in) using a test account, and note which scopes the consent screen asks for | AUT-1, AUT-2, AUT-3 |
 | Tool list from a local server | Start it inside a disposable container with no real credentials and capture with `snapshot_tools.py --stdio ... --allow-exec`, or export tools/list from MCP Inspector | GATE-E, CHG-2, TOL-1 |
 | Trust-portal documents | Download the SOC 2, ISO certificate, DPA and sub-processor list from the vendor's trust portal under the organisation's account | HST-1, HST-2, COD-1 |

@@ -4,7 +4,7 @@ description: Security and GRC inspection of MCP (Model Context Protocol) servers
 license: Apache-2.0
 metadata:
   author: Metomic
-  version: 1.3.0
+  version: 1.4.0
   homepage: https://metomic.io/gatecheck
 ---
 
@@ -146,6 +146,13 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --url https://<server>/mcp
 #   if it requires auth, ask the user to put "Authorization: Bearer <low-privilege test token>" in a file
 #   they control (chmod 600) and add --header-file <that file>. Never put a token on the command line
 #   or in the chat, and don't read it from environment variables.
+#   Or sign in interactively instead of handling a token: add --oauth. Gatecheck opens the server's sign-in
+#   page (or prints the link), the user approves with a test account, and the token stays in memory, is used
+#   for list calls only and is revoked afterwards where the server allows. If the probe shows no dynamic
+#   client registration, the user first registers an app with the vendor, adds the redirect URL
+#   http://127.0.0.1:8765/callback, and passes --client-id (plus --client-secret-file if the server needs
+#   a secret). --scope picks the scopes: some servers list only the tools those scopes allow.
+python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --url https://<server>/mcp --oauth --out <run>/manifest.json
 
 # A tools/list export the requester gives you (from MCP Inspector, a client, or the vendor), or an earlier
 # Gatecheck manifest: its original capture date, method and version are kept under original_capture
@@ -302,4 +309,4 @@ Prefer concrete consequences to abstractions ("an attacker could get the agent t
 | `assets/findings-template.json` | Blank findings file |
 | `assets/request-form.md` | Intake form for requesters |
 | `assets/register-template.csv` | Starting MCP register |
-| `scripts/*.py` | Steps 3, 4, 6 and 7 (standard-library Python 3.9+); `scripts/library.py` manages the report library; `scripts/provenance.py` reports the version and where it runs from |
+| `scripts/*.py` | Steps 3, 4, 6 and 7 (standard-library Python 3.9+); `scripts/library.py` manages the report library; `scripts/provenance.py` reports the version and where it runs from; `scripts/oauth_signin.py` is the sign-in flow behind `snapshot_tools.py --oauth` |
