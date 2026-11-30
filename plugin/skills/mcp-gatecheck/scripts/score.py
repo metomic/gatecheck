@@ -1071,6 +1071,9 @@ def auth_text(r):
             "reach it can use it, and its actions can't be tied to a user.")
 
 
+OPEN_CAVEAT = "This is not the score."
+
+
 def open_text(r):
     """'Open questions: up to 74/100 if the 3 unverified items are answered favourably (PASS needs 70).' or ''."""
     oq = r.get("open_questions")
@@ -1083,7 +1086,7 @@ def open_text(r):
                      f"answered favourably (PASS needs {r['tier']['pass']})")
     if oq["gates"]:
         parts.append(f"{len(oq['gates'])} gate{'s' if len(oq['gates']) != 1 else ''} still to check ({', '.join(oq['gates'])})")
-    return "Open questions: " + "; ".join(parts) + ". This is not the score."
+    return "Open questions: " + "; ".join(parts) + ". " + OPEN_CAVEAT
 
 
 def gap_text(r):
@@ -1418,7 +1421,16 @@ background:var(--line);gap:1px;margin:0 0 14px;overflow:hidden}
 .glance .x{font-size:12.5px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}.glance .x small{font-weight:400;color:var(--muted);font-size:11.5px}
 .glance .pill{margin:0 3px 3px 0}.glance .g:first-child .x{white-space:nowrap}
 @media (max-width:1000px){.glance{grid-template-columns:repeat(3,minmax(0,1fr))}.glance .g:first-child .x{white-space:normal}}
-.notes{border-left:3px solid var(--line);padding:1px 0 1px 12px;margin:0 0 6px}.notes p{margin:5px 0}
+.notes{border-left:3px solid var(--line);padding:1px 0 1px 12px;margin:0 0 6px}.notes p{margin:5px 0;font-size:12.5px}
+
+/* How to read this: legends, definitions and method notes the renderer writes itself (never text from the findings).
+   One treatment everywhere: muted, italic, a little smaller, led by an (i) mark, so guidance reads as secondary to
+   the record's data in colour, greyscale and print. */
+.guide{color:var(--muted);font-size:12px;font-style:italic;font-weight:400}
+.guide::before{content:"ⓘ";font-style:normal;font-weight:700;font-size:1.15em;color:var(--brand);margin-right:.35em}
+p.guide,div.guide{margin:2px 0 10px}.guide b{font-weight:600}
+.banner .guide{color:var(--muted);margin:2px 0 0}.banner .guide .s{font-size:12px}
+.foot .guide{font-size:11.5px}
 
 /* Scorecard: one card per area, with a bar for points earned out of points possible. */
 .cards{display:grid;grid-template-columns:repeat(9,1fr);gap:6px;margin-top:8px}
@@ -1522,6 +1534,12 @@ GATE_TALLY = (("clear", "clear"), ("unknown", "not verified"), ("tripped", "trip
 CARD_CLASS = {"good": "good", "attention": "attention", "poor": "poor", "blocked": "blocked", "unknown": "unknown"}
 
 
+def guide(text, tag="span"):
+    """Guidance the renderer writes itself (a legend, a definition, a method note), shown in the one 'how to read
+    this' style. Only ever called with the renderer's own strings: text from the findings never gets this class."""
+    return f"<{tag} class='guide'>{esc(text)}</{tag}>"
+
+
 def pill(text, kind):
     return f"<span class='pill {kind}'>{esc(text)}</span>"
 
@@ -1593,7 +1611,7 @@ def conditions_html(r):
         row_cls, pill_cls = PRIORITY_STYLE.get(key, ("rec", "quiet"))
         H.append(f"<div class='cgroup {row_cls}'><h3>{name} <span class='ct'>{len(rows)}</span></h3>")
         if key == "setup":
-            H.append(f"<p class='meta'>{esc(SETUP_NOTE)}</p>")
+            H.append(guide(SETUP_NOTE, "p"))
         H.append("<table class='rows conds'><tr class='h'><th>#</th><th>Priority</th><th>Condition</th><th>Ref</th>"
                  "<th>Owner</th><th>Due</th></tr>")
         for i, c in rows:
@@ -1602,7 +1620,7 @@ def conditions_html(r):
                      "<td class='blank' data-l='Owner'></td><td class='blank' data-l='Due'></td></tr>")
         H.append("</table>")
         if key == "recommended" and extra:
-            H.append("<p class='meta'><b>Further hardening (optional):</b></p><ul class='meta'>" +
+            H.append("<p class='guide'><b>Further hardening (optional):</b></p><ul class='meta'>" +
                      "".join(f"<li>{rich(c['text'])} ({esc(c['source'])})</li>" for c in extra) + "</ul>")
         H.append("</div>")
     return "".join(H)
@@ -1638,8 +1656,8 @@ def render_html(f, r):
             H.append(f"<h2>Suggested review route</h2><p>{esc(sc['suggested_route'])}</p>")
         if q.get("use_case") or q.get("requested_by"):
             H.append(f"<h2>Request context</h2><p>Requested by {esc(q.get('requested_by'))}. Use case: {esc(q.get('use_case'))}</p>")
-        H.append(f"<div class='foot'>Method: Gatecheck scope check. Produced by {esc(produced_by(r, True))}, {esc(r['scored_at'])}. "
-                 f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</div></main></body></html>")
+        H.append(f"<div class='foot'><span class='guide'>Method: Gatecheck scope check. Produced by {esc(produced_by(r, True))}, {esc(r['scored_at'])}. "
+                 f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</span></div></main></body></html>")
         return "".join(H)
     H.append(f"<h1>Gatecheck decision record: {esc(title)}</h1>")
     H.append(f"<div class='meta'>{esc(with_version(a.get('note'), r))}</div>")
@@ -1656,12 +1674,21 @@ def render_html(f, r):
              + (f"<div class='score'><b>BLOCKED</b><div class='s'>Hard-fail gate(s): {esc(', '.join(r['tripped_gates']))}</div>"
                 if r["verdict_reason"] == "blocked" else f"<div class='score'><b>{r['score']}</b>/100")
              + f"<div class='s'>Data classification: {esc(tier_text(r))}</div>"
-             f"<div class='s'>PASS needs {r['tier']['pass']}+</div><div class='s'>CONDITIONAL needs {r['tier']['conditional']}+</div>"
+             f"<div class='guide'><span class='s'>PASS needs {r['tier']['pass']}+</span><br>"
+             f"<span class='s'>CONDITIONAL needs {r['tier']['conditional']}+</span></div>"
              f"<div class='s'>Unverified: {esc(unverified_text(r))}</div></div></div>")
     H.append(glance(f, r))
-    notes = [x for x in (would_cap_text(r), basis_text(r), auth_text(r), scope_text(r), open_text(r), gap_text(r), supplied_text(r)) if x]
+    # Each note is data about this record; the standing caveats inside two of them are guidance, split off unchanged.
+    notes = [(x, "") for x in (would_cap_text(r), basis_text(r), auth_text(r), scope_text(r)) if x]
+    if open_text(r):
+        notes.append((open_text(r)[:-len(OPEN_CAVEAT)].rstrip(), OPEN_CAVEAT))
+    if gap_text(r):
+        notes.append((gap_text(r), ""))
+    if supplied_text(r):
+        notes.append((supplied_text(r)[:-len(SUPPLIED_NOTE)].rstrip(), SUPPLIED_NOTE))
     if notes:
-        H.append("<div class='notes'>" + "".join(f"<p class='meta'>{esc(x)}</p>" for x in notes) + "</div>")
+        H.append("<div class='notes'>" + "".join(f"<p>{esc(x)}" + (f" {guide(g)}" if g else "") + "</p>"
+                                                 for x, g in notes) + "</div>")
     if sm.get("headline") or sm.get("plain_english"):
         H.append("<h2>Summary</h2><div class='plain'>")
         if sm.get("headline"):
@@ -1669,7 +1696,9 @@ def render_html(f, r):
         if sm.get("plain_english"):
             H.append("".join(f"<p>{rich(p)}</p>" for p in str(sm["plain_english"]).split("\n\n")))
         H.append("</div>")
-    H.append("<h2>GATECHECK scorecard</h2><div class='cards'>")
+    H.append("<h2>GATECHECK scorecard</h2>" + guide("✔ good (≥80%) · ! needs attention (50-79%) · ✖ poor or blocked by a gate · "
+                                                    "? not verified (a trailing ? means some evidence in that area is missing "
+                                                    "and was scored as zero)", "p") + "<div class='cards'>")
     for ar in r["areas"]:
         pct = "n/a" if ar["pct"] is None else f"{ar['pct']}%"
         if ar["status"] == "blocked":
@@ -1682,8 +1711,7 @@ def render_html(f, r):
         H.append(f"<div class='card {CARD_CLASS.get(ar['status'], 'na')}' title='{esc(ar['question'])}'>"
                  f"<div class='l'>{esc(ar['letter'])}</div><div class='t'>{esc(ar['title'])}</div>"
                  f"<div class='p'>{mark} {pct}</div><div class='bar'><i style='width:{fill}%'></i></div></div>")
-    H.append("</div><p class='meta'>✔ good (≥80%) · ! needs attention (50-79%) · ✖ poor or blocked by a gate · "
-             "? not verified (a trailing ? means some evidence in that area is missing and was scored as zero)</p>")
+    H.append("</div>")
     if r["conditions"]:
         H.append("<h2>" + esc(cond_heading(r)) + "</h2>" + conditions_html(r))
     if r.get("conditions_after_gates"):
@@ -1701,7 +1729,7 @@ def render_html(f, r):
     if sm.get("alternatives"):
         H.append("<h2>Safer alternatives</h2>" + ul(sm["alternatives"]))
     if r.get("supplied_evidence"):
-        H.append(f"<h2>Supplied evidence</h2><p class='meta'>{esc(SUPPLIED_NOTE)}</p><table class='rows'><tr class='h'>"
+        H.append(f"<h2>Supplied evidence</h2>{guide(SUPPLIED_NOTE, 'p')}<table class='rows'><tr class='h'>"
                  + "".join(f"<th>{esc(h)}</th>" for h in DOC_HEAD) + "</tr>"
                  + "".join("<tr>" + "".join(f"<td data-l='{esc(h)}'>{esc(x)}</td>" for h, x in zip(DOC_HEAD, doc_row(d)))
                            + "</tr>" for d in r["supplied_evidence"])
@@ -1728,7 +1756,7 @@ def render_html(f, r):
         H.append("<h2>Questions for the vendor or maintainer</h2><ol>" +
                  "".join(f"<li>{rich(x)}</li>" for x in r["vendor_questions"]) + "</ol>")
     H.append("<h2>Re-inspection plan</h2>" + ul(r["review"]["reasons"]) +
-             "<p><b>Re-inspect immediately if:</b></p>" + ul(r["review"]["event_triggers"]))
+             "<p class='guide'><b>Re-inspect immediately if:</b></p>" + ul(r["review"]["event_triggers"]))
     # The three reference sections fold on screen. They start open, and the print rules open them again, so a
     # printed or saved copy always has them in full.
     H.append("<details open><summary><h2>Criteria detail</h2></summary>"
@@ -1767,9 +1795,9 @@ def render_html(f, r):
              "</table></details>")
     H.append(f"<div class='foot'>Assessed {esc(a.get('date', ''))} by {esc(a.get('assessor', 'n/a'))} · "
              f"{esc(r['archetype']['label'])} · source: {esc(s.get('source', ''))} · evidence level: {esc(a.get('evidence_level', 'n/a'))}<br>"
-             f"Method: GATECHECK rubric. Produced by {esc(produced_by(r, True))}, scored {esc(r['scored_at'])}. "
+             f"<span class='guide'>Method: GATECHECK rubric. Produced by {esc(produced_by(r, True))}, scored {esc(r['scored_at'])}. "
              + (f"{esc(SUPPLIED_NOTE)} " if r.get("relies_on_supplied") else "") +
-             f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</div></main></body></html>")
+             f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</span></div></main></body></html>")
     return "".join(H)
 
 
