@@ -48,7 +48,7 @@ class OutboundConditionRequired(unittest.TestCase):
 
     def test_aws_style_server_is_conditional(self):
         f = _findings()
-        f["server"]["credentials"] = "none"
+        f["server"].update({"credentials": "none", "credentials_basis": "public AWS documentation"})
         f["request"].update({"server_data_tier": "public", "server_data_tier_basis": "public AWS documentation"})
         r = score.score(f, RUBRIC)
         self.assertEqual(r["score"], 100)
@@ -60,20 +60,61 @@ class OutboundConditionRequired(unittest.TestCase):
 
     def test_without_a_lowered_tier_a_pass_is_still_possible(self):
         f = _findings()
-        f["server"]["credentials"] = "none"
+        f["server"].update({"credentials": "none", "credentials_basis": "x"})
         self.assertEqual(score.score(f, RUBRIC)["verdict"], "PASS")
 
 
 class S7AmbientCredentials(unittest.TestCase):
     def test_ambient_keeps_aut2_rateable(self):
         f = _findings(dict(ALL_STRONG, **{"AUT-1": "weak", "AUT-2": "partial", "AUT-3": "partial"}), archetype="reference")
-        f["server"]["credentials"] = "ambient"
+        f["server"].update({"credentials": "ambient", "credentials_basis": "reads only the directories it is given"})
         r = score.score(f, RUBRIC)
         got = {c["id"]: c["rating"] for c in r["criteria"]}
-        self.assertEqual((got["AUT-1"], got["AUT-2"], got["AUT-3"]), ("na", "partial", "strong"))
+        self.assertEqual((got["AUT-1"], got["AUT-2"], got["AUT-3"]), ("na", "partial", "na"))
+        self.assertIn("Sign-in not scored", score.render_md(f, r))
         self.assertTrue(any("server.credentials is 'ambient'" in w for w in r["warnings"]))
         self.assertIn("ambient", next(c for c in RUBRIC["criteria"] if c["id"] == "AUT-1")["strong"])
         self.assertIn("needed|none|ambient", json.dumps(score.make_template(RUBRIC)))
+
+
+class NoCredentialsIsNeutralAndFlagged(unittest.TestCase):
+    """Taking no credentials removes one risk but isn't a control: it earns no points, needs a reason, and can't be
+    used by a server that should authenticate (GATE-A1 not clear)."""
+
+    def _f(self, **server):
+        f = _findings(dict(ALL_STRONG, **{"AUT-1": "weak", "AUT-2": "weak", "AUT-3": "weak", "EGR-2": "weak"}))
+        f["server"].update(server)
+        return f
+
+    def test_neutral_not_rewarded(self):
+        r = score.score(self._f(credentials="none", credentials_basis="serves public documentation only"), RUBRIC)
+        self.assertEqual({c["id"]: c["rating"] for c in r["criteria"] if c["area"] == "AUT"},
+                         {"AUT-1": "na", "AUT-2": "na", "AUT-3": "na"})
+        applicable = [c for c in r["criteria"] if c["rating"] != "na"]
+        self.assertEqual(r["score_exact"], round(100 * (sum(c["weight"] for c in applicable) - 4) / sum(c["weight"] for c in applicable), 1))
+        self.assertEqual(next(a["status"] for a in r["areas"] if a["code"] == "AUT"), "n/a")
+
+    def test_flag_line_names_the_reason(self):
+        f = self._f(credentials="none", credentials_basis="serves public documentation only")
+        r = score.score(f, RUBRIC)
+        md, html = score.render_md(f, r), score.render_html(f, r)
+        self.assertIn("Authentication not scored: this server takes no credentials (reason: serves public documentation "
+                      "only). Anyone who can reach it can use it, and its actions can't be tied to a user.", md)
+        self.assertIn("Authentication not scored", html)
+
+    def test_no_reason_means_scored_as_rated(self):
+        r = score.score(self._f(credentials="none"), RUBRIC)
+        self.assertEqual(next(c["rating"] for c in r["criteria"] if c["id"] == "AUT-1"), "weak")
+        self.assertIsNone(r["auth_not_scored"])
+        self.assertTrue(any("needs server.credentials_basis" in w for w in r["warnings"]))
+
+    def test_gate_a1_not_clear_means_scored_as_rated(self):
+        for status in ("unknown", "tripped"):
+            f = self._f(credentials="none", credentials_basis="says it's public")
+            f["gates"]["GATE-A1"]["status"] = status
+            r = score.score(f, RUBRIC)
+            self.assertEqual(next(c["rating"] for c in r["criteria"] if c["id"] == "AUT-1"), "weak", status)
+            self.assertTrue(any(f"GATE-A1 is {status}" in w for w in r["warnings"]), status)
 
 
 class S5CapabilitiesAndNote(unittest.TestCase):

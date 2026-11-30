@@ -11,6 +11,7 @@
     "official_alternative": "",
     "lifecycle": "active|archived|deprecated",
     "credentials": "needed|none|ambient",
+    "credentials_basis": "",
     "approved_version": ""
   },
   "request": {
