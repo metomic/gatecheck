@@ -65,6 +65,7 @@ import provenance  # noqa: E402  (sibling module: version and where it runs from
 
 CLIENT_INFO = {"name": "gatecheck-snapshot", "version": provenance.VERSION}
 LEGACY_VERSION = "2025-11-25"
+OLDER_VERSIONS = ("2025-06-18", "2025-03-26")  # tried in turn if a server rejects a newer version with HTTP 400
 MODERN_VERSION = "2026-07-28"
 UA = f"gatecheck-snapshot/{provenance.VERSION} (+https://metomic.io/gatecheck)"
 
@@ -112,9 +113,31 @@ def _read_capped(resp, limit=None):
 
 
 # =========================================================================== transport: HTTP
+def _error_detail(body, limit=200):
+    """A short, printable reason from an error response (JSON-RPC error message, OAuth error, or plain text),
+    so a rejected request says why. Untrusted server text: control characters removed, length capped."""
+    text = ""
+    try:
+        d = json.loads(body) if body and body.strip()[:1] in "{[" else None
+    except ValueError:
+        d = None
+    if isinstance(d, dict):
+        err = d.get("error")
+        if isinstance(err, dict):
+            text = str(err.get("message") or err.get("code") or "")
+        elif err:
+            text = str(err) + (f": {d.get('error_description')}" if d.get("error_description") else "")
+        text = text or str(d.get("message") or d.get("detail") or "")
+    elif body:
+        text = re.sub(r"<[^>]*>", " ", body)
+    text = re.sub(r"[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+", " ", text)
+    return " ".join(text.split())[:limit]
+
+
 class HttpError(Exception):
     def __init__(self, status, msg, headers=None, body=""):
-        super().__init__(f"HTTP {status}: {msg}")
+        detail = _error_detail(body)
+        super().__init__(f"HTTP {status}: {msg}" + (f" ({detail})" if detail else ""))
         self.status, self.headers, self.body = status, headers or {}, body
 
 
@@ -232,15 +255,29 @@ class HttpSession:
         return h
 
     def connect(self):
-        # 1) legacy initialize handshake (most servers in the wild today)
-        try:
-            msg, rh = http_rpc(self.url, "initialize", {
-                "protocolVersion": LEGACY_VERSION, "capabilities": {}, "clientInfo": CLIENT_INFO},
-                self._next(), self.base_headers, self.timeout)
+        # 1) legacy initialize handshake (most servers in the wild today). Some servers answer a protocol
+        # version they don't know with HTTP 400 instead of negotiating, so older versions are tried in turn.
+        for version in (LEGACY_VERSION,) + OLDER_VERSIONS:
+            try:
+                msg, rh = http_rpc(self.url, "initialize", {
+                    "protocolVersion": version, "capabilities": {}, "clientInfo": CLIENT_INFO},
+                    self._next(), self.base_headers, self.timeout)
+            except HttpError as e:
+                if e.status in (401, 403):
+                    raise
+                self.log.append(f"initialize ({version}) failed: {e}")
+                # Retry an older version only if the 400 could be about the version: it says so, or gives no reason.
+                # A 400 with another reason (e.g. "app is not enabled for MCP access") won't change with the version.
+                why = _error_detail(e.body).lower()
+                if e.status == 400 and (not why or "version" in why or "protocol" in why):
+                    continue
+                break
             if "result" in msg:
                 res = msg["result"]
                 self.mode = "legacy"
-                self.protocol = res.get("protocolVersion", LEGACY_VERSION)
+                self.protocol = res.get("protocolVersion", version)
+                if version != LEGACY_VERSION:
+                    self.log.append(f"connected with protocol {self.protocol} after the server rejected {LEGACY_VERSION}")
                 self.server_info = res.get("serverInfo", {}) or {}
                 self.capabilities = res.get("capabilities", {}) or {}
                 self.instructions = res.get("instructions")
@@ -250,11 +287,8 @@ class HttpSession:
                 except HttpError as e:
                     self.log.append(f"initialized notification: {e}")
                 return
-            self.log.append(f"initialize returned error: {msg.get('error')}")
-        except HttpError as e:
-            if e.status in (401, 403):
-                raise
-            self.log.append(f"initialize failed: {e}")
+            self.log.append(f"initialize ({version}) returned error: {msg.get('error')}")
+            break
         # 2) 2026-07-28 stateless: server/discover
         self.mode = "stateless"
         self.protocol = MODERN_VERSION
@@ -1260,11 +1294,15 @@ def main(argv=None):
             manifest["notes"] += session.log
     except HttpError as e:
         manifest["error"] = str(e)
+        if session is not None and getattr(session, "log", None):
+            manifest["notes"] += session.log  # why each handshake attempt failed
         if e.status in (401, 403):
             manifest["notes"].append("Server requires authentication. Re-run with --header 'Authorization: Bearer <low-privilege test token>' "
                                      "or export tools/list from an authenticated client and use --from-json.")
     except Exception as e:  # noqa: BLE001 - report any failure as data
         manifest["error"] = f"{type(e).__name__}: {e}"
+        if session is not None and getattr(session, "log", None):
+            manifest["notes"] += session.log
     finally:
         exit_code = None
         if hasattr(session, "exited_early") and not connected:
@@ -1318,8 +1356,12 @@ def main(argv=None):
             "auth-required": "No tools captured: the endpoint needs authentication (see above).",
             "empty": "No tools captured: the list is empty. Poisoning and drift cannot be checked, and this manifest "
                      "must not be used as a baseline. A server with no tools may not be an MCP server at all.",
-            "no-mcp-handshake": "No MCP handshake: this may not be an MCP endpoint (wrong URL or path, a web page or "
-                                "another API), or the server is down. Poisoning and drift cannot be checked.",
+            "no-mcp-handshake": ("No MCP handshake after a successful sign-in: the server rejected the session (the "
+                                 "reason is in the handshake notes above). Vendors often require the app or account to be "
+                                 "enabled for MCP access first. Poisoning and drift cannot be checked."
+                                 if manifest.get("oauth") else
+                                 "No MCP handshake: this may not be an MCP endpoint (wrong URL or path, a web page or "
+                                 "another API), or the server is down. Poisoning and drift cannot be checked."),
             "server-exited": f"The server stopped (exit code {exit_code}) before the MCP handshake. Local servers usually "
                              "do this when a required API key, token, setting or argument is missing: check its README, "
                              "then pass low-privilege test values with --env KEY=VALUE or on the command line. The last "

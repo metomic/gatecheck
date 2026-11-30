@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.1 (2026-11-30)
+**Handshake diagnostics, from the signed-in Slack capture.** Sign-in to Slack's official server worked, but the MCP handshake failed and the manifest said only "HTTP 400: Bad Request" and "this may not be an MCP endpoint". Slack's actual reason, "App is not enabled for Slack MCP server access", was thrown away. Rubric v1.3.0 is unchanged.
+- **Error responses carry the server's reason:** the JSON-RPC error message, OAuth error or plain text, with control characters removed and the length capped at 200.
+- **Every handshake attempt is kept** in the manifest notes, including when the capture fails.
+- **Protocol fallback:** a 400 on `initialize` that mentions the protocol version, or gives no reason, is retried with 2025-06-18 and then 2025-03-26. A 400 with another reason isn't retried.
+- **After a successful sign-in, a rejected handshake is no longer called a possible wrong URL.** The note points to the reason and says vendors often require the app or account to be enabled for MCP access first.
+- **A token issued with no expiry and no revocation endpoint is flagged** (relevant to AUT-3), with a reminder to revoke the test app's access.
+- 6 new tests (`tests/test_v141.py`), 269 in total.
+
 ## 1.4.0 (2026-11-30)
 **Interactive OAuth sign-in for tool capture.** Servers that only list their tools after sign-in (Slack's official server, for one) needed a token pasted into a header file, or MCP Inspector. `snapshot_tools.py --url ... --oauth` now signs in itself. Rubric v1.3.0 is unchanged.
 - **The flow:** reads the server's OAuth metadata, registers a temporary public client if the server offers dynamic client registration (otherwise uses `--client-id` and, if needed, `--client-secret-file`), opens the sign-in page or prints the link, receives the code on `http://127.0.0.1:<port>/callback`, exchanges it with PKCE, lists the tools, and revokes the token where the server allows. The manifest records how the sign-in was done and which scopes were granted, because some servers list only the tools your scopes allow.

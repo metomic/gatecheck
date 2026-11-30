@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gatecheck for MCP - interactive OAuth sign-in for listing a remote server's tools (v1.4.0).
+"""Gatecheck for MCP - interactive OAuth sign-in for listing a remote server's tools (v1.4.0; diagnostics v1.4.1).
 
 Used by `snapshot_tools.py --url ... --oauth`. It does what a person does in an AI client's "connect" dialog,
 so Gatecheck can capture the tool list of a server that only shows it after sign-in:
@@ -220,8 +220,11 @@ def revoke(token, info, timeout=15.0):
     """Best-effort token revocation (RFC 7009). Returns a note for the manifest; never raises."""
     r = info.pop("_revoke", None) or {}
     if not r.get("endpoint"):
-        return "The server advertises no revocation endpoint: the token expires on its own" + (
-            f" (expires_in {info.get('expires_in')} s)." if info.get("expires_in") else ".")
+        if info.get("expires_in"):
+            return f"The server advertises no revocation endpoint: the token expires on its own (expires_in {info['expires_in']} s)."
+        return ("The server advertises no revocation endpoint and the token was issued with no expiry: it may stay "
+                "valid until revoked by the vendor or an admin (relevant to AUT-3). Check the vendor's token rotation "
+                "settings, and revoke the test app's access when you finish.")
     form = {"token": token, "token_type_hint": "access_token", "client_id": r.get("client_id") or ""}
     if r.get("client_secret") and "Authorization" not in (r.get("headers") or {}):
         form["client_secret"] = r["client_secret"]
