@@ -615,5 +615,32 @@ class PlantedSymlinks(unittest.TestCase):
             self.assertFalse(os.path.islink(os.path.join(lib, "register.csv")))
 
 
+class AdvisoryHintWhenOsvFailed(unittest.TestCase):
+    """B4: with OSV unreachable and GitHub listing no advisories, the KNV-1 hint claimed "no OSV or GitHub
+    advisories" and suggested strong. And parse_repo took evilgithub.com for github.com."""
+
+    def test_hint_says_osv_was_not_queried(self):
+        sig = {"npm": {"days_since_latest_publish": 3}, "osv": {"error": "OSV: HTTP 0 TimeoutError"},
+               "github": {"affecting_version": [], "contributors": 3}}
+        h = cs.hints(sig)["KNV-1"]
+        self.assertTrue(h.startswith("check: OSV could not be queried"), h)
+        self.assertNotIn("strong", h)
+
+    def test_other_cases_unchanged(self):
+        both = cs.hints({"osv": {"affecting_version": []}, "github": {"affecting_version": []}})["KNV-1"]
+        self.assertTrue(both.startswith("strong only if desk research agrees: no OSV or GitHub advisories"))
+        osv_only = cs.hints({"osv": {"affecting_version": []}, "github": {}})["KNV-1"]
+        self.assertTrue(osv_only.startswith("strong (OSV only) only if desk research agrees"))
+
+    def test_parse_repo_is_anchored_to_github(self):
+        for url in ("https://evilgithub.com/victim/repo", "https://evil.github.com.attacker.io/x/y",
+                    "https://api.github.com/repos/a/b"):
+            self.assertIsNone(cs.parse_repo(url), url)
+        for url, want in (("https://github.com/a/b", "a/b"), ("git+https://github.com/a/b.git", "a/b"),
+                          ("git@github.com:a/b.git", "a/b"), ("github.com/a/b", "a/b"), ("https://www.github.com/a/b#x", "a/b"),
+                          ({"url": "git://github.com/a/b"}, "a/b")):
+            self.assertEqual(cs.parse_repo(url), want, url)
+
+
 if __name__ == "__main__":
     unittest.main()

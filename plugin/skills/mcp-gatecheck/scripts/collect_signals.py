@@ -157,7 +157,8 @@ def parse_repo(url):
         url = url.get("url") or ""
     if not isinstance(url, str):  # registry metadata is untrusted: a list or a number is not a URL
         return None
-    m = re.search(r"github\.com[/:]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(\.git)?(/|#|$)", url)
+    # github.com itself (or www.github.com), not a host that merely ends in it, such as evilgithub.com
+    m = re.search(r"(?<![A-Za-z0-9.-])(?:www\.)?github\.com[/:]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(\.git)?(/|#|$)", url)
     if not m or m.group(1).strip(".") == "" or m.group(2).strip(".") == "":
         return None  # "." / ".." segments would walk to other GitHub API paths
     return f"{m.group(1)}/{m.group(2)}"
@@ -812,8 +813,14 @@ def hints(sig):
         ids = ", ".join(v["id"] for v in merged[:5])
         fixed = sorted({f for v in merged for f in v["fixed_in"]})
         gh_checked = "affecting_version" in gh
+        osv_checked = "affecting_version" in osv
         unmaintained = gh.get("archived") or pkg.get("deprecated")
-        if not merged and unmaintained:
+        if not merged and not unmaintained and not osv_checked:
+            # OSV failed and GitHub found nothing: that is one source, not "no OSV or GitHub advisories".
+            h["KNV-1"] = ("check: OSV could not be queried, so only GitHub's advisories were checked (none affect this "
+                          "version). Query OSV by hand (osv.dev) or re-run when it is reachable, and search for CVEs "
+                          "and write-ups by product name before rating")
+        elif not merged and unmaintained:
             h["KNV-1"] = ("partial at most: no known advisories, but the project is archived or deprecated, so new "
                           "flaws get no advisory and no fix. Search for public write-ups and CVEs by product name")
         elif not merged:
