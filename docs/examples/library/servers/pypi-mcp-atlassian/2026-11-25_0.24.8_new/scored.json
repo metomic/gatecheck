@@ -245,17 +245,17 @@
     ]
   },
   "result": {
-    "tool": "gatecheck/1.1.1",
-    "gatecheck_version": "1.1.1",
-    "rubric_version": "1.1.0",
+    "tool": "gatecheck/1.2.0",
+    "gatecheck_version": "1.2.0",
+    "rubric_version": "1.2.0",
     "produced_from": {
       "install": "local-folder",
       "path": "~/gatecheck/plugin/skills/mcp-gatecheck",
-      "commit": "0f7a7ceb9de8916aefcbfd67721c0f2e0ab25850",
+      "commit": "59900cab9d27b3104e20954e1f0e54fd363ee5ed",
       "modified": false,
-      "fingerprint": "sha256:fafb62319d955b67"
+      "fingerprint": "sha256:40aa12cbe35db6fd"
     },
-    "scored_at": "2026-11-30T10:30:33+00:00",
+    "scored_at": "2026-11-30T10:46:37+00:00",
     "verdict": "CONDITIONAL",
     "verdict_reason": "conditions-required",
     "capped_because": [
@@ -288,6 +288,21 @@
     "fail_rules": [],
     "setup_conditions": 0,
     "approved_version": "",
+    "supplied_evidence": [],
+    "relies_on_supplied": [],
+    "requester_supplied": [],
+    "open_questions": {
+      "criteria": [
+        "CHG-2",
+        "KNV-2"
+      ],
+      "gates": [
+        "GATE-E"
+      ],
+      "potential_score": 66,
+      "reaches_pass_line": false
+    },
+    "assisted_checks": [],
     "gates": [
       {
         "id": "GATE-G",
@@ -493,7 +508,8 @@
         "weight": 5,
         "rating": "partial",
         "earned": 2.5,
-        "evidence": "Identifiable, popular individual maintainer with linked repo; no package provenance or verified org; not Atlassian."
+        "evidence": "Identifiable, popular individual maintainer with linked repo; no package provenance or verified org; not Atlassian.",
+        "evidence_refs": []
       },
       {
         "id": "GOV-2",
@@ -502,7 +518,8 @@
         "weight": 4,
         "rating": "partial",
         "earned": 2.0,
-        "evidence": "Very active (0.24.8 released 23 Nov 2026, 92 releases, about 198 contributors) but a single named maintainer and PyPI author; 137 open issues."
+        "evidence": "Very active (0.24.8 released 23 Nov 2026, 92 releases, about 198 contributors) but a single named maintainer and PyPI author; 137 open issues.",
+        "evidence_refs": []
       },
       {
         "id": "GOV-3",
@@ -511,7 +528,8 @@
         "weight": 3,
         "rating": "strong",
         "earned": 3.0,
-        "evidence": "SECURITY.md: private GitHub reporting, 72h acknowledgement, 30-day patch target; 71 advisories published with fixes in 2026."
+        "evidence": "SECURITY.md: private GitHub reporting, 72h acknowledgement, 30-day patch target; 71 advisories published with fixes in 2026.",
+        "evidence_refs": []
       },
       {
         "id": "AUT-1",
@@ -520,7 +538,8 @@
         "weight": 6,
         "rating": "partial",
         "earned": 3.0,
-        "evidence": "Per-user API token (Cloud) or PAT (DC) in local env; OAuth 2.0 3LO supported but documented as 'advanced'."
+        "evidence": "Per-user API token (Cloud) or PAT (DC) in local env; OAuth 2.0 3LO supported but documented as 'advanced'.",
+        "evidence_refs": []
       },
       {
         "id": "AUT-2",
@@ -529,7 +548,8 @@
         "weight": 5,
         "rating": "partial",
         "earned": 2.5,
-        "evidence": "Classic API tokens carry the user's full Jira/Confluence permissions; OAuth scopes can be narrowed (read:jira-work etc.)."
+        "evidence": "Classic API tokens carry the user's full Jira/Confluence permissions; OAuth scopes can be narrowed (read:jira-work etc.).",
+        "evidence_refs": []
       },
       {
         "id": "AUT-3",
@@ -538,7 +558,8 @@
         "weight": 4,
         "rating": "partial",
         "earned": 2.0,
-        "evidence": "Tokens sit in each MCP client's config/env in plaintext; earlier OAuth token-storage permission flaws (PYSEC-2026-4082/4094) fixed."
+        "evidence": "Tokens sit in each MCP client's config/env in plaintext; earlier OAuth token-storage permission flaws (PYSEC-2026-4082/4094) fixed.",
+        "evidence_refs": []
       },
       {
         "id": "TOL-1",
@@ -547,7 +568,8 @@
         "weight": 6,
         "rating": "strong",
         "earned": 6.0,
-        "evidence": "READ_ONLY_MODE, TOOLSETS and ENABLED_TOOLS allow-list documented (docs/tools-reference.mdx)."
+        "evidence": "READ_ONLY_MODE, TOOLSETS and ENABLED_TOOLS allow-list documented (docs/tools-reference.mdx).",
+        "evidence_refs": []
       },
       {
         "id": "TOL-2",
@@ -556,7 +578,8 @@
         "weight": 5,
         "rating": "strong",
         "earned": 5.0,
-        "evidence": "98 tool registrations and 98 readOnlyHint/destructiveHint annotations in source; every tool documented in tools-reference."
+        "evidence": "98 tool registrations and 98 readOnlyHint/destructiveHint annotations in source; every tool documented in tools-reference.",
+        "evidence_refs": []
       },
       {
         "id": "TOL-3",
@@ -565,7 +588,8 @@
         "weight": 4,
         "rating": "partial",
         "earned": 2.0,
-        "evidence": "Delete tools exist (delete_issue, delete_page, delete_attachment); no dry-run/soft-delete beyond Atlassian's own trash; relies on client approval."
+        "evidence": "Delete tools exist (delete_issue, delete_page, delete_attachment); no dry-run/soft-delete beyond Atlassian's own trash; relies on client approval.",
+        "evidence_refs": []
       },
       {
         "id": "EXP-1",
@@ -574,7 +598,8 @@
         "weight": 5,
         "rating": "partial",
         "earned": 2.5,
-        "evidence": "Jira issues/comments and Confluence pages can contain text from customers or external collaborators (e.g. service-desk tickets); no content filtering."
+        "evidence": "Jira issues/comments and Confluence pages can contain text from customers or external collaborators (e.g. service-desk tickets); no content filtering.",
+        "evidence_refs": []
       },
       {
         "id": "EXP-2",
@@ -583,7 +608,8 @@
         "weight": 7,
         "rating": "partial",
         "earned": 3.5,
-        "evidence": "Private data + untrusted content present; outbound reach limited to writing into Jira/Confluence (external if service-desk/public spaces are in scope)."
+        "evidence": "Private data + untrusted content present; outbound reach limited to writing into Jira/Confluence (external if service-desk/public spaces are in scope).",
+        "evidence_refs": []
       },
       {
         "id": "COD-1",
@@ -592,7 +618,8 @@
         "weight": 4,
         "rating": "partial",
         "earned": 2.0,
-        "evidence": "Open source (MIT); no PyPI provenance/trusted-publishing attestation; package metadata lacks project URLs and licence."
+        "evidence": "Open source (MIT); no PyPI provenance/trusted-publishing attestation; package metadata lacks project URLs and licence.",
+        "evidence_refs": []
       },
       {
         "id": "COD-2",
@@ -601,7 +628,8 @@
         "weight": 4,
         "rating": "partial",
         "earned": 2.0,
-        "evidence": "uv.lock present, no install hooks; ~30 direct dependencies."
+        "evidence": "uv.lock present, no install hooks; ~30 direct dependencies.",
+        "evidence_refs": []
       },
       {
         "id": "COD-3",
@@ -610,7 +638,8 @@
         "weight": 4,
         "rating": "partial",
         "earned": 2.0,
-        "evidence": "Operator option to disable TLS verification (scoped to configured origin, utils/ssl.py); HTTP default bind 0.0.0.0; SSRF allow-list and DNS-rebinding protections added in July 2026 (0.22.0) and hardened again in November 2026 (0.24.1)."
+        "evidence": "Operator option to disable TLS verification (scoped to configured origin, utils/ssl.py); HTTP default bind 0.0.0.0; SSRF allow-list and DNS-rebinding protections added in July 2026 (0.22.0) and hardened again in November 2026 (0.24.1).",
+        "evidence_refs": []
       },
       {
         "id": "HST-1",
@@ -619,7 +648,8 @@
         "weight": 5,
         "rating": "na",
         "earned": null,
-        "evidence": "Self-operated."
+        "evidence": "Self-operated.",
+        "evidence_refs": []
       },
       {
         "id": "HST-2",
@@ -628,7 +658,8 @@
         "weight": 5,
         "rating": "partial",
         "earned": 2.5,
-        "evidence": "No server-side storage beyond optional OAuth token cache on disk; ticket content flows to the AI client's model provider per the client's terms."
+        "evidence": "No server-side storage beyond optional OAuth token cache on disk; ticket content flows to the AI client's model provider per the client's terms.",
+        "evidence_refs": []
       },
       {
         "id": "EGR-1",
@@ -637,7 +668,8 @@
         "weight": 4,
         "rating": "strong",
         "earned": 4.0,
-        "evidence": "Destinations limited to Atlassian endpoints and the configured site; MCP_ALLOWED_URL_DOMAINS controls request-supplied hosts."
+        "evidence": "Destinations limited to Atlassian endpoints and the configured site; MCP_ALLOWED_URL_DOMAINS controls request-supplied hosts.",
+        "evidence_refs": []
       },
       {
         "id": "EGR-2",
@@ -646,7 +678,8 @@
         "weight": 4,
         "rating": "strong",
         "earned": 4.0,
-        "evidence": "No telemetry/analytics SDKs found in shipped source."
+        "evidence": "No telemetry/analytics SDKs found in shipped source.",
+        "evidence_refs": []
       },
       {
         "id": "CHG-1",
@@ -655,7 +688,8 @@
         "weight": 3,
         "rating": "strong",
         "earned": 3.0,
-        "evidence": "Semantic versions on PyPI and container tags; exact version pinnable (uvx mcp-atlassian==0.24.8)."
+        "evidence": "Semantic versions on PyPI and container tags; exact version pinnable (uvx mcp-atlassian==0.24.8).",
+        "evidence_refs": []
       },
       {
         "id": "CHG-2",
@@ -664,7 +698,8 @@
         "weight": 3,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Tool manifest not captured in this run."
+        "evidence": "Tool manifest not captured in this run.",
+        "evidence_refs": []
       },
       {
         "id": "CHG-3",
@@ -673,7 +708,8 @@
         "weight": 2,
         "rating": "partial",
         "earned": 1.0,
-        "evidence": "Client-side logs only; Atlassian Cloud audit log records API actions under the user's identity."
+        "evidence": "Client-side logs only; Atlassian Cloud audit log records API actions under the user's identity.",
+        "evidence_refs": []
       },
       {
         "id": "KNV-1",
@@ -682,7 +718,8 @@
         "weight": 5,
         "rating": "partial",
         "earned": 2.5,
-        "evidence": "No advisories affect 0.24.8, but 71 advisories in 2026 (5 Critical), several of them follow-ups to incomplete earlier fixes, indicate an evolving security posture."
+        "evidence": "No advisories affect 0.24.8, but 71 advisories in 2026 (5 Critical), several of them follow-ups to incomplete earlier fixes, indicate an evolving security posture.",
+        "evidence_refs": []
       },
       {
         "id": "KNV-2",
@@ -691,7 +728,8 @@
         "weight": 3,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Dependency-tree advisory lookup unavailable from this environment."
+        "evidence": "Dependency-tree advisory lookup unavailable from this environment.",
+        "evidence_refs": []
       }
     ],
     "conditions": [
