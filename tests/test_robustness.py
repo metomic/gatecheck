@@ -423,5 +423,44 @@ class ArchivePathClash(unittest.TestCase):
                 self.assertEqual(clash[0]["snippet"], scan.CLASH_REASON)
 
 
+class MalformedRegistryMetadata(unittest.TestCase):
+    """A6: npm package documents of the wrong shape (homepage as a list, bugs as a number, a null publish time,
+    dist-tags as a string) crashed collect_signals and lost every other source."""
+
+    DOC = {"name": "x", "dist-tags": "latest", "homepage": ["https://github.com/a/b"], "bugs": 5,
+           "time": {"created": "2026-01-01T00:00:00Z", "1.0.0": None, "1.1.0": "2026-02-01T00:00:00Z"},
+           "maintainers": ["bob", {"name": "alice"}], "versions": {"1.0.0": "oops"}, "repository": 7}
+
+    def _run(self, doc, argv):
+        real = cs.http_json
+        cs.http_json = lambda url, *a, **k: (200, doc) if "registry.npmjs.org" in url else (404, None)
+        try:
+            return run_main(cs, argv)
+        finally:
+            cs.http_json = real
+
+    def test_wrong_shapes_count_as_missing(self):
+        code, out = self._run(self.DOC, ["--npm", "x", "--no-deps"])
+        self.assertEqual(code, 0)
+        n = json.loads(out)["npm"]
+        self.assertEqual(n["maintainers"], ["alice"])
+        self.assertIsNone(n["latest"])
+        self.assertEqual(n["recent_versions"], [{"version": "1.1.0", "published": "2026-02-01T00:00:00Z"}])
+        self.assertIsNone(cs.parse_repo(["https://github.com/a/b"]))
+        self.assertIsNone(cs.parse_repo(5))
+
+    def test_an_unanticipated_shape_is_a_source_error(self):
+        real = cs.npm_signals
+        cs.npm_signals = lambda *a: {}["boom"]
+        try:
+            code, out = self._run({}, ["--npm", "x", "--no-deps"])
+        finally:
+            cs.npm_signals = real
+        sig = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertEqual(sig["npm"]["error"], "npm registry: unexpected response (KeyError); not checked")
+        self.assertIn("npm", sig["unavailable_sources"])
+
+
 if __name__ == "__main__":
     unittest.main()
