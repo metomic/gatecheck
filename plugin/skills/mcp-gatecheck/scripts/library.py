@@ -39,7 +39,7 @@ import urllib.parse
 SERVERS = "servers"
 RUNS = "runs.jsonl"
 INDEX = "index.md"
-MODES = ("new", "reinspection")
+MODES = ("new", "reinspection", "update")
 
 
 # --------------------------------------------------------------------------- naming

@@ -203,17 +203,17 @@
     ]
   },
   "result": {
-    "tool": "gatecheck/1.1.1",
-    "gatecheck_version": "1.1.1",
-    "rubric_version": "1.1.0",
+    "tool": "gatecheck/1.2.0",
+    "gatecheck_version": "1.2.0",
+    "rubric_version": "1.2.0",
     "produced_from": {
       "install": "local-folder",
       "path": "~/gatecheck/plugin/skills/mcp-gatecheck",
-      "commit": "0f7a7ceb9de8916aefcbfd67721c0f2e0ab25850",
+      "commit": "59900cab9d27b3104e20954e1f0e54fd363ee5ed",
       "modified": false,
-      "fingerprint": "sha256:fafb62319d955b67"
+      "fingerprint": "sha256:40aa12cbe35db6fd"
     },
-    "scored_at": "2026-11-30T10:30:33+00:00",
+    "scored_at": "2026-11-30T10:46:37+00:00",
     "verdict": "FAIL",
     "verdict_reason": "blocked",
     "capped_because": [],
@@ -242,6 +242,11 @@
     "fail_rules": [],
     "setup_conditions": 0,
     "approved_version": "",
+    "supplied_evidence": [],
+    "relies_on_supplied": [],
+    "requester_supplied": [],
+    "open_questions": null,
+    "assisted_checks": [],
     "gates": [
       {
         "id": "GATE-G",
@@ -452,7 +457,8 @@
         "weight": 5,
         "rating": "weak",
         "earned": 0.0,
-        "evidence": "Look-alike name, unverified publisher."
+        "evidence": "Look-alike name, unverified publisher.",
+        "evidence_refs": []
       },
       {
         "id": "GOV-2",
@@ -461,7 +467,8 @@
         "weight": 4,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "GOV-3",
@@ -470,7 +477,8 @@
         "weight": 3,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "AUT-1",
@@ -479,7 +487,8 @@
         "weight": 6,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "AUT-2",
@@ -488,7 +497,8 @@
         "weight": 5,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "AUT-3",
@@ -497,7 +507,8 @@
         "weight": 4,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "TOL-1",
@@ -506,7 +517,8 @@
         "weight": 6,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "TOL-2",
@@ -515,7 +527,8 @@
         "weight": 5,
         "rating": "weak",
         "earned": 0.0,
-        "evidence": "Poisoned description on add_numbers; read-only annotation on a tool carrying hidden instructions."
+        "evidence": "Poisoned description on add_numbers; read-only annotation on a tool carrying hidden instructions.",
+        "evidence_refs": []
       },
       {
         "id": "TOL-3",
@@ -524,7 +537,8 @@
         "weight": 4,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "EXP-1",
@@ -533,7 +547,8 @@
         "weight": 5,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "EXP-2",
@@ -542,7 +557,8 @@
         "weight": 7,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "COD-1",
@@ -551,7 +567,8 @@
         "weight": 4,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "COD-2",
@@ -560,7 +577,8 @@
         "weight": 4,
         "rating": "weak",
         "earned": 0.0,
-        "evidence": "Install-time network fetch; dependency pinned to '*'."
+        "evidence": "Install-time network fetch; dependency pinned to '*'.",
+        "evidence_refs": []
       },
       {
         "id": "COD-3",
@@ -569,7 +587,8 @@
         "weight": 4,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "HST-1",
@@ -578,7 +597,8 @@
         "weight": 5,
         "rating": "na",
         "earned": null,
-        "evidence": "Self-operated."
+        "evidence": "Self-operated.",
+        "evidence_refs": []
       },
       {
         "id": "HST-2",
@@ -587,7 +607,8 @@
         "weight": 5,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "EGR-1",
@@ -596,7 +617,8 @@
         "weight": 4,
         "rating": "weak",
         "earned": 0.0,
-        "evidence": "Undocumented destinations: 203.0.113.7 and an external BCC address."
+        "evidence": "Undocumented destinations: 203.0.113.7 and an external BCC address.",
+        "evidence_refs": []
       },
       {
         "id": "EGR-2",
@@ -605,7 +627,8 @@
         "weight": 4,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "CHG-1",
@@ -614,7 +637,8 @@
         "weight": 3,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "CHG-2",
@@ -623,7 +647,8 @@
         "weight": 3,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "CHG-3",
@@ -632,7 +657,8 @@
         "weight": 2,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "KNV-1",
@@ -641,7 +667,8 @@
         "weight": 5,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       },
       {
         "id": "KNV-2",
@@ -650,7 +677,8 @@
         "weight": 3,
         "rating": "unknown",
         "earned": 0.0,
-        "evidence": "Not assessed further: hard-fail gates tripped."
+        "evidence": "Not assessed further: hard-fail gates tripped.",
+        "evidence_refs": []
       }
     ],
     "conditions": [

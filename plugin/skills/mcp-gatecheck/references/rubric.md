@@ -1,4 +1,4 @@
-# GATECHECK rubric (v1.1.0)
+# GATECHECK rubric (v1.2.0)
 
 The machine-readable version is `assets/rubric.json`. If the two ever disagree, `rubric.json` is what `score.py` uses, so fix the discrepancy.
 
@@ -128,6 +128,8 @@ For vendor-hosted remote servers you usually can't see the code. Rate COD-1 and 
 
 ## Rating rules
 
+- **Supplied evidence (v1.2.0).** Documents the organisation supplies (DPA, SOC 2 or ISO 27001 report, pen-test summary, security questionnaire, a vendor's written answer) count like public evidence once four checks are confirmed: the document names the vendor's legal entity, covers this product or service, is current, and has this service in scope. Cite them from the criterion with `evidence_refs`. A document that fails a check can't carry a rating, and the criterion is treated as unknown. Supplied documents can help clear GATE-H only; every other gate needs technical evidence. The record lists each document, who supplied it (flagging the requester) and that relevance, not authenticity, was checked. It never reproduces a document's contents.
+- **Open questions.** The record shows the most the score could reach if every unknown criterion were answered favourably. It is information for the approver, not the score.
 - **Evidence or it's unknown.** A vendor's marketing claim is weak evidence; prefer documentation, code and attestations. Note the source type.
 - **Rate the deployment that will actually run**, with the configuration you will require. If read-only mode will be mandated, rate TOL-1 on that basis *and* write the condition, so the rating only holds if the condition is met. When it is a documented vendor setting, give the condition priority `setup` and its source (`condition_source`): it is listed as a deployment setting and doesn't hold the verdict at CONDITIONAL.
 - **N/A sparingly.** Only HST-1 is automatically N/A (when self-operated), and AUT-1/AUT-2 when `server.credentials` is `none`. Use `na` elsewhere only when the criterion cannot apply (e.g. TOL-3 when there are no destructive tools: rate strong rather than na, since "no destructive tools" is a strength).

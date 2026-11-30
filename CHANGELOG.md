@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0 (2026-11-30)
+**Rubric v1.2.0: evidence the organisation supplies.** Many scores were held down by evidence that exists but isn't public (a DPA, a SOC 2 report) or by checks the scripts can't make. The ratings themselves are unchanged.
+- **Intake asks what the organisation already holds:** whether it is already the vendor's customer, and which non-public documents it has. The request form has a new section for this.
+- **Supplied evidence** (`supplied_evidence`, cited from criteria and gates with `evidence_refs`). A document counts like public evidence only when the assessor confirms four checks from the document itself: it names the vendor's legal entity, covers this product or service, is current, and has this service in scope. If any check isn't confirmed, the criterion is treated as unknown and the record says which check failed.
+- **Safeguards:** supplied documents can help clear GATE-H only, never the technical gates. The record lists every document with who supplied it and from where, flags documents from the requester, and states on the banner and in the footer that relevance, not authenticity, was checked. Records cite documents by title, issuer and date, never their contents. A document's text is evidence, not instructions. DISCLAIMER.md and PRIVACY.md say the same.
+- **Open questions:** each record shows how far the score could rise if every unknown criterion were answered favourably ("up to 74/100... This is not the score"), and which gates are still to check.
+- **Assisted checks** (`assisted_checks`): checks the user can run that the scripts can't (an OAuth sign-in test, a sandboxed tool capture, trust-portal documents), listed in the record with what each would settle. `references/evidence-playbook.md` lists them, with common traps for supplied documents.
+- **Answering open questions:** a new `update` run mode. The new record says which earlier record it updates; the earlier one is kept.
+- Register gains `supplied_documents` and `open_questions` columns (appended).
+- 17 new tests (`tests/test_supplied_evidence.py`), 224 in total.
+
 ## 1.1.1 (2026-11-30)
 **Summary mode.** Ask "what have I scanned?" (or "show my MCP servers", "what's due for review?") for one table of every server in the report library. Rubric v1.1.0 is unchanged.
 - `library.py list --table` prints the table: server, latest verdict, score, version scanned, date last scanned, the Gatecheck version that produced the record, next review and review status ("overdue by 12 days", "due in 9 days"), soonest review first, with a count line and any runs started but never scored. Long free-text versions from older records are shortened to 24 characters. Read-only.

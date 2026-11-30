@@ -58,6 +58,16 @@ VALID_GATE = {"clear", "tripped", "unknown"}
 VALID_PRIORITY = ("required", "setup", "recommended")  # also the display order
 TIER_ORDER = ("public", "internal", "confidential", "restricted")
 RISKY_CAPS = ("write", "destructive", "execute", "egress", "admin")
+# Supplied evidence (v1.2.0): what the assessor must confirm before a document the user shared can carry a rating.
+DOC_CHECKS = {
+    "names_vendor": "it names the vendor's legal entity",
+    "covers_product": "it covers this product or service (not just a similarly named one)",
+    "in_date": "it is current (not expired; an audit report's period ended in the last 12 months)",
+    "in_scope": "this server or service is within its stated scope",
+}
+SUPPLIER_ROLES = ("requester", "security", "procurement", "legal", "vendor", "other")
+# Gates that supplied documents may help clear: only who operates the service. The others need technical evidence.
+DOC_GATES = ("GATE-H",)
 
 
 # --------------------------------------------------------------------------- helpers
@@ -110,7 +120,7 @@ def make_template(rubric):
             "evidence": "", "what_it_is": "", "suggested_route": ""
         },
         "assessment": {
-            "assessor": "", "date": dt.date.today().isoformat(), "mode": "new|reinspection",
+            "assessor": "", "date": dt.date.today().isoformat(), "mode": "new|reinspection|update", "updates": "",
             "evidence_level": "desk|desk+source|desk+live-tools|desk+source+live-tools",
             "note": ""
         },
@@ -119,14 +129,20 @@ def make_template(rubric):
             "capabilities": {"read": 0, "write": 0, "destructive": 0, "execute": 0, "egress": 0, "admin": 0},
             "flagged": [], "manifest_fingerprint": "", "capture_note": ""
         },
-        "gates": {g["id"]: {"status": "clear|tripped|unknown", "evidence": ""} for g in rubric["gates"]},
-        "criteria": {c["id"]: {"rating": "strong|partial|weak|unknown|na", "evidence": "", "condition": "",
-                               "condition_priority": "", "condition_source": ""}
+        "gates": {g["id"]: {"status": "clear|tripped|unknown", "evidence": "", "evidence_refs": []} for g in rubric["gates"]},
+        "criteria": {c["id"]: {"rating": "strong|partial|weak|unknown|na", "evidence": "", "evidence_refs": [],
+                               "condition": "", "condition_priority": "", "condition_source": ""}
                      for c in rubric["criteria"]},
         "summary": {
             "headline": "", "plain_english": "", "strengths": [], "risks": [], "alternatives": []
         },
         "extra_conditions": [{"text": "", "priority": "required|setup|recommended", "source": ""}],
+        "supplied_evidence": [{"id": "E1", "title": "", "kind": "dpa|soc2|iso27001|pentest|questionnaire|vendor-answer|contract|other",
+                               "issuer": "", "covers": "", "dated": "", "valid_until": "", "supplied_by": "",
+                               "supplier_role": "|".join(SUPPLIER_ROLES),
+                               "obtained_from": "vendor-trust-portal|contract-system|vendor-email|requester|other",
+                               "checks": {k: False for k in DOC_CHECKS}, "note": ""}],
+        "assisted_checks": [{"check": "", "how": "", "settles": ""}],
         "vendor_questions": [],
         "evidence_links": [{"label": "", "url": ""}]
     }
@@ -140,6 +156,44 @@ def shown_score(exact, lines):
         if exact < line <= n:
             n = line - 1
     return n
+
+
+def supplied_documents(findings, warnings):
+    """Index the documents the user shared (findings.supplied_evidence) and decide which can be used.
+
+    Gatecheck can check a document's relevance (vendor, product, date, scope), never its authenticity: a document
+    is usable only when the assessor has confirmed all four checks, and every use is shown in the record."""
+    docs = {}
+    for i, d in enumerate(findings.get("supplied_evidence") or []):
+        if not isinstance(d, dict) or not str(d.get("id") or "").strip():
+            warnings.append(f"supplied_evidence[{i}] has no id; ignored.")
+            continue
+        did = str(d["id"]).strip()
+        if not str(d.get("title") or "").strip():
+            continue  # the template's blank placeholder; a reference to it is reported as missing
+        if did in docs:
+            warnings.append(f"supplied_evidence: duplicate id {did}; the first is used.")
+            continue
+        checks = d.get("checks") if isinstance(d.get("checks"), dict) else {}
+        failed = [k for k in DOC_CHECKS if checks.get(k) is not True]
+        role = str(d.get("supplier_role") or "").lower().strip()
+        if role not in SUPPLIER_ROLES:
+            if role:
+                warnings.append(f"{did}: supplier_role '{role}' is not one of {', '.join(SUPPLIER_ROLES)}; treated as other.")
+            role = "other"
+        if not str(d.get("supplied_by") or "").strip():
+            warnings.append(f"{did}: supplied_by is empty; say who supplied it.")
+        docs[did] = {
+            "id": did, **{k: str(d.get(k) or "").strip() for k in
+                          ("title", "kind", "issuer", "covers", "dated", "valid_until", "supplied_by", "obtained_from", "note")},
+            "supplier_role": role, "accepted": not failed, "failed_checks": failed, "used_by": [],
+        }
+    return docs
+
+
+def _refs(raw):
+    r = raw.get("evidence_refs") or []
+    return [str(x).strip() for x in (r if isinstance(r, list) else [r]) if str(x).strip()]
 
 
 def score(findings, rubric):
@@ -176,6 +230,22 @@ def score(findings, rubric):
         arch = {"label": arch_key or "Unspecified", "self_operated": False}
     self_operated = bool(arch.get("self_operated"))
 
+    docs = supplied_documents(findings, warnings)
+
+    def check_refs(item_id, refs):
+        """True when every referenced document exists and passed its checks; records where each one is used."""
+        ok = True
+        for ref in refs:
+            d = docs.get(ref)
+            if d is None:
+                warnings.append(f"{item_id}: evidence_refs names {ref}, which isn't in supplied_evidence.")
+                ok = False
+                continue
+            d["used_by"].append(item_id)
+            if not d["accepted"]:
+                ok = False
+        return ok
+
     # ---- gates
     gate_results = []
     for g in rubric["gates"]:
@@ -184,6 +254,18 @@ def score(findings, rubric):
         if status not in VALID_GATE:
             warnings.append(f"{g['id']}: invalid status '{status}', treated as unknown.")
             status = "unknown"
+        refs = _refs(raw)
+        if refs and status == "clear":
+            if g["id"] not in DOC_GATES:
+                warnings.append(f"{g['id']}: supplied documents can't clear this gate (it needs technical evidence); "
+                                "treated as unknown.")
+                status = "unknown"
+            elif not check_refs(g["id"], refs):
+                warnings.append(f"{g['id']}: cleared on a supplied document that failed its checks or doesn't exist; "
+                                "treated as unknown.")
+                status = "unknown"
+        elif refs:
+            check_refs(g["id"], refs)
         if not self_operated:  # a hosted server: you can't pin or deploy a version, the operator does
             g = {**g, "clears_when": g.get("clears_when_remote", g["clears_when"]),
                  "condition_if_unknown": g.get("condition_if_unknown_remote", g["condition_if_unknown"])}
@@ -235,6 +317,13 @@ def score(findings, rubric):
                 warnings.append(f"{c['id']}: rated {rating}, but server.credentials is 'none', so it is "
                                 f"{no_creds_rating[c['id']]}. If the server does hold credentials, fix server.credentials.")
             rating = no_creds_rating[c["id"]]
+        refs = _refs(raw)
+        if refs and not check_refs(c["id"], refs) and rating in ("strong", "partial"):
+            bad = [f"{x} ({', '.join(docs[x]['failed_checks'])} not confirmed)" if x in docs else f"{x} (missing)"
+                   for x in refs if x not in docs or not docs[x]["accepted"]]
+            warnings.append(f"{c['id']}: rated {rating} on supplied evidence that can't be used: {'; '.join(bad)}. "
+                            "Treated as unknown.")
+            rating = "unknown"
         value = rubric["ratings"][rating]
         if not self_operated:
             # A hosted server has no package, lockfile or container of yours: use the wording for remote servers.
@@ -247,6 +336,7 @@ def score(findings, rubric):
             "custom_condition": (raw.get("condition") or "").strip(),
             "custom_priority": (raw.get("condition_priority") or "").strip(),
             "custom_source": str(raw.get("condition_source") or "").strip(),
+            "evidence_refs": refs,
         })
 
     applicable = [c for c in crit_results if c["value"] is not None]
@@ -258,6 +348,10 @@ def score(findings, rubric):
     total = shown_score(exact, (thr["conditional"], thr["pass"]))
     unknown_exact = round(100.0 * sum(c["weight"] for c in applicable if c["rating"] == "unknown") / max_pts, 6)
     unknown_pts = shown_score(unknown_exact, (30,))
+    # Open questions: the most the score could reach if every unknown criterion were answered favourably.
+    # Information only: the verdict uses verified evidence.
+    open_crit = [c for c in applicable if c["rating"] == "unknown"]
+    potential_exact = round(100.0 * (earned + sum(c["weight"] for c in open_crit)) / max_pts, 6)
 
     # ---- areas
     areas = []
@@ -486,6 +580,19 @@ def score(findings, rubric):
         if q and q not in vendor_qs:
             vendor_qs.append(q)
 
+    open_q = None
+    if reason not in ("blocked", "retired", "no-use") and (open_crit or unknown_gates):
+        open_q = {"criteria": [c["id"] for c in open_crit], "gates": [g["id"] for g in unknown_gates],
+                  "potential_score": shown_score(potential_exact, (thr["conditional"], thr["pass"])),
+                  "reaches_pass_line": potential_exact >= thr["pass"]}
+    checks = []
+    for i, ac in enumerate(findings.get("assisted_checks") or []):
+        if isinstance(ac, dict) and str(ac.get("check") or "").strip():
+            checks.append({k: str(ac.get(k) or "").strip() for k in ("check", "how", "settles")})
+        elif ac and not isinstance(ac, dict):
+            warnings.append(f"assisted_checks[{i}] should be an object with 'check', 'how' and 'settles'; ignored.")
+    used = [d for d in docs.values() if d["accepted"] and d["used_by"]]
+
     return {
         "tool": TOOL_VERSION,
         "gatecheck_version": VERSION,
@@ -504,12 +611,17 @@ def score(findings, rubric):
         "fail_rules": fail_rules,
         "setup_conditions": len(setup) if verdict != "FAIL" else 0,
         "approved_version": str(server.get("approved_version") or "").strip(),
+        "supplied_evidence": list(docs.values()),
+        "relies_on_supplied": [d["id"] for d in used],
+        "requester_supplied": [d["id"] for d in used if d["supplier_role"] == "requester"],
+        "open_questions": open_q,
+        "assisted_checks": checks,
         "gates": [{k: g[k] for k in ("id", "area", "title", "status", "evidence", "trips_when", "clears_when")}
                   for g in gate_results],
         "tripped_gates": [g["id"] for g in tripped],
         "unknown_gates": [g["id"] for g in unknown_gates],
         "areas": areas,
-        "criteria": [{k: c.get(k) for k in ("id", "area", "title", "weight", "rating", "earned", "evidence")}
+        "criteria": [{k: c.get(k) for k in ("id", "area", "title", "weight", "rating", "earned", "evidence", "evidence_refs")}
                      for c in crit_results],
         "conditions": conditions,
         "conditions_after_gates": after_gates,
@@ -539,6 +651,8 @@ def not_assessed(findings, rubric, scope, tier_key, tier, arch_key, arch, warnin
         "request_tier": {"key": tier_key, **tier},
         "archetype": {"key": arch_key, **arch},
         "fail_rules": [], "setup_conditions": 0, "approved_version": "",
+        "supplied_evidence": [], "relies_on_supplied": [], "requester_supplied": [], "open_questions": None,
+        "assisted_checks": [],
         "gates": [], "tripped_gates": [], "unknown_gates": [], "areas": [], "criteria": [],
         "conditions": [], "vendor_questions": [], "risky_capabilities": [],
         "review": {"months": None, "next_review": None,
@@ -634,6 +748,45 @@ def version_note(f, r):
     return ""
 
 
+SUPPLIED_NOTE = ("Documents supplied by the organisation were checked for relevance (vendor, product, date, scope), not "
+                 "for authenticity; the organisation is responsible for the documents it provides.")
+
+
+def supplied_text(r):
+    """'Relies on 2 supplied documents (1 from the requester): ...' or ''."""
+    n, q = len(r.get("relies_on_supplied") or []), len(r.get("requester_supplied") or [])
+    if not n:
+        return ""
+    return (f"Relies on {n} supplied document{'s' if n != 1 else ''}"
+            + (f" ({q} from the requester)" if q else "") + f": {SUPPLIED_NOTE}")
+
+
+def open_text(r):
+    """'Open questions: up to 74/100 if the 3 unverified items are answered favourably (PASS needs 70).' or ''."""
+    oq = r.get("open_questions")
+    if not oq:
+        return ""
+    n = len(oq["criteria"])
+    parts = []
+    if n:
+        parts.append(f"up to {oq['potential_score']}/100 if the {n} unverified criteri{'a are' if n != 1 else 'on is'} "
+                     f"answered favourably (PASS needs {r['tier']['pass']})")
+    if oq["gates"]:
+        parts.append(f"{len(oq['gates'])} gate{'s' if len(oq['gates']) != 1 else ''} still to check ({', '.join(oq['gates'])})")
+    return "Open questions: " + "; ".join(parts) + ". This is not the score."
+
+
+DOC_HEAD = ("ID", "Document", "Issuer", "Dated", "Supplied by", "From", "Checks", "Used for")
+
+
+def doc_row(d):
+    checks = "all confirmed" if d["accepted"] else "not used: " + ", ".join(d["failed_checks"]) + " not confirmed"
+    who = d["supplied_by"] + (f" ({d['supplier_role']})" if d["supplier_role"] else "")
+    return (d["id"], d["title"] + (f" [{d['kind']}]" if d["kind"] else ""), d["issuer"],
+            d["dated"] + (f" (valid to {d['valid_until']})" if d["valid_until"] else ""), who, d["obtained_from"],
+            checks, ", ".join(d["used_by"]) or "-")
+
+
 def unverified_text(r):
     """'6% of points' plus any gates that couldn't be checked: an unchecked gate is unverified evidence too."""
     n = sum(1 for g in r.get("gates") or [] if g.get("status") == "unknown")
@@ -710,11 +863,17 @@ def render_md(f, r):
         L.append(f"{'Also: ' if r['verdict_reason'] == 'blocked' else ''}**{md(fr['title'])}**. {md(fr['text'])}")
     if version_note(f, r):
         L.append(md(version_note(f, r)))
+    if a.get("updates"):
+        L.append(md(f"This record updates the assessment of {a['updates']} with new evidence or answers to its open questions."))
     L.append(f"Score **{r['score']}/100**. Data classification: **{md(tier_text(r))}**: PASS needs "
              f"{r['tier']['pass']}+, CONDITIONAL needs {r['tier']['conditional']}+. "
              f"Unverified evidence: {md(unverified_text(r))}.")
     if r["capped_because"]:
         L.append("Not a full PASS because: " + md("; ".join(r["capped_because"])) + ".")
+    if open_text(r):
+        L.append(md(open_text(r)))
+    if supplied_text(r):
+        L.append(md(supplied_text(r)))
     if r["review"]["next_review"]:
         L.append(f"Next re-inspection: **{md(r['review']['next_review'])}** ({md(r['review']['months'])} months).")
     L.append("")
@@ -782,6 +941,21 @@ def render_md(f, r):
         L.append("## Safer alternatives")
         L += [f"- {md(x)}" for x in sm["alternatives"]]
         L.append("")
+    if r.get("supplied_evidence"):
+        L.append("## Supplied evidence")
+        L.append("")
+        L.append(SUPPLIED_NOTE)
+        L.append("")
+        L.append("| " + " | ".join(DOC_HEAD) + " |")
+        L.append("|" + "---|" * len(DOC_HEAD))
+        for d in r["supplied_evidence"]:
+            L.append("| " + " | ".join(cell(x) for x in doc_row(d)) + " |")
+        L.append("")
+    if r.get("assisted_checks"):
+        L.append("## Checks you can run to settle open items")
+        L += [f"{i}. **{md(c['check'])}**" + (f" {md(c['how'])}" if c["how"] else "")
+              + (f" (settles {md(c['settles'])})" if c["settles"] else "") for i, c in enumerate(r["assisted_checks"], 1)]
+        L.append("")
     L.append("## Tool inventory")
     if ts.get("captured"):
         caps = ts.get("capabilities", {})
@@ -839,7 +1013,8 @@ def render_md(f, r):
     L.append(f"Assessed {md(a.get('date', ''))} by {md(a.get('assessor', 'n/a'))} | evidence level: {md(a.get('evidence_level', 'n/a'))} | "
              f"server type: {md(r['archetype']['label'])} | source: {md(s.get('source', ''))}")
     L.append("")
-    L.append(f"Method: GATECHECK rubric. Produced by {md(produced_by(r, True))}. {DISCLAIMER}")
+    L.append(f"Method: GATECHECK rubric. Produced by {md(produced_by(r, True))}. {DISCLAIMER}"
+             + (f" {SUPPLIED_NOTE}" if r.get("relies_on_supplied") else ""))
     L.append("")
     L.append(f"_{ATTRIBUTION}_")
     return "\n".join(L) + "\n"
@@ -938,6 +1113,9 @@ def render_html(f, r):
     capped = ("<div class='s'>Not a full PASS because: " + esc("; ".join(r["capped_because"])) + "</div>") if r["capped_because"] else ""
     rules = "".join(f"<div class='s'><b>{esc(fr['title'])}.</b> {rich(fr['text'])}</div>" for fr in r.get("fail_rules") or [])
     vnote = f"<div class='s'>{esc(version_note(f, r))}</div>" if version_note(f, r) else ""
+    if a.get("updates"):
+        vnote += (f"<div class='s'>Updates the assessment of {esc(a['updates'])} with new evidence or answers to its "
+                  "open questions.</div>")
     H.append(f"<div class='banner {v}'><div><div class='v'>{v}</div><div class='s'><b>{esc(verdict_text(r))}.</b> "
              f"{esc(REASON_TEXT.get(r['verdict_reason'], ''))}</div>{rules}{capped}{vnote}<div class='s'>{nxt}</div></div>"
              + (f"<div class='score'><b>BLOCKED</b><div class='s'>Hard-fail gate(s): {esc(', '.join(r['tripped_gates']))}</div>"
@@ -945,6 +1123,9 @@ def render_html(f, r):
              + f"<div class='s'>Data classification: {esc(tier_text(r))}</div>"
              f"<div class='s'>PASS needs {r['tier']['pass']}+</div><div class='s'>CONDITIONAL needs {r['tier']['conditional']}+</div>"
              f"<div class='s'>Unverified: {esc(unverified_text(r))}</div></div></div>")
+    for extra_line in (open_text(r), supplied_text(r)):
+        if extra_line:
+            H.append(f"<p class='meta'>{esc(extra_line)}</p>")
     if sm.get("headline") or sm.get("plain_english"):
         H.append("<h2>Summary</h2><div class='plain'>")
         if sm.get("headline"):
@@ -988,6 +1169,15 @@ def render_html(f, r):
              "<div><h2>Strengths</h2>" + ul(sm.get("strengths") or []) + "</div></div>")
     if sm.get("alternatives"):
         H.append("<h2>Safer alternatives</h2>" + ul(sm["alternatives"]))
+    if r.get("supplied_evidence"):
+        H.append(f"<h2>Supplied evidence</h2><p class='meta'>{esc(SUPPLIED_NOTE)}</p><table><tr>"
+                 + "".join(f"<th>{esc(h)}</th>" for h in DOC_HEAD) + "</tr>"
+                 + "".join("<tr>" + "".join(f"<td>{esc(x)}</td>" for x in doc_row(d)) + "</tr>" for d in r["supplied_evidence"])
+                 + "</table>")
+    if r.get("assisted_checks"):
+        H.append("<h2>Checks you can run to settle open items</h2><ol>" + "".join(
+            f"<li><b>{esc(c['check'])}</b> {rich(c['how'])}" + (f" <span class='meta'>(settles {esc(c['settles'])})</span>" if c["settles"] else "")
+            + "</li>" for c in r["assisted_checks"]) + "</ol>")
     H.append("<h2>Tool inventory</h2>")
     if ts.get("captured"):
         caps = ts.get("capabilities", {})
@@ -1030,6 +1220,7 @@ def render_html(f, r):
     H.append(f"<div class='foot'>Assessed {esc(a.get('date', ''))} by {esc(a.get('assessor', 'n/a'))} · "
              f"{esc(r['archetype']['label'])} · source: {esc(s.get('source', ''))} · evidence level: {esc(a.get('evidence_level', 'n/a'))}<br>"
              f"Method: GATECHECK rubric. Produced by {esc(produced_by(r, True))}, scored {esc(r['scored_at'])}. "
+             + (f"{esc(SUPPLIED_NOTE)} " if r.get("relies_on_supplied") else "") +
              f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</div></main></body></html>")
     return "".join(H)
 

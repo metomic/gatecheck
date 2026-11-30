@@ -26,7 +26,12 @@
 - ☐ Each user signs in (OAuth/SSO) ☐ Each user's personal token ☐ One shared key/service account
 - Permission level of that credential:
 
-**6. Owners**
+**6. What we already have**
+- Are we already a customer of this vendor? ☐ Yes ☐ No ☐ Don't know
+- Documents we hold that aren't public (attach, or say where they are): ☐ DPA ☐ SOC 2 report ☐ ISO 27001 certificate ☐ Pen-test summary ☐ Completed security questionnaire ☐ Vendor's written answers
+- Where they came from: ☐ Vendor trust portal ☐ Contract/procurement system ☐ Email from the vendor ☐ Other:
+
+**7. Owners**
 - Requested by:
 - Accountable business owner:
 - Needed by (date) and why:

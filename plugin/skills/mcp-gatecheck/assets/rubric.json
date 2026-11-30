@@ -1,5 +1,5 @@
 {
-  "rubric_version": "1.1.0",
+  "rubric_version": "1.2.0",
   "name": "GATECHECK rubric for MCP servers",
   "ratings": {
     "strong": 1.0,
@@ -494,6 +494,9 @@
     "server_data_tier": "request.server_data_tier with request.server_data_tier_basis: the highest tier of data the server can read or act on. Thresholds use the lower of this and request.data_tier. Review dates and the trifecta cap still use request.data_tier, and the record adds a condition to keep higher-tier content out of what is sent.",
     "retired": "server.lifecycle 'archived' or 'deprecated' with server.official_alternative set: FAIL, use the alternative.",
     "no_business_use": "request.business_use false with request.business_use_evidence: FAIL, no legitimate use for this request (test fixtures, demos).",
-    "code_reading_evidence": "A gate can trip on code reading alone when the record quotes the path from tool input to the dangerous sink (file:line for each step). No proof of concept is needed, and none should be run."
+    "code_reading_evidence": "A gate can trip on code reading alone when the record quotes the path from tool input to the dangerous sink (file:line for each step). No proof of concept is needed, and none should be run.",
+    "supplied_evidence": "Documents the organisation supplies (a DPA, SOC 2 or ISO 27001 report, pen-test summary, security questionnaire or a vendor's written answer) count like public evidence once the assessor confirms four checks: it names the vendor's legal entity, covers this product or service, is current, and has this service in scope. Cite them with evidence_refs. A document that fails a check can't carry a rating (treated as unknown). Supplied documents can help clear GATE-H only; the other gates need technical evidence. Records show who supplied each document and that relevance, not authenticity, was checked. Never copy a document's contents into the record.",
+    "open_questions": "The record shows the most the score could reach if every unknown criterion were answered favourably. It is information for the approver; the verdict uses verified evidence only.",
+    "assisted_checks": "Checks the user can run that the scripts can't (an OAuth sign-in test, a sandboxed tool capture, downloading a report from the vendor's trust portal), listed in the record with what each would settle."
   }
 }
