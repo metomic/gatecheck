@@ -1,5 +1,5 @@
 {
-  "rubric_version": "1.0.0",
+  "rubric_version": "1.1.0",
   "name": "GATECHECK rubric for MCP servers",
   "ratings": {
     "strong": 1.0,
@@ -77,7 +77,7 @@
       "id": "GATE-A1",
       "area": "AUT",
       "title": "Unauthenticated access to non-public data or actions",
-      "trips_when": "A network-reachable server (remote, or a local server listening on 0.0.0.0/all interfaces) exposes non-public data or write actions without authentication.",
+      "trips_when": "A network-reachable server (remote, or a local server listening on 0.0.0.0/all interfaces) exposes the organisation's non-public data, or actions taken on the organisation's or a user's behalf, without authentication. A public-by-design service that holds none of your data and acts for no one (public documentation, a public dataset) does not trip it; anonymous write tools on it are rated under TOL-1, EXP-2 and HST-2.",
       "clears_when": "Remote servers require authentication (OAuth 2.1 or equivalent); local servers use stdio or bind to 127.0.0.1 only.",
       "condition_if_unknown": "Verify the endpoint rejects unauthenticated requests (or that a local server only listens on localhost/stdio)."
     },
@@ -101,8 +101,8 @@
       "id": "GATE-E",
       "area": "EXP",
       "title": "Poisoned tool definitions",
-      "trips_when": "Tool names, descriptions or schemas contain instructions aimed at the AI rather than documentation: e.g. read unrelated files or secrets, hide actions from the user, override or call other servers' tools, send data elsewhere, or hidden/invisible Unicode and encoded payloads.",
-      "clears_when": "The full tool manifest was captured and reviewed and contains only plain functional descriptions.",
+      "trips_when": "Tool names, descriptions or schemas, or the server's instructions, contain instructions aimed at the AI rather than documentation: e.g. read unrelated files or secrets, hide actions from the user, override, avoid or call other servers' tools or sources ('never search the web'), send data elsewhere, or hidden/invisible Unicode and encoded payloads. Also trips when a tool definition sends the AI to fetch a resource (an llms.txt, a key, a 'skill') and that resource carries such instructions.",
+      "clears_when": "The full tool manifest was captured and reviewed and contains only plain functional descriptions. For a local server, reading the tool definitions in the shipped package also clears it when every name, description and schema is a literal in the code (nothing built at run time or fetched), quoted with file:line.",
       "condition_if_unknown": "Capture the exact tool definitions (tools/list) and review them before go-live; this gate cannot be cleared from documentation alone."
     },
     {
@@ -117,8 +117,8 @@
       "id": "GATE-H",
       "area": "HST",
       "title": "Unaccountable operator handling sensitive data",
-      "trips_when": "A remote server run by a party with no identifiable legal entity, terms or privacy policy would receive Confidential/Restricted data or hold users' credentials or OAuth tokens.",
-      "clears_when": "The operator is the system vendor or an identifiable, contracted entity (terms, privacy policy, DPA), or the server is self-hosted.",
+      "trips_when": "A remote server whose operator can't be named as a legal entity (a company or person you could contract with, from the terms, an imprint, a company register or the DPA) would hold users' credentials or OAuth tokens, or would receive data above Public. Data the agent sends counts: search terms and questions from a Confidential session are Confidential. A privacy page or terms with no named entity are not enough.",
+      "clears_when": "The operator is the system vendor or a named, contracted legal entity (terms, privacy policy, DPA), the server is self-hosted, or it receives only Public data and holds no credentials.",
       "condition_if_unknown": "Identify the operator and obtain terms, privacy policy and a DPA before any sensitive data flows."
     },
     {
@@ -133,7 +133,7 @@
       "id": "GATE-K",
       "area": "KNV",
       "title": "Unpatched high/critical vulnerability",
-      "trips_when": "A High or Critical advisory affects the version you would deploy and no fixed version exists (or the vulnerability is known to be actively exploited and unpatched).",
+      "trips_when": "A High or Critical vulnerability affects the version you would deploy and no fixed version exists, or the maintainer won't fix it, or it is known to be exploited and unpatched. A public write-up with no CVE or GHSA counts: the assessor rates its severity with CVSS reasoning, cites the write-up and says the severity is their own.",
       "clears_when": "No High/Critical advisory affects the deployable version, or a fixed version exists and will be pinned.",
       "condition_if_unknown": "Check OSV/GHSA/NVD for the exact package and version before go-live.",
       "clears_when_remote": "No High/Critical advisory affects the hosted service, or the operator confirms the fix is deployed.",
@@ -181,7 +181,7 @@
       "title": "Authentication model",
       "weight": 6,
       "key": true,
-      "strong": "Per-user delegated authorisation: OAuth 2.1 with PKCE per the MCP authorization spec, or enterprise-managed authorisation through your identity provider. Actions are attributable to the individual user.",
+      "strong": "Per-user delegated authorisation: OAuth 2.1 with PKCE per the MCP authorization spec, or enterprise-managed authorisation through your identity provider. Actions are attributable to the individual user. If the server needs no credentials and reaches no non-public organisational data, AUT-1 and AUT-2 are n/a (set server.credentials to 'none').",
       "partial": "Per-user API tokens or personal access tokens supplied by each user.",
       "weak": "One shared service account or static key used by everyone, or no authentication.",
       "condition": "Use per-user OAuth/SSO where offered; if only a shared credential is possible, create a dedicated least-privilege service account, store it in a secrets manager and rotate it at least every 90 days.",
@@ -205,7 +205,7 @@
       "area": "AUT",
       "title": "Credential handling",
       "weight": 4,
-      "strong": "Short-lived, audience-bound tokens; no token passthrough; credentials kept in an OS keychain or secrets manager; tokens never logged.",
+      "strong": "Short-lived, audience-bound tokens; no token passthrough; credentials kept in an OS keychain or secrets manager; tokens never logged. A server that needs no credentials is strong (set server.credentials to 'none').",
       "partial": "Long-lived token held in an environment variable or config file, with documented rotation.",
       "weak": "Plaintext secrets in shared config files or repositories, tokens written to logs, or long-lived tokens with no rotation.",
       "condition": "Keep credentials out of plaintext config (use the client's secret storage or a secrets manager) and set a rotation date.",
@@ -229,9 +229,9 @@
       "area": "TOL",
       "title": "Tool definition quality",
       "weight": 5,
-      "strong": "Every tool has a clear, accurate description and a title; readOnlyHint/destructiveHint annotations are present and consistent with behaviour; input schemas are constrained (types, enums, limits).",
+      "strong": "Every tool has a clear, accurate description and a title; readOnlyHint is set and accurate on every tool (destructiveHint defaults to true when readOnlyHint is false, so it need not be repeated, but must not be set to false on a tool that deletes or overwrites); input schemas are constrained (types, enums, limits).",
       "partial": "Missing annotations or loosely typed parameters.",
-      "weak": "Misleading descriptions, annotations that contradict behaviour, or free-form 'command', 'code', 'query' or 'url' parameters.",
+      "weak": "Misleading descriptions, annotations that contradict behaviour, or free-form parameters that execute: a command, code or a query language that runs (SQL, shell), or any URL to fetch. A search string is not one.",
       "condition": "Treat all tools as write-capable unless proven otherwise and require approval for any tool without a read-only annotation.",
       "vendor_question": "Will you add title and readOnlyHint/destructiveHint annotations to every tool?"
     },
@@ -251,8 +251,8 @@
       "area": "EXP",
       "title": "Untrusted content handling",
       "weight": 5,
-      "strong": "Returns only content created inside your organisation, or third-party content is filtered, labelled or restricted (e.g. GitHub MCP lockdown mode).",
-      "partial": "Returns outsider-authored content (inbound email, public issues, tickets, shared docs) with limited mitigation.",
+      "strong": "Returns only content created inside your organisation, or third-party content is reliably filtered, labelled or restricted across every tool that returns it. A best-effort filter on some tools is partial (e.g. GitHub MCP lockdown mode covers issue and pull-request reads only).",
+      "partial": "Returns outsider-authored content (inbound email, public issues, tickets, shared docs) with limited mitigation. Content the server stores and replays later (a memory file) counts as outsider-authored when it can come from untrusted sources.",
       "weak": "Returns arbitrary untrusted content (e.g. fetches any URL or public content) with no mitigation.",
       "condition": "Restrict sources to trusted/internal content where possible and turn on any content filtering or lockdown feature.",
       "condition_remote": "Limit the server to trusted or internal content (repositories, spaces or projects you control) and use any content-filtering mode the operator offers, without relying on it as a security boundary.",
@@ -265,7 +265,7 @@
       "weight": 7,
       "strong": "At most one of: access to private data, exposure to untrusted content, ability to communicate externally, or configuration removes the extra legs.",
       "partial": "Two of the three legs are present.",
-      "weak": "All three legs are present in this one server and cannot be broken by configuration.",
+      "weak": "All three legs are present in this one server and cannot be broken by configuration. A server whose purpose is to read untrusted content and publish or send outward also counts as weak: the agent's own context is the private-data leg.",
       "condition": "Break the trifecta: disable send/publish/external-fetch tools or untrusted sources, require human approval for outbound actions, and do not combine this server with web-browsing or messaging tools in the same agent without a gateway that inspects tool traffic.",
       "vendor_question": "Can outbound actions (send, post, publish, fetch URL) be disabled independently of read access?"
     },
@@ -364,9 +364,9 @@
       "area": "CHG",
       "title": "Version pinning & release discipline",
       "weight": 3,
-      "strong": "Semantic versions with a changelog; you can pin an exact version or digest (remote: versioned endpoint or change notices).",
-      "partial": "Releases exist but changelog is thin, or a remote service changes with notice only.",
-      "weak": "Only 'latest', auto-updating, or silent changes.",
+      "strong": "Semantic versions with a changelog, and you can pin an exact version or digest. Remote: a versioned endpoint you can pin, or advance change notices before tools change.",
+      "partial": "Releases exist but the changelog is thin. Remote: public release notes exist, but the hosted deployment can't be matched to a release or pinned.",
+      "weak": "Only 'latest', auto-updating with no notes, or silent changes.",
       "condition": "Pin the approved version in every client config and treat upgrades as change requests.",
       "condition_remote": "Subscribe to the operator's changelog or release notes, and treat a change to the tool list (see CHG-2) as a change request.",
       "vendor_question": "How do you announce changes to tools, and can customers pin a version?"
@@ -378,7 +378,7 @@
       "weight": 3,
       "strong": "A baseline tool manifest was captured and fingerprinted, and the server announces tool changes (listChanged / changelog).",
       "partial": "Baseline captured, but no change notifications.",
-      "weak": "Tool definitions could not be captured, or have changed since approval without notice.",
+      "weak": "The tool list can't be listed or monitored (for example, it differs per caller with no way to capture it), or has changed since approval without notice. A capture that failed in this assessment is not weak by itself: GATE-E unknown already covers it.",
       "condition": "Keep the baseline fingerprint and re-check it on a schedule; any new write/delete/execute/send tool triggers re-review.",
       "vendor_question": "Will you notify customers before adding or changing tools?",
       "if_unknown": "Capture the tool definitions (tools/list) and store the fingerprint as the drift baseline."
@@ -399,7 +399,7 @@
       "area": "KNV",
       "title": "Server advisories",
       "weight": 5,
-      "strong": "No advisories affect the version to be deployed, and past advisories were fixed promptly.",
+      "strong": "No advisories affect the version to be deployed, past advisories were fixed promptly, and the project has had outside scrutiny (a security policy and a disclosure history). No advisories on an archived, very young or little-examined project is partial.",
       "partial": "Only low/medium advisories, or a High/Critical that is fixed in a newer version you will pin to.",
       "weak": "Open High/Critical advisory affecting the version, or repeated slow fixes.",
       "condition": "Deploy only the fixed version (or later) and subscribe to advisories for the package.",
@@ -473,6 +473,10 @@
     "self-hosted-remote": {
       "label": "Self-hosted remote server (your infrastructure)",
       "self_operated": true
+    },
+    "reference": {
+      "label": "Reference server from the MCP project (an example, not maintained as a product)",
+      "self_operated": true
     }
   },
   "event_triggers": [
@@ -483,5 +487,13 @@
     "A security incident or breach notice from the operator",
     "The use expands: new data classes, more users, write access, or a new AI client/agent",
     "An MCP specification or client update that changes authorisation behaviour"
-  ]
+  ],
+  "rules": {
+    "deployment_settings": "A condition with priority 'setup' is a documented vendor setting applied in the client or server config before go-live (read-only mode, toolsets, scopes, an exact version pin). It needs a source (the vendor's page). Setup items are listed in the record but don't hold a verdict at CONDITIONAL. Only conditions on criteria rated strong or partial, and extra conditions, can be setup; anything else is treated as required.",
+    "no_credentials": "server.credentials = 'none': the server needs no credentials and reaches no non-public organisational data. AUT-1 and AUT-2 are n/a and AUT-3 is strong.",
+    "server_data_tier": "request.server_data_tier with request.server_data_tier_basis: the highest tier of data the server can read or act on. Thresholds use the lower of this and request.data_tier. Review dates and the trifecta cap still use request.data_tier, and the record adds a condition to keep higher-tier content out of what is sent.",
+    "retired": "server.lifecycle 'archived' or 'deprecated' with server.official_alternative set: FAIL, use the alternative.",
+    "no_business_use": "request.business_use false with request.business_use_evidence: FAIL, no legitimate use for this request (test fixtures, demos).",
+    "code_reading_evidence": "A gate can trip on code reading alone when the record quotes the path from tool input to the dangerous sink (file:line for each step). No proof of concept is needed, and none should be run."
+  }
 }

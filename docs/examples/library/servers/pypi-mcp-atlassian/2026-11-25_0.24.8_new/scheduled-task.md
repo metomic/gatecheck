@@ -12,7 +12,7 @@ Version: 0.24.8
 Server type: Community / third-party local server
 Source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian)
 Previous verdict: CONDITIONAL (score 60/100, Confidential data) on 2026-11-25
-Produced by: Gatecheck v1.0.16, rubric v1.0.0, from local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit a9d6841. If a different Gatecheck version or install produces the new record, say so in it.
+Produced by: Gatecheck v1.1.0, rubric v1.1.0, from local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit c97a026. If a different Gatecheck version or install produces the new record, say so in it.
 Business owner: Head of Engineering (example)
 GRC owner: n/a
 Use case: Let Claude Code and Cursor read Jira issues and Confluence pages, create/update Jira issues and add comments
@@ -29,7 +29,7 @@ Required conditions at approval:
 ## Steps
 1. Check for new versions, maintainer/publisher changes, and new security advisories since the last assessment (scripts/collect_signals.py, or web search of the package/repository, OSV.dev and GitHub advisories).
 2. Capture the current tool definitions (scripts/snapshot_tools.py --url ... for remote servers, or ask the owner for a tools/list export) and compare them with the baseline below (scripts/diff_tools.py baseline.json current.json).
-3. Confirm each required condition is still in place.
+3. Confirm each required condition and deployment setting is still in place.
 4. Re-score with the GATECHECK rubric and produce an updated decision record.
 5. Report: unchanged / changed-but-acceptable / re-review needed, with reasons, to the owners above.
 6. If approved again, set the next reminder per the rubric's review cadence.

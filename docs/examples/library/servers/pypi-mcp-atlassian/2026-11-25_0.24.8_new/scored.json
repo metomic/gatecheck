@@ -245,17 +245,17 @@
     ]
   },
   "result": {
-    "tool": "gatecheck/1.0.16",
-    "gatecheck_version": "1.0.16",
-    "rubric_version": "1.0.0",
+    "tool": "gatecheck/1.1.0",
+    "gatecheck_version": "1.1.0",
+    "rubric_version": "1.1.0",
     "produced_from": {
       "install": "local-folder",
       "path": "~/gatecheck/plugin/skills/mcp-gatecheck",
-      "commit": "a9d684191ece2ad4a5045cfb0ba725a465f26d42",
+      "commit": "c97a0262f221032000467f27b73a2786af23e4c1",
       "modified": false,
-      "fingerprint": "sha256:1d585cc2d2c06843"
+      "fingerprint": "sha256:db09e82bdf1390cb"
     },
-    "scored_at": "2026-11-27T17:13:22+00:00",
+    "scored_at": "2026-11-30T10:05:57+00:00",
     "verdict": "CONDITIONAL",
     "verdict_reason": "conditions-required",
     "capped_because": [
@@ -273,11 +273,21 @@
       "conditional": 60,
       "base_review_months": 6
     },
+    "request_tier": {
+      "key": "confidential",
+      "label": "Confidential",
+      "pass": 80,
+      "conditional": 60,
+      "base_review_months": 6
+    },
     "archetype": {
       "key": "community-local",
       "label": "Community / third-party local server",
       "self_operated": true
     },
+    "fail_rules": [],
+    "setup_conditions": 0,
+    "approved_version": "",
     "gates": [
       {
         "id": "GATE-G",
@@ -294,7 +304,7 @@
         "title": "Unauthenticated access to non-public data or actions",
         "status": "clear",
         "evidence": "Requested deployment is local stdio. Note: HTTP transports default to binding 0.0.0.0 (src/mcp_atlassian/servers/main.py:70); a Critical auth bypass in HTTP transport (CVE-2026-77244) was fixed in 0.22.0.",
-        "trips_when": "A network-reachable server (remote, or a local server listening on 0.0.0.0/all interfaces) exposes non-public data or write actions without authentication.",
+        "trips_when": "A network-reachable server (remote, or a local server listening on 0.0.0.0/all interfaces) exposes the organisation's non-public data, or actions taken on the organisation's or a user's behalf, without authentication. A public-by-design service that holds none of your data and acts for no one (public documentation, a public dataset) does not trip it; anonymous write tools on it are rated under TOL-1, EXP-2 and HST-2.",
         "clears_when": "Remote servers require authentication (OAuth 2.1 or equivalent); local servers use stdio or bind to 127.0.0.1 only."
       },
       {
@@ -321,8 +331,8 @@
         "title": "Poisoned tool definitions",
         "status": "unknown",
         "evidence": "Static scan of shipped source found no injection markup or concealment phrases in 98 tool registrations, but the live tools/list was not captured.",
-        "trips_when": "Tool names, descriptions or schemas contain instructions aimed at the AI rather than documentation: e.g. read unrelated files or secrets, hide actions from the user, override or call other servers' tools, send data elsewhere, or hidden/invisible Unicode and encoded payloads.",
-        "clears_when": "The full tool manifest was captured and reviewed and contains only plain functional descriptions."
+        "trips_when": "Tool names, descriptions or schemas, or the server's instructions, contain instructions aimed at the AI rather than documentation: e.g. read unrelated files or secrets, hide actions from the user, override, avoid or call other servers' tools or sources ('never search the web'), send data elsewhere, or hidden/invisible Unicode and encoded payloads. Also trips when a tool definition sends the AI to fetch a resource (an llms.txt, a key, a 'skill') and that resource carries such instructions.",
+        "clears_when": "The full tool manifest was captured and reviewed and contains only plain functional descriptions. For a local server, reading the tool definitions in the shipped package also clears it when every name, description and schema is a literal in the code (nothing built at run time or fetched), quoted with file:line."
       },
       {
         "id": "GATE-C",
@@ -339,8 +349,8 @@
         "title": "Unaccountable operator handling sensitive data",
         "status": "clear",
         "evidence": "Self-operated (runs on each engineer's machine); no third-party operator in the data path.",
-        "trips_when": "A remote server run by a party with no identifiable legal entity, terms or privacy policy would receive Confidential/Restricted data or hold users' credentials or OAuth tokens.",
-        "clears_when": "The operator is the system vendor or an identifiable, contracted entity (terms, privacy policy, DPA), or the server is self-hosted."
+        "trips_when": "A remote server whose operator can't be named as a legal entity (a company or person you could contract with, from the terms, an imprint, a company register or the DPA) would hold users' credentials or OAuth tokens, or would receive data above Public. Data the agent sends counts: search terms and questions from a Confidential session are Confidential. A privacy page or terms with no named entity are not enough.",
+        "clears_when": "The operator is the system vendor or a named, contracted legal entity (terms, privacy policy, DPA), the server is self-hosted, or it receives only Public data and holds no credentials."
       },
       {
         "id": "GATE-EG",
@@ -357,7 +367,7 @@
         "title": "Unpatched high/critical vulnerability",
         "status": "clear",
         "evidence": "71 GitHub security advisories published in 2026 (5 Critical, 27 High, 33 Medium, 6 Low): 2 in February; 33 on 10 Jul, fixed in 0.22.0, incl. a CVSS 10.0 authentication bypass, path traversal/RCE and SSRF; 1 Critical (CVSS 10.0) in August, fixed in 0.23.1; 35 between 8 and 23 Nov, fixed in 0.24.1 to 0.24.8, incl. a Critical 9.6. OSV and PyPI list no vulnerabilities for 0.24.8.",
-        "trips_when": "A High or Critical advisory affects the version you would deploy and no fixed version exists (or the vulnerability is known to be actively exploited and unpatched).",
+        "trips_when": "A High or Critical vulnerability affects the version you would deploy and no fixed version exists, or the maintainer won't fix it, or it is known to be exploited and unpatched. A public write-up with no CVE or GHSA counts: the assessor rates its severity with CVSS reasoning, cites the write-up and says the severity is their own.",
         "clears_when": "No High/Critical advisory affects the deployable version, or a fixed version exists and will be pinned."
       }
     ],

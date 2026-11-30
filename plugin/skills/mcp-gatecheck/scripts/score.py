@@ -12,9 +12,12 @@ The verdict logic is deliberately simple and transparent so that two reviewers
 with the same evidence get the same answer:
 
   * any hard-fail gate tripped                         -> FAIL (blocked)
+  * archived/deprecated with an official alternative,
+    or no business use for the request                 -> FAIL (retired / no-use)
   * score below the 'conditional' threshold for tier   -> FAIL
   * score >= 'pass' threshold, no unknown gates, no
-    required conditions outstanding                     -> PASS
+    required conditions outstanding                     -> PASS (deployment settings, priority
+                                                           'setup', don't hold it back)
   * otherwise                                           -> CONDITIONAL
   * scope.status "out-of-scope" (not an MCP server, and
     nothing presents it as one), no gate tripped        -> NOT_ASSESSED (no verdict)
@@ -52,6 +55,8 @@ DISCLAIMER = ("Decision support only: this record reflects the evidence availabl
               "of assessment and is not a guarantee of security. The decision rests with your organisation.")
 VALID_RATINGS = {"strong", "partial", "weak", "unknown", "na"}
 VALID_GATE = {"clear", "tripped", "unknown"}
+VALID_PRIORITY = ("required", "setup", "recommended")  # also the display order
+TIER_ORDER = ("public", "internal", "confidential", "restricted")
 RISKY_CAPS = ("write", "destructive", "execute", "egress", "admin")
 
 
@@ -91,12 +96,14 @@ def make_template(rubric):
             "name": "", "version": "", "source_type": "npm|pypi|github|docker|remote|binary|other",
             "source": "", "publisher": "",
             "archetype": "|".join(rubric["archetypes"].keys()),
-            "transport": "stdio|streamable-http|sse", "official_alternative": ""
+            "transport": "stdio|streamable-http|sse", "official_alternative": "",
+            "lifecycle": "active|archived|deprecated", "credentials": "needed|none", "approved_version": ""
         },
         "request": {
             "requested_by": "", "business_owner": "", "use_case": "", "clients": [],
             "users": "", "systems": [], "data_tier": "public|internal|confidential|restricted",
-            "write_needed": False, "assumptions": []
+            "server_data_tier": "", "server_data_tier_basis": "",
+            "write_needed": False, "business_use": True, "business_use_evidence": "", "assumptions": []
         },
         "scope": {
             "status": "in-scope|out-of-scope", "presented_as_mcp": True,
@@ -113,12 +120,13 @@ def make_template(rubric):
             "flagged": [], "manifest_fingerprint": "", "capture_note": ""
         },
         "gates": {g["id"]: {"status": "clear|tripped|unknown", "evidence": ""} for g in rubric["gates"]},
-        "criteria": {c["id"]: {"rating": "strong|partial|weak|unknown|na", "evidence": "", "condition": ""}
+        "criteria": {c["id"]: {"rating": "strong|partial|weak|unknown|na", "evidence": "", "condition": "",
+                               "condition_priority": "", "condition_source": ""}
                      for c in rubric["criteria"]},
         "summary": {
             "headline": "", "plain_english": "", "strengths": [], "risks": [], "alternatives": []
         },
-        "extra_conditions": [{"text": "", "priority": "required|recommended"}],
+        "extra_conditions": [{"text": "", "priority": "required|setup|recommended", "source": ""}],
         "vendor_questions": [],
         "evidence_links": [{"label": "", "url": ""}]
     }
@@ -147,7 +155,20 @@ def score(findings, rubric):
     if tier_key not in rubric["tiers"]:
         warnings.append(f"Unknown data_tier '{tier_key}', assuming 'confidential'.")
         tier_key = "confidential"
-    tier = rubric["tiers"][tier_key]
+    tier = rubric["tiers"][tier_key]  # the request's tier: review dates and the trifecta cap
+    # Thresholds use the data the server itself can reach when that is lower and the assessor says why
+    # (a public-docs service in a Confidential request). What the agent sends it is handled by a condition.
+    thr_key = tier_key
+    sdt = str(request.get("server_data_tier") or "").lower().strip()
+    if sdt:
+        if sdt not in rubric["tiers"]:
+            warnings.append(f"Unknown server_data_tier '{sdt}', ignored.")
+        elif not str(request.get("server_data_tier_basis") or "").strip():
+            warnings.append("server_data_tier is ignored without server_data_tier_basis (why the server can't reach "
+                            "anything above that tier).")
+        elif TIER_ORDER.index(sdt) < TIER_ORDER.index(tier_key):
+            thr_key = sdt
+    thr = rubric["tiers"][thr_key]
     arch_key = str(server.get("archetype", "")).lower().strip()
     arch = rubric["archetypes"].get(arch_key)
     if arch is None:
@@ -186,6 +207,17 @@ def score(findings, rubric):
         else:
             return not_assessed(findings, rubric, scope, tier_key, tier, arch_key, arch, warnings)
 
+    # ---- server facts the v1.1.0 rules use
+    creds = str(server.get("credentials") or "needed").lower().strip()
+    if creds not in ("needed", "none"):
+        warnings.append(f"server.credentials '{creds}' is not 'needed' or 'none'; treated as needed.")
+        creds = "needed"
+    no_creds_rating = {"AUT-1": "na", "AUT-2": "na", "AUT-3": "strong"} if creds == "none" else {}
+    lifecycle = str(server.get("lifecycle") or "active").lower().strip()
+    if lifecycle not in ("active", "archived", "deprecated"):
+        warnings.append(f"server.lifecycle '{lifecycle}' is not active, archived or deprecated; treated as active.")
+        lifecycle = "active"
+
     # ---- criteria
     crit_results = []
     for c in rubric["criteria"]:
@@ -197,6 +229,12 @@ def score(findings, rubric):
         if c.get("na_for_local") and self_operated and rating != "na":
             # Operator assurance is about a third party; when you run it yourself it does not apply.
             rating = "na"
+        if c["id"] in no_creds_rating and rating != no_creds_rating[c["id"]]:
+            # No credentials and no non-public data: there is nothing to authenticate or scope.
+            if rating not in ("unknown",):
+                warnings.append(f"{c['id']}: rated {rating}, but server.credentials is 'none', so it is "
+                                f"{no_creds_rating[c['id']]}. If the server does hold credentials, fix server.credentials.")
+            rating = no_creds_rating[c["id"]]
         value = rubric["ratings"][rating]
         if not self_operated:
             # A hosted server has no package, lockfile or container of yours: use the wording for remote servers.
@@ -208,6 +246,7 @@ def score(findings, rubric):
             "evidence": raw.get("evidence", ""),
             "custom_condition": (raw.get("condition") or "").strip(),
             "custom_priority": (raw.get("condition_priority") or "").strip(),
+            "custom_source": str(raw.get("condition_source") or "").strip(),
         })
 
     applicable = [c for c in crit_results if c["value"] is not None]
@@ -216,7 +255,7 @@ def score(findings, rubric):
     # Thresholds are compared with the exact score. The whole number shown is rounded half up, but never across a
     # threshold, so it can't disagree with the verdict (59.5 shows as 59 against a line of 60; 35.9 shows as 36).
     exact = round(100.0 * earned / max_pts, 6)
-    total = shown_score(exact, (tier["conditional"], tier["pass"]))
+    total = shown_score(exact, (thr["conditional"], thr["pass"]))
     unknown_exact = round(100.0 * sum(c["weight"] for c in applicable if c["rating"] == "unknown") / max_pts, 6)
     unknown_pts = shown_score(unknown_exact, (30,))
 
@@ -249,26 +288,49 @@ def score(findings, rubric):
     conditions = []
     seen = set()
 
-    def add_cond(text, priority, source, custom=False):
+    def add_cond(text, priority, source, custom=False, setting_source=""):
         key = text.strip().lower()
         if not text or key in seen:
             return
         seen.add(key)
-        conditions.append({"text": text.strip(), "priority": priority, "source": source, "custom": custom})
+        cond = {"text": text.strip(), "priority": priority, "source": source, "custom": custom}
+        if priority == "setup":
+            cond["setting_source"] = setting_source
+        conditions.append(cond)
+
+    def check_prio(prio, where, setting_source, rating_ok=True):
+        """A valid priority. 'setup' (a documented vendor setting) needs a source and a criterion rated strong or
+        partial: a setting can't be what makes a weak or unverified criterion acceptable."""
+        if prio and prio not in VALID_PRIORITY:
+            warnings.append(f"{where}: priority '{prio}' is not required, setup or recommended; treated as required.")
+            return "required"
+        if prio == "setup" and not setting_source:
+            warnings.append(f"{where}: a 'setup' condition needs a source (the vendor's page for the setting); "
+                            "treated as required.")
+            return "required"
+        if prio == "setup" and not rating_ok:
+            warnings.append(f"{where}: 'setup' is only for criteria rated strong or partial; treated as required.")
+            return "required"
+        return prio
 
     for g in unknown_gates:
         add_cond(g["condition_if_unknown"], "required", g["id"])
+    forced_na = []
     for c in crit_results:
         if c["value"] is None and c["custom_condition"]:
+            if c["id"] in no_creds_rating:
+                # n/a because of server.credentials, not the assessor's rating: their condition (often a usage rule
+                # such as "public data only") still applies.
+                forced_na.append(c)
+                continue
             warnings.append(f"{c['id']}: rated na, so its condition is not used. Put it in extra_conditions if it "
                             "still applies.")
     for c in sorted(applicable, key=lambda x: -x["weight"]):
         custom = c["custom_condition"]
         prio_custom = c["custom_priority"].lower()
-        if prio_custom and prio_custom not in ("required", "recommended"):
-            warnings.append(f"{c['id']}: condition_priority '{prio_custom}' is not required or recommended; "
-                            "treated as required.")
+        if prio_custom and not custom:
             prio_custom = ""
+        prio_custom = check_prio(prio_custom, c["id"], c["custom_source"], c["rating"] in ("strong", "partial"))
         if c["rating"] == "weak":
             prio = "required" if (custom or c["weight"] >= 4 or c.get("key")) else "recommended"
             # An explicit priority on the assessor's own condition is honoured, except on a key criterion.
@@ -280,22 +342,31 @@ def score(findings, rubric):
             text = c.get("if_unknown") or f"Obtain evidence for {c['title'].lower()} ({c['id']}): {c['vendor_question']}"
             add_cond(custom or text, (prio_custom or prio) if custom else prio, c["id"], bool(custom))
         elif custom:
-            # The assessor rated this criterion assuming a specific control: it is a condition of approval.
-            add_cond(custom, prio_custom or "required", c["id"], True)
+            # The assessor rated this criterion assuming a specific control: it is a condition of approval,
+            # or a deployment setting when it is a documented vendor setting (priority 'setup' with a source).
+            add_cond(custom, prio_custom or "required", c["id"], True, c["custom_source"])
         elif c["rating"] == "partial":
             add_cond(c["condition"], "recommended", c["id"])
+    for c in forced_na:
+        prio = c["custom_priority"].lower()
+        prio = check_prio(prio, c["id"], c["custom_source"]) if prio else "required"
+        add_cond(c["custom_condition"], prio, c["id"], True, c["custom_source"])
     for extra in findings.get("extra_conditions") or []:
         if isinstance(extra, str):
             add_cond(extra, "required", "assessor", True)
         elif isinstance(extra, dict) and str(extra.get("text") or "").strip():
             # "priority" and "condition_priority" are both accepted (the criteria use condition_priority).
             prio = str(extra.get("priority") or extra.get("condition_priority") or "required").lower().strip()
-            if prio not in ("required", "recommended"):
-                warnings.append(f"extra_conditions: priority '{prio}' is not required or recommended; treated as required.")
-                prio = "required"
-            add_cond(extra.get("text", ""), prio, "assessor", True)
-    conditions.sort(key=lambda x: 0 if x["priority"] == "required" else 1)  # stable: keeps weight order within each group
+            src = str(extra.get("source") or extra.get("condition_source") or "").strip()
+            prio = check_prio(prio, "extra_conditions", src)
+            add_cond(extra.get("text", ""), prio, "assessor", True, src)
+    if thr_key != tier_key:
+        add_cond(f"Keep {tier['label']} content out of what the agent sends to this server (search terms, questions, "
+                 f"pasted text). It is scored against {thr['label']} thresholds because it can only reach "
+                 f"{thr['label']} data: {str(request.get('server_data_tier_basis')).strip()}", "recommended", "TIER")
+    conditions.sort(key=lambda x: VALID_PRIORITY.index(x["priority"]))  # stable: keeps weight order within groups
     required = [c for c in conditions if c["priority"] == "required"]
+    setup = [c for c in conditions if c["priority"] == "setup"]
     conditions_all = list(conditions)
 
     # ---- capability / risk flags
@@ -307,16 +378,36 @@ def score(findings, rubric):
     key_weak = [c for c in applicable if c.get("key") and c["rating"] == "weak"]
     exp2 = next((c for c in crit_results if c["id"] == "EXP-2"), None)
 
+    # ---- rules that fail a server whatever it scores (not gates: nothing is unsafe, it is the wrong thing to approve)
+    fail_rules = []
+    alt = str(server.get("official_alternative") or "").strip()
+    if lifecycle in ("archived", "deprecated"):
+        if alt:
+            fail_rules.append({"id": "RETIRED", "title": f"{lifecycle.capitalize()}, with an official alternative",
+                               "text": f"Use the official alternative instead: {alt}."})
+        else:
+            warnings.append(f"server.lifecycle is '{lifecycle}' but official_alternative is empty, so the RETIRED "
+                            "rule doesn't apply; GOV-2 and GOV-3 carry it.")
+    if request.get("business_use") is False:
+        ev = str(request.get("business_use_evidence") or "").strip()
+        if ev:
+            fail_rules.append({"id": "NO-USE", "title": "No business use for this request",
+                               "text": f"Don't connect it: {ev}"})
+        else:
+            warnings.append("request.business_use is false but business_use_evidence is empty; ignored.")
+
     # ---- verdict
     caps_reasons = []
     if tripped:
         verdict, reason = "FAIL", "blocked"
-    elif exact < tier["conditional"]:
+    elif fail_rules:
+        verdict, reason = "FAIL", ("retired" if fail_rules[0]["id"] == "RETIRED" else "no-use")
+    elif exact < thr["conditional"]:
         verdict = "FAIL"
         reason = "insufficient-evidence" if unknown_exact >= 30 else "below-threshold"
     else:
-        if exact < tier["pass"]:
-            caps_reasons.append(f"score {total} is below the PASS threshold of {tier['pass']} for {tier['label']} data")
+        if exact < thr["pass"]:
+            caps_reasons.append(f"score {total} is below the PASS threshold of {thr['pass']} for {thr['label']} data")
         if unknown_gates:
             caps_reasons.append("hard-fail gate(s) could not be checked: " + ", ".join(g["id"] for g in unknown_gates))
         if key_weak:
@@ -337,6 +428,13 @@ def score(findings, rubric):
         conditions += [c for c in conditions_all if c["source"] == "assessor"]
         after_gates = [c for c in conditions_all if c["custom"] and c["source"] != "assessor"]
         vendor_qs_blocked = True
+    elif verdict == "FAIL" and reason in ("retired", "no-use"):
+        # Fixing the server isn't the route: the action is to use the alternative, or not connect it.
+        conditions = [{"text": fr["text"], "priority": "required", "source": fr["id"], "custom": False}
+                      for fr in fail_rules]
+        conditions += [c for c in conditions_all if c["source"] == "assessor"]
+        after_gates = []
+        vendor_qs_blocked = True
     else:
         after_gates = []
         vendor_qs_blocked = False
@@ -349,6 +447,10 @@ def score(findings, rubric):
         if reason == "blocked":
             review_reasons.append("Not recommended for approval: re-assess when the requester resubmits with the "
                                   "blocking issues resolved.")
+        elif reason == "retired":
+            review_reasons.append("Not recommended for approval: assess the official alternative instead.")
+        elif reason == "no-use":
+            review_reasons.append("Not recommended for approval: re-assess only if a real business use is put forward.")
         else:
             review_reasons.append("Not recommended for approval: re-assess when the requester resubmits with new "
                                   "evidence or a safer configuration that raises the score.")
@@ -369,6 +471,8 @@ def score(findings, rubric):
             cap(6, "Write/delete/execute/send capability: at most 6 months between reviews.")
         if arch_key in ("community-local", "third-party-remote"):
             cap(6, "Not maintained by the system vendor: at most 6 months between reviews.")
+        if arch_key == "reference":
+            cap(6, "A reference server, not maintained as a product: at most 6 months between reviews.")
         if exp2 and exp2["rating"] in ("weak", "partial"):
             cap(6, "Prompt-injection exposure (two or more trifecta legs): at most 6 months between reviews.")
     next_review = add_months(a_date, months).isoformat() if months else None
@@ -394,8 +498,12 @@ def score(findings, rubric):
         "score": total,
         "score_exact": round(exact, 1),
         "unknown_share": unknown_pts,
-        "tier": {"key": tier_key, **tier},
+        "tier": {"key": thr_key, **thr},  # the thresholds used
+        "request_tier": {"key": tier_key, **tier},  # the request's tier (review dates, trifecta cap)
         "archetype": {"key": arch_key, **arch},
+        "fail_rules": fail_rules,
+        "setup_conditions": len(setup) if verdict != "FAIL" else 0,
+        "approved_version": str(server.get("approved_version") or "").strip(),
         "gates": [{k: g[k] for k in ("id", "area", "title", "status", "evidence", "trips_when", "clears_when")}
                   for g in gate_results],
         "tripped_gates": [g["id"] for g in tripped],
@@ -428,7 +536,9 @@ def not_assessed(findings, rubric, scope, tier_key, tier, arch_key, arch, warnin
         "score": None,
         "unknown_share": None,
         "tier": {"key": tier_key, **tier},
+        "request_tier": {"key": tier_key, **tier},
         "archetype": {"key": arch_key, **arch},
+        "fail_rules": [], "setup_conditions": 0, "approved_version": "",
         "gates": [], "tripped_gates": [], "unknown_gates": [], "areas": [], "criteria": [],
         "conditions": [], "vendor_questions": [], "risky_capabilities": [],
         "review": {"months": None, "next_review": None,
@@ -478,6 +588,8 @@ REASON_TEXT = {
     "insufficient-evidence": "Too much could not be verified; resubmit with the answers to the questions below.",
     "meets-threshold": "Meets the bar for this data classification with no outstanding required controls.",
     "conditions-required": "",  # the recommendation already says this
+    "retired": "The server is archived or deprecated, and an official alternative exists.",
+    "no-use": "There is no legitimate business use for this server in this request.",
     "out-of-scope": ("Gatecheck assesses MCP servers only. This record makes no statement about whether the software "
                      "is safe to use, and it is not an approval."),
 }
@@ -486,9 +598,40 @@ GATE_ICON = {"clear": "✔ Clear", "tripped": "✖ TRIPPED", "unknown": "? Not v
 
 
 def split_conditions(conds, max_recommended=6):
-    req = [c for c in conds if c["priority"] == "required"]
-    rec = [c for c in conds if c["priority"] != "required"]
+    req = [c for c in conds if c["priority"] in ("required", "setup")]
+    rec = [c for c in conds if c["priority"] not in ("required", "setup")]
     return req + rec[:max_recommended], rec[max_recommended:]
+
+
+SETUP_NOTE = ("Priority 'setup' is a documented vendor setting (read-only mode, toolsets, scopes, an exact version) "
+              "to apply in the configuration before go-live. It doesn't hold the verdict back.")
+
+
+def cond_heading(r):
+    if r["verdict"] != "FAIL":
+        return "Conditions of approval"
+    return "What to do instead" if r["verdict_reason"] in ("retired", "no-use") else "What would need to change"
+
+
+def verdict_text(r):
+    if r["verdict"] == "PASS" and r.get("setup_conditions"):
+        return "Recommendation: approve with the deployment settings below"
+    return VERDICT_TEXT[r["verdict"]]
+
+
+def tier_text(r):
+    """'Confidential', or 'Public (the server only reaches Public data; the request is Confidential)'."""
+    rt = r.get("request_tier") or r["tier"]
+    if rt["key"] == r["tier"]["key"]:
+        return r["tier"]["label"]
+    return f"{r['tier']['label']} (the server only reaches {r['tier']['label']} data; the request is {rt['label']})"
+
+
+def version_note(f, r):
+    av, v = r.get("approved_version") or "", str((f.get("server") or {}).get("version") or "")
+    if av and av != v:
+        return f"Version to deploy: {av} (the assessment examined {v}; {av} was released during it)."
+    return ""
 
 
 def unverified_text(r):
@@ -560,10 +703,14 @@ def render_md(f, r):
         return "\n".join(L) + "\n"
     L.append(f"# Gatecheck decision record: {md(title)}")
     L.append("")
-    L.append(f"**Verdict: {r['verdict']}** ({VERDICT_TEXT[r['verdict']]}). {REASON_TEXT.get(r['verdict_reason'], '')}".rstrip())
+    L.append(f"**Verdict: {r['verdict']}** ({verdict_text(r)}). {REASON_TEXT.get(r['verdict_reason'], '')}".rstrip())
     if r["verdict_reason"] == "blocked":
         L.append(f"Blocked by hard-fail gate(s): **{md(', '.join(r['tripped_gates']))}**. Scoring is not meaningful once a gate trips.")
-    L.append(f"Score **{r['score']}/100**. Data classification: **{md(r['tier']['label'])}**: PASS needs "
+    for fr in r.get("fail_rules") or []:
+        L.append(f"{'Also: ' if r['verdict_reason'] == 'blocked' else ''}**{md(fr['title'])}**. {md(fr['text'])}")
+    if version_note(f, r):
+        L.append(md(version_note(f, r)))
+    L.append(f"Score **{r['score']}/100**. Data classification: **{md(tier_text(r))}**: PASS needs "
              f"{r['tier']['pass']}+, CONDITIONAL needs {r['tier']['conditional']}+. "
              f"Unverified evidence: {md(unverified_text(r))}.")
     if r["capped_because"]:
@@ -599,13 +746,16 @@ def render_md(f, r):
     L.append("")
     if r["conditions"]:
         main, extra = split_conditions(r["conditions"])
-        L.append("## Conditions of approval" if r["verdict"] != "FAIL" else "## What would need to change")
+        L.append("## " + cond_heading(r))
         L.append("")
         L.append("| # | Priority | Condition | Ref | Owner | Due |")
         L.append("|---|---|---|---|---|---|")
         for i, c in enumerate(main, 1):
             L.append(f"| {i} | {cell(c['priority'])} | {cell(c['text'])} | {cell(c['source'])} | | |")
         L.append("")
+        if any(c["priority"] == "setup" for c in main):
+            L.append(SETUP_NOTE)
+            L.append("")
         if extra:
             L.append("Further hardening (optional):")
             L += [f"- {md(c['text'])} ({md(c['source'])})" for c in extra]
@@ -724,7 +874,7 @@ a{color:var(--brand)}table{background:#fff}h2{font-size:16px;margin:26px 0 8px;p
 .poor,.blocked{border-color:#f28b82;background:var(--fail-bg)}.unknown{background:#f1f3f4}
 table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
 th{background:var(--soft)}td:first-child,td.ref{white-space:nowrap}td.st-tripped{color:var(--fail);font-weight:700}td.st-unknown{color:var(--cond);font-weight:600}td.st-clear{color:var(--pass)}
-.req{color:var(--fail);font-weight:700}.rec{color:var(--muted)}ul{margin:6px 0 6px 20px;padding:0}
+.req{color:var(--fail);font-weight:700}.set{color:var(--brand);font-weight:700}.rec{color:var(--muted)}ul{margin:6px 0 6px 20px;padding:0}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:18px}.foot{margin-top:28px;font-size:11.5px;color:var(--muted);border-top:1px solid var(--line);padding-top:10px}
 code{font-size:12px;background:var(--soft);padding:1px 4px;border-radius:3px;word-break:break-all}
 @media print{main{padding:0}h2{break-after:avoid}.banner,.cards,.plain{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
@@ -786,11 +936,13 @@ def render_html(f, r):
     nxt = (f"Next re-inspection <b>{esc(r['review']['next_review'])}</b> ({r['review']['months']} months)"
            if r["review"]["next_review"] else "Re-assess on resubmission")
     capped = ("<div class='s'>Not a full PASS because: " + esc("; ".join(r["capped_because"])) + "</div>") if r["capped_because"] else ""
-    H.append(f"<div class='banner {v}'><div><div class='v'>{v}</div><div class='s'><b>{esc(VERDICT_TEXT[v])}.</b> "
-             f"{esc(REASON_TEXT.get(r['verdict_reason'], ''))}</div>{capped}<div class='s'>{nxt}</div></div>"
+    rules = "".join(f"<div class='s'><b>{esc(fr['title'])}.</b> {rich(fr['text'])}</div>" for fr in r.get("fail_rules") or [])
+    vnote = f"<div class='s'>{esc(version_note(f, r))}</div>" if version_note(f, r) else ""
+    H.append(f"<div class='banner {v}'><div><div class='v'>{v}</div><div class='s'><b>{esc(verdict_text(r))}.</b> "
+             f"{esc(REASON_TEXT.get(r['verdict_reason'], ''))}</div>{rules}{capped}{vnote}<div class='s'>{nxt}</div></div>"
              + (f"<div class='score'><b>BLOCKED</b><div class='s'>Hard-fail gate(s): {esc(', '.join(r['tripped_gates']))}</div>"
                 if r["verdict_reason"] == "blocked" else f"<div class='score'><b>{r['score']}</b>/100")
-             + f"<div class='s'>Data classification: {esc(r['tier']['label'])}</div>"
+             + f"<div class='s'>Data classification: {esc(tier_text(r))}</div>"
              f"<div class='s'>PASS needs {r['tier']['pass']}+</div><div class='s'>CONDITIONAL needs {r['tier']['conditional']}+</div>"
              f"<div class='s'>Unverified: {esc(unverified_text(r))}</div></div></div>")
     if sm.get("headline") or sm.get("plain_english"):
@@ -812,13 +964,15 @@ def render_html(f, r):
              "? not verified (a trailing ? means some evidence in that area is missing and was scored as zero)</p>")
     if r["conditions"]:
         main, extra = split_conditions(r["conditions"])
-        H.append("<h2>" + ("Conditions of approval" if v != "FAIL" else "What would need to change") + "</h2>")
+        H.append("<h2>" + esc(cond_heading(r)) + "</h2>")
         H.append("<table><tr><th>#</th><th>Priority</th><th>Condition</th><th>Ref</th><th>Owner</th><th>Due</th></tr>")
         for i, c in enumerate(main, 1):
-            cls = "req" if c["priority"] == "required" else "rec"
+            cls = {"required": "req", "setup": "set"}.get(c["priority"], "rec")
             H.append(f"<tr><td>{i}</td><td class='{cls}'>{esc(c['priority'])}</td><td>{rich(c['text'])}</td>"
                      f"<td class='ref'>{esc(c['source'])}</td><td></td><td></td></tr>")
         H.append("</table>")
+        if any(c["priority"] == "setup" for c in main):
+            H.append(f"<p class='meta'>{esc(SETUP_NOTE)}</p>")
         if extra:
             H.append("<p class='meta'><b>Further hardening (optional):</b></p><ul class='meta'>" +
                      "".join(f"<li>{rich(c['text'])} ({esc(c['source'])})</li>" for c in extra) + "</ul>")
@@ -941,6 +1095,7 @@ def main(argv=None):
             "tier": result["tier"]["key"], "tripped_gates": result["tripped_gates"],
             "unknown_gates": result["unknown_gates"], "capped_because": result["capped_because"],
             "required_conditions": sum(1 for c in result["conditions"] if c["priority"] == "required"),
+            "setup_conditions": result.get("setup_conditions", 0), "fail_rules": [x["id"] for x in result.get("fail_rules") or []],
             "next_review": result["review"]["next_review"], "warnings": result["warnings"],
             "produced_by": produced_by(result),
             "files": files,

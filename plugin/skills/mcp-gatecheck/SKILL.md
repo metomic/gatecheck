@@ -4,7 +4,7 @@ description: Security and GRC inspection of MCP (Model Context Protocol) servers
 license: Apache-2.0
 metadata:
   author: Metomic
-  version: 1.0.16
+  version: 1.1.0
   homepage: https://metomic.io/gatecheck
 ---
 
@@ -47,7 +47,7 @@ These protect the person you are helping, and they protect you.
 You need six facts. Extract what you can from the request first, then ask only for the gaps, in one go. Use a structured question tool if your environment has one.
 
 1. **Which server, exactly?** The repo, package and version, or the remote URL. The official one or a community one?
-2. **What will it touch?** The systems and the data classification: `public`, `internal`, `confidential` or `restricted` (map these to the organisation's own scheme; regulated personal, health, payment or secret data counts as restricted).
+2. **What will it touch?** The systems and the data classification: `public`, `internal`, `confidential` or `restricted` (map these to the organisation's own scheme; regulated personal, health, payment or secret data counts as restricted). This is `request.data_tier`: the most sensitive data in the agent's session.
 3. **Read only, or write too?** Does the use case need it to create, change, delete or send anything?
 4. **Who and where?** Which AI clients or agents, how many users, and whether it is local (on laptops) or remote (vendor-hosted or self-hosted).
 5. **Credentials:** per-user sign-in, or a shared key or service account?
@@ -64,6 +64,16 @@ Identify exactly what would run, and who runs it. Classify it as one of:
 - `community-local`: third-party or community code run locally
 - `third-party-remote`: **someone other than the system vendor** hosts it and therefore sees your data and tokens. This is the riskiest pattern.
 - `internal` or `self-hosted-remote`: your own build, or open source you host yourself
+- `reference`: a reference or example server published by the MCP project itself (for example `@modelcontextprotocol/server-*` and `modelcontextprotocol/servers-archived`). They are maintained as examples, not products, whichever system they connect to.
+
+Also record in `server`:
+- `credentials`: `none` if the server needs no credentials and reaches no non-public organisational data (a local scratchpad, a public-docs service). AUT-1 and AUT-2 are then n/a and AUT-3 strong. Otherwise `needed`.
+- `lifecycle`: `active`, `archived` or `deprecated`, plus `official_alternative` when one exists. An archived or deprecated server with an official alternative is FAIL (retired) whatever it scores: assess the alternative instead.
+- `approved_version`: when a newer version ships during the assessment (usually the fix for an advisory), the version to deploy. The record, register and scheduled task show it.
+
+In `request`:
+- `server_data_tier` and `server_data_tier_basis`: when the server itself can only reach less sensitive data than the session holds (public documentation, a public dataset), the highest tier it can reach and why. Thresholds then use that tier; the record adds a condition to keep higher-tier content out of what the agent sends.
+- `business_use: false` and `business_use_evidence`: when nothing in the request needs the server (a protocol test fixture, a demo). That is FAIL (no-use).
 
 **Always look for the official alternative.** Many "Slack/Jira/Gmail MCP" requests point at a community wrapper when the vendor publishes its own server. Check the vendor's documentation and the official MCP Registry. If an official option exists, the recommendation usually writes itself.
 
@@ -153,10 +163,10 @@ The output fingerprints every tool, which gives you the drift baseline. It also 
 
 Read `references/rubric.md`. It defines the nine gates and 23 criteria with what counts as strong, partial and weak. Work in this order:
 
-1. **Gates.** For each gate, set `clear`, `tripped` or `unknown`, with evidence. A tripped gate means FAIL, so check those facts carefully and quote the evidence.
-2. **Criteria.** Rate each one `strong`, `partial`, `weak`, `unknown` or `na`, with one line of evidence. Add a specific `condition` wherever you can name the exact control (e.g. "set `X-MCP-Readonly: true` and toolsets `repos,issues`"), rather than relying on the generic text. A condition you write is treated as **required** (the rating assumes it is in place), and any outstanding required condition keeps the verdict at CONDITIONAL. If it is advice rather than something the rating depends on, add `"condition_priority": "recommended"` next to it. That is honoured on every rating except `weak` on a key criterion (AUT-1, AUT-2, TOL-1), which is always required. A condition on an `na` criterion is not used: put it in `extra_conditions`. On a FAIL blocked by a gate, the conditions you wrote are listed as "also needed once the blocking issues are fixed".
+1. **Gates.** For each gate, set `clear`, `tripped` or `unknown`, with evidence. A tripped gate means FAIL, so check those facts carefully and quote the evidence. Code reading alone can trip a gate when you quote the path from tool input to the dangerous sink, with file:line for each step; don't run a proof of concept. A public write-up with no CVE counts for GATE-K: rate its severity yourself and say so. For a local server whose tool definitions are literals in the shipped code, quoting them clears GATE-E without a live capture.
+2. **Criteria.** Rate each one `strong`, `partial`, `weak`, `unknown` or `na`, with one line of evidence. Add a specific `condition` wherever you can name the exact control (e.g. "set `X-MCP-Readonly: true` and toolsets `repos,issues`"), rather than relying on the generic text. A condition you write is treated as **required** (the rating assumes it is in place), and any outstanding required condition keeps the verdict at CONDITIONAL. If it is advice rather than something the rating depends on, add `"condition_priority": "recommended"` next to it. If it is a **documented vendor setting** applied in the configuration (read-only mode, toolsets, scopes, an exact version pin), add `"condition_priority": "setup"` and `"condition_source": "<the vendor's page>"`: it is listed as a deployment setting and doesn't keep the verdict at CONDITIONAL. Setup is only honoured on criteria rated strong or partial, and needs the source; a control the organisation has to build (a gateway, a sandbox, a process) is required, not setup. That is honoured on every rating except `weak` on a key criterion (AUT-1, AUT-2, TOL-1), which is always required. A condition on an `na` criterion is not used: put it in `extra_conditions`. On a FAIL blocked by a gate, the conditions you wrote are listed as "also needed once the blocking issues are fixed".
 3. **Trifecta.** Decide whether this server combines access to private data, exposure to untrusted content and the ability to send data out, and write the decision, leg by leg, in EXP-2's evidence. Note too whether the requester's agent already has other tools that complete the trifecta. If so, add that as an extra condition.
-4. **Extra conditions** are a list of strings (required) or `{"text": ..., "priority": "required" | "recommended"}`. Use them for controls that belong to no single criterion, such as "block these hosts at egress".
+4. **Extra conditions** are a list of strings (required) or `{"text": ..., "priority": "required" | "setup" | "recommended", "source": ...}` (setup needs the source). Use them for controls that belong to no single criterion, such as "block these hosts at egress".
 
 Record anything you assumed rather than were told (data tier, write access, clients) in `request.assumptions`. For `assessment.evidence_level`, a remote server with a live tool list and no source is `desk+live-tools`.
 
