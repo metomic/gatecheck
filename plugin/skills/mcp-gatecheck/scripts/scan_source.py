@@ -54,7 +54,6 @@ SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".m
              "site-packages", ".next", ".turbo", "coverage", ".idea", ".vscode"}
 TEST_HINT = re.compile(r"(^|/)(tests?|__tests__|spec|specs|fixtures|examples?|docs?|demo|benchmarks?)(/|$)|\.(test|spec)\.[jt]sx?$|_test\.(py|go)$|test_[^/]*\.py$")
 MAX_FILE = 8_000_000  # bundled servers ship single multi-MB files (playwright: a 3.6 MB core bundle)
-CODE_EXT = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py", ".go", ".rb", ".rs", ".java", ".kt", ".php", ".cs")
 MAX_ARCHIVE_FILES = 20_000                 # entries extracted from one archive
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024      # total uncompressed bytes extracted from one archive
 DOWNGRADE = {"high": "medium", "medium": "low", "low": "info", "info": "info"}
