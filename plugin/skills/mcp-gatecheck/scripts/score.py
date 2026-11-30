@@ -58,6 +58,14 @@ VALID_GATE = {"clear", "tripped", "unknown"}
 VALID_PRIORITY = ("required", "setup", "recommended")  # also the display order
 TIER_ORDER = ("public", "internal", "confidential", "restricted")
 RISKY_CAPS = ("write", "destructive", "execute", "egress", "admin")
+# When a criterion may be n/a (rubric.json "na_allowed"). An assessor's na anywhere else is scored as unknown.
+NA_WHEN = {
+    "self-operated": "when you operate the server yourself (local, internal or self-hosted)",
+    "no-credentials": "when server.credentials is 'none' or 'ambient' (with a reason and GATE-A1 clear)",
+    "credentials-none": "when server.credentials is 'none' (with a reason and GATE-A1 clear)",
+    "hosted": "for a hosted server whose code can't be inspected",
+    "hosted-definitions-unseen": "for a hosted server whose tool definitions weren't captured (GATE-E unknown)",
+}
 # Supplied evidence (v1.2.0): what the assessor must confirm before a document the user shared can carry a rating.
 DOC_CHECKS = {
     "names_vendor": "it names the vendor's legal entity",
@@ -463,6 +471,11 @@ def score(findings, rubric):
         warnings.append(f"server.lifecycle '{lifecycle}' is not active, archived or deprecated; treated as active.")
         lifecycle = "active"
 
+    # n/a only where the rubric allows it (rubric.json na_allowed): an assessor's na anywhere else would drop the
+    # criterion, and any cap or condition it carries, out of the score, so it is treated as unknown instead.
+    na_ok = {"self-operated": self_operated, "no-credentials": creds in ("none", "ambient"),
+             "credentials-none": creds == "none", "hosted": not self_operated, "hosted-definitions-unseen": defs_unseen}
+
     # ---- criteria
     crit_results = []
     for c in rubric["criteria"]:
@@ -470,6 +483,12 @@ def score(findings, rubric):
         rating = str(raw.get("rating", "unknown")).lower().strip()
         if rating not in VALID_RATINGS:
             warnings.append(f"{c['id']}: invalid rating '{rating}', treated as unknown.")
+            rating = "unknown"
+        if rating == "na" and not na_ok.get(c.get("na_allowed"), False):
+            when = NA_WHEN.get(c.get("na_allowed"))
+            warnings.append(f"{c['id']}: rated na, but " + (f"it can be n/a only {when}" if when else
+                            "n/a isn't allowed on this criterion") + "; treated as unknown. Rate what the evidence "
+                            "shows: a risk that is absent is strong, not n/a.")
             rating = "unknown"
         if c.get("na_for_local") and self_operated and rating != "na":
             # Operator assurance is about a third party; when you run it yourself it does not apply.
@@ -480,10 +499,10 @@ def score(findings, rubric):
                 warnings.append(f"{c['id']}: rated {rating}, but server.credentials is '{creds}', so it is "
                                 f"{no_creds_rating[c['id']]}. If the server does hold credentials, fix server.credentials.")
             rating = no_creds_rating[c["id"]]
-        if c["id"] in not_inspectable and rating == "unknown":
+        if c["id"] in not_inspectable and rating in ("unknown", "na"):
             rating = "na"
             not_scored.append(c["id"])
-        if defs_unseen and c["id"] == "CHG-2" and rating == "unknown":
+        if defs_unseen and c["id"] == "CHG-2" and rating in ("unknown", "na"):
             rating = "na"
             not_scored.append(c["id"])
         if defs_unseen and c["id"] == "TOL-2" and rating == "strong":

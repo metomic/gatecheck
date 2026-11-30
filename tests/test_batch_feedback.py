@@ -93,10 +93,11 @@ class P8P9Conditions(unittest.TestCase):
         self.assertEqual(got["AUT-1"], "required")  # key criterion
 
     def test_condition_on_na_criterion_warns(self):
-        f = _findings({**WOLFRAM, "HST-1": "na"})
+        # HST-1 is n/a only when self-operated (a hosted server's na is scored as unknown since the n/a allow-list).
+        f = _findings({**WOLFRAM, "HST-1": "na"}, archetype="community-local")
         f["criteria"]["HST-1"]["condition"] = "stdio only"
         r, _, _ = _run(f)
-        self.assertTrue(any(w.startswith("HST-1: rated na") for w in r["warnings"]))
+        self.assertTrue(any(w.startswith("HST-1: rated na, so its condition is not used") for w in r["warnings"]))
 
     def test_blocked_fail_keeps_criterion_conditions_the_assessor_wrote(self):
         f = _load(LOOKALIKE)
