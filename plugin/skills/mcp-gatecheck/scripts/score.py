@@ -1190,6 +1190,14 @@ code{font-size:12px;background:var(--soft);padding:1px 4px;border-radius:3px;wor
 """
 
 
+# The CSP blocks scripts, remote loads and forms outright, as a second line of defence behind escaping.
+# Shared with the library page (library.py render_index_html), so both pages carry the same policy.
+HEAD_META = ("<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; "
+             "img-src data:; base-uri 'none'; form-action 'none'\">"
+             "<meta name='referrer' content='no-referrer'>"
+             "<meta name='viewport' content='width=device-width,initial-scale=1'>")
+
+
 def esc(x):
     return html.escape(str(x if x is not None else ""))
 
@@ -1214,12 +1222,7 @@ def render_html(f, r):
     ts = f.get("tools_summary", {})
     title = f"{s.get('name', 'MCP server')} {s.get('version', '')}".strip()
     v = r["verdict"]
-    # The CSP blocks scripts, remote loads and forms outright, as a second line of defence behind escaping.
-    H = [f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
-         "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; "
-         "img-src data:; base-uri 'none'; form-action 'none'\">"
-         "<meta name='referrer' content='no-referrer'>"
-         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+    H = [f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>" + HEAD_META +
          f"<title>Gatecheck: {esc(title)} - {v}</title><style>{CSS}</style></head><body><main>"
          f"<header class='brand'>{WORDMARK}<span class='product'>Gatecheck for MCP</span></header>"]
     if v == "NOT_ASSESSED":
@@ -1368,7 +1371,7 @@ def main(argv=None):
     ap.add_argument("findings", nargs="?", help="findings JSON written by the assessor")
     ap.add_argument("--out-dir", default="gatecheck-reports", help="flat output folder (used when --library is not given)")
     ap.add_argument("--library", help="report library root: writes into servers/<server-id>/<date>_<version>_<mode>/ "
-                                      "and updates runs.jsonl, server.json and index.md")
+                                      "and updates runs.jsonl, server.json, index.md and index.html")
     ap.add_argument("--rubric", default=DEFAULT_RUBRIC)
     ap.add_argument("--template", action="store_true", help="print a blank findings template and exit")
     ap.add_argument("--quiet", action="store_true")
@@ -1416,6 +1419,8 @@ def main(argv=None):
     if run:
         library.record_run(args.library, run[0], run[1], findings, result)
         files.update({"server_id": run[0], "run_dir": run[1], "index": os.path.join(args.library, library.INDEX)})
+    # The one link to give the user: html_url opens the report in a browser. Printed only, not stored in scored.json.
+    files.update(library.report_links(out_html, args.library if run else None))
 
     if not args.quiet:
         print(json.dumps({
