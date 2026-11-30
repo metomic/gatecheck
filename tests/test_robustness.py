@@ -929,5 +929,26 @@ class NearDuplicateConditions(unittest.TestCase):
         self.assertEqual(got, [("Pin 1.2", "recommended")])
 
 
+class ResourcesNotCompared(unittest.TestCase):
+    """C3: when only one manifest lists resources, the drift report said nothing about them."""
+
+    def test_note_without_severity_change(self):
+        tools = [{"name": "a", "fingerprint": "sha256:" + "0" * 64}]
+        base = {"tools": tools}
+        cur = {"tools": tools, "resources": [{"uri": "file:///x", "fingerprint": "sha256:1"}]}
+        with tempfile.TemporaryDirectory() as d:
+            for n, m in (("b", base), ("c", cur)):
+                with open(os.path.join(d, n + ".json"), "w") as fh:
+                    json.dump(m, fh)
+            code, out = run_main(diff, [os.path.join(d, "b.json"), os.path.join(d, "c.json"), "--out", os.path.join(d, "r.json")])
+            r = json.loads(out)
+            self.assertEqual((r["severity"], code), ("none", 0))
+            self.assertTrue(r["resources_note"].startswith("Resources were not compared: only the current manifest lists them"))
+            with open(os.path.join(d, "r.md"), encoding="utf-8") as fh:
+                self.assertIn("Resources were not compared", fh.read())
+            _, out = run_main(diff, [os.path.join(d, "c.json"), os.path.join(d, "c.json")])
+            self.assertIsNone(json.loads(out)["resources_note"])
+
+
 if __name__ == "__main__":
     unittest.main()

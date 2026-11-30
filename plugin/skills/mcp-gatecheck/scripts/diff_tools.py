@@ -182,7 +182,14 @@ def compare(base, cur):
                        f"and the current manifest by {('v' + cv) if cv else 'an unrecorded version'}. Fingerprints are "
                        "computed the same way across versions, but capability classes and poisoning flags can change "
                        "between releases: check whether a reported change comes from the server or from Gatecheck.")
+    resources_note = None
+    br_, cr_ = base.get("resources"), cur.get("resources")
+    if (br_ is None) != (cr_ is None) and (br_ or cr_):
+        which = "current manifest" if br_ is None else "baseline"
+        resources_note = (f"Resources were not compared: only the {which} lists them (the other was captured "
+                          "without resource listing, by an older Gatecheck or as a fingerprint-only baseline).")
     return {"baseline_gatecheck_version": bv, "current_gatecheck_version": cv, "method_note": method_note,
+            "resources_note": resources_note,
             "baseline_fingerprint": base.get("fingerprint"), "current_fingerprint": cur.get("fingerprint"),
             "baseline_version": (base.get("server") or {}).get("version"), "current_version": (cur.get("server") or {}).get("version"),
             "severity": level, "action": action, "changes": sorted(changes, key=lambda c: -ORDER[c["severity"]])}
@@ -197,6 +204,8 @@ def to_md(r):
          f"`{md_code(r['current_fingerprint'])}` (version {md_text(r['current_version'])})", ""]
     if r.get("method_note"):
         L += [f"_Note: {md_text(r['method_note'])}_", ""]
+    if r.get("resources_note"):
+        L += [f"_Note: {md_text(r['resources_note'])}_", ""]
     if r["changes"]:
         L += ["| Severity | Tool | Change | Detail |", "|---|---|---|---|"]
         for c in r["changes"]:
