@@ -798,9 +798,21 @@ def score(findings, rubric):
 
     open_q = None
     if reason not in ("blocked", "retired", "no-use") and (open_crit or unknown_gates):
+        # Reaching the line is not reaching PASS: a weak key criterion, the trifecta cap, an unknown gate or a
+        # required condition that answering the open criteria wouldn't remove still holds it at CONDITIONAL.
+        open_ids = {c["id"] for c in open_crit}
+        still_capped = (key_weak or unknown_gates or (exp2 and exp2["rating"] == "weak" and tier_key in ("confidential", "restricted"))
+                        or any(c["source"] not in open_ids for c in required))
         open_q = {"criteria": [c["id"] for c in open_crit], "gates": [g["id"] for g in unknown_gates],
                   "potential_score": shown_score(potential_exact, (thr["conditional"], thr["pass"])),
-                  "reaches_pass_line": potential_exact >= thr["pass"]}
+                  "reaches_pass_line": potential_exact >= thr["pass"] and not still_capped}
+    pass_gap = None
+    if verdict == "CONDITIONAL":
+        # How far a CONDITIONAL is from the PASS line, and what each criterion below strong would add at strong.
+        gains = sorted(((round(100.0 * c["weight"] * (1 - c["value"]) / max_pts, 1), i, c) for i, c in enumerate(applicable)
+                        if c["value"] < 1), key=lambda x: (-x[0], x[1]))
+        pass_gap = {"pass_line": thr["pass"], "points": math.ceil(max(0.0, thr["pass"] - exact) * 10) / 10,
+                    "criteria": [{"id": c["id"], "rating": c["rating"], "points": pts} for pts, _, c in gains]}
     checks = []
     for i, ac in enumerate(findings.get("assisted_checks") or []):
         if isinstance(ac, dict) and str(ac.get("check") or "").strip():
@@ -835,6 +847,7 @@ def score(findings, rubric):
         "relies_on_supplied": [d["id"] for d in used],
         "requester_supplied": [d["id"] for d in used if d["supplier_role"] == "requester"],
         "open_questions": open_q,
+        "pass_gap": pass_gap,
         "assisted_checks": checks,
         "gates": [{k: g[k] for k in ("id", "area", "title", "status", "evidence", "trips_when", "clears_when")}
                   for g in gate_results],
@@ -872,7 +885,7 @@ def not_assessed(findings, rubric, scope, tier_key, tier, arch_key, arch, warnin
         "archetype": {"key": arch_key, **arch},
         "fail_rules": [], "setup_conditions": 0, "approved_version": "", "auth_not_scored": None, "access_scope": None,
         "would_also_cap": [], "evidence_basis": {"hosted": False, "not_scored": []},
-        "supplied_evidence": [], "relies_on_supplied": [], "requester_supplied": [], "open_questions": None,
+        "supplied_evidence": [], "relies_on_supplied": [], "requester_supplied": [], "open_questions": None, "pass_gap": None,
         "assisted_checks": [],
         "gates": [], "tripped_gates": [], "unknown_gates": [], "areas": [], "criteria": [],
         "conditions": [], "vendor_questions": [], "risky_capabilities": [],
@@ -1068,6 +1081,20 @@ def open_text(r):
     return "Open questions: " + "; ".join(parts) + ". This is not the score."
 
 
+def gap_text(r):
+    """'Gap to PASS: 6.5 points below the PASS line of 80. At strong, each would add: EXP-2 +3.5, ...' or ''."""
+    g = r.get("pass_gap")
+    if not g:
+        return ""
+    if g["points"] > 0:
+        t = f"Gap to PASS: {g['points']:.1f} points below the PASS line of {g['pass_line']}."
+    else:
+        t = f"Gap to PASS: the score is at or above the PASS line of {g['pass_line']}; the reasons above hold it at CONDITIONAL."
+    if g["criteria"]:
+        t += " At strong, each would add: " + ", ".join(f"{c['id']} +{c['points']:.1f}" for c in g["criteria"]) + "."
+    return t
+
+
 DOC_HEAD = ("ID", "Document", "Issuer", "Dated", "Supplied by", "From", "Checks", "Used for")
 
 
@@ -1182,6 +1209,8 @@ def render_md(f, r):
         L.append(md(scope_text(r)))
     if open_text(r):
         L.append(md(open_text(r)))
+    if gap_text(r):
+        L.append(md(gap_text(r)))
     if supplied_text(r):
         L.append(md(supplied_text(r)))
     if r["review"]["next_review"]:
@@ -1625,7 +1654,7 @@ def render_html(f, r):
              f"<div class='s'>PASS needs {r['tier']['pass']}+</div><div class='s'>CONDITIONAL needs {r['tier']['conditional']}+</div>"
              f"<div class='s'>Unverified: {esc(unverified_text(r))}</div></div></div>")
     H.append(glance(f, r))
-    notes = [x for x in (would_cap_text(r), basis_text(r), auth_text(r), scope_text(r), open_text(r), supplied_text(r)) if x]
+    notes = [x for x in (would_cap_text(r), basis_text(r), auth_text(r), scope_text(r), open_text(r), gap_text(r), supplied_text(r)) if x]
     if notes:
         H.append("<div class='notes'>" + "".join(f"<p class='meta'>{esc(x)}</p>" for x in notes) + "</div>")
     if sm.get("headline") or sm.get("plain_english"):
