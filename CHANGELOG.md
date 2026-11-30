@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.1.0 (2026-11-30)
+**Rubric v1.1.0.** Scoring changes from the pilot (4 servers), the batch (20) and the GitHub calibration, all run on rubric v1.0.0. Re-scored with the new rules, 8 of the 25 internal records change verdict; the review document lists each one and why. Records made with rubric v1.0.0 keep it: `scored.json`, the register and every report say which rubric produced them.
+- **Deployment settings don't hold back a PASS.** A condition with priority `setup` is a documented vendor setting applied in the configuration before go-live (read-only mode, toolsets, scopes, an exact version pin). It needs a source (`condition_source`, or `source` in `extra_conditions`) and a criterion rated strong or partial; otherwise it is treated as required, with a warning. A PASS with setup items reads "approve with the deployment settings below". Previously the vendor's own least-privilege setup counted as a required condition, so no server could PASS on a first run (sequential-thinking scored 95 and was CONDITIONAL).
+- **No-credentials servers** (`server.credentials: "none"`): AUT-1 and AUT-2 are n/a and AUT-3 is strong. The batch rated this situation three different ways on 15 servers. An assessor's condition on AUT-1 or AUT-2 (often a usage rule) is kept.
+- **Two data tiers.** `request.server_data_tier` with `server_data_tier_basis`: when the server can only reach less sensitive data than the session holds (public documentation), the thresholds use that tier. Review dates and the trifecta cap still use the request's tier, and the record adds a condition to keep higher-tier content out of what the agent sends.
+- **Two FAIL rules (not gates):** `retired`, an archived or deprecated server with an official alternative (`server.lifecycle` plus `official_alternative`); and `no-use`, nothing in the request needs it (`request.business_use: false` plus `business_use_evidence`). The record says what to do instead. A tripped gate still takes precedence, and the rule is shown with it.
+- **`reference` archetype** for servers published by the MCP project as examples (`@modelcontextprotocol/server-*`): self-operated, at most 6 months between reviews.
+- **`server.approved_version`** for a fix that ships during the assessment: shown in the record, the register and the scheduled task.
+- **Rubric wording:**
+  - GATE-A1 is about the organisation's data or actions; a public-by-design service holding none of your data doesn't trip it.
+  - GATE-H trips when no legal entity can be named and the server holds credentials or receives data above Public; queries from a Confidential session count.
+  - GATE-E covers server instructions and resources the tools send the AI to fetch, and a local server's literal tool definitions in shipped code can clear it.
+  - GATE-K: a public write-up with no CVE counts (severity rated by the assessor), and won't-fix is unpatched.
+  - A gate can trip on code reading alone when the record quotes the path from tool input to the sink.
+  - TOL-2 follows the MCP default for `destructiveHint`, and a search string is not a free-form executing parameter.
+  - EXP-1 no longer cites GitHub lockdown mode as strong (it is best-effort on two tools); replayed stored content counts as outsider-authored.
+  - EXP-2: a server built to read untrusted content and publish outward is weak.
+  - CHG-1 separates pinnable remote endpoints from release notes that can't be matched to a deployment; CHG-2 isn't weak just because this assessment's capture failed.
+  - KNV-1 strong needs outside scrutiny; no advisories on an archived or very young project is partial.
+- **Register** gains `approved_version`, `request_data_tier` and `deployment_settings` columns (appended at the end). The scheduled task lists the deployment settings to re-check.
+- SKILL.md, GATECHECK.md, `references/rubric.md`, the README and the findings template are updated.
+- 22 new tests (`tests/test_rubric_v110.py`), 198 in total.
+
 ## 1.0.16 (2026-11-27)
 Fixes from two internal runs on v1.0.15: a batch of 20 full inspections (10 npm packages, 10 remote servers) and a calibration run against GitHub's official remote server. Scoring rules are unchanged (rubric v1.0.0), except that the exact score now decides the verdict.
 - **The exact score decides the verdict.** `score.py` rounded the score before comparing it with the thresholds, with Python's round-half-to-even: one server scored 59.5 and passed a line of 60 as CONDITIONAL. The exact score is now compared. The whole number shown is still rounded, but never up to a threshold the exact score is below (59.5 shows as 59 against a line of 60), so it never disagrees with the verdict. `scored.json` also has `score_exact`.

@@ -6,9 +6,12 @@
     "source_type": "npm|pypi|github|docker|remote|binary|other",
     "source": "",
     "publisher": "",
-    "archetype": "vendor-remote|vendor-local|community-local|third-party-remote|internal|self-hosted-remote",
+    "archetype": "vendor-remote|vendor-local|community-local|third-party-remote|internal|self-hosted-remote|reference",
     "transport": "stdio|streamable-http|sse",
-    "official_alternative": ""
+    "official_alternative": "",
+    "lifecycle": "active|archived|deprecated",
+    "credentials": "needed|none",
+    "approved_version": ""
   },
   "request": {
     "requested_by": "",
@@ -18,7 +21,11 @@
     "users": "",
     "systems": [],
     "data_tier": "public|internal|confidential|restricted",
+    "server_data_tier": "",
+    "server_data_tier_basis": "",
     "write_needed": false,
+    "business_use": true,
+    "business_use_evidence": "",
     "assumptions": []
   },
   "scope": {
@@ -92,117 +99,163 @@
     "GOV-1": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "GOV-2": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "GOV-3": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "AUT-1": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "AUT-2": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "AUT-3": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "TOL-1": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "TOL-2": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "TOL-3": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "EXP-1": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "EXP-2": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "COD-1": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "COD-2": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "COD-3": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "HST-1": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "HST-2": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "EGR-1": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "EGR-2": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "CHG-1": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "CHG-2": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "CHG-3": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "KNV-1": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     },
     "KNV-2": {
       "rating": "strong|partial|weak|unknown|na",
       "evidence": "",
-      "condition": ""
+      "condition": "",
+      "condition_priority": "",
+      "condition_source": ""
     }
   },
   "summary": {
@@ -215,7 +268,8 @@
   "extra_conditions": [
     {
       "text": "",
-      "priority": "required|recommended"
+      "priority": "required|setup|recommended",
+      "source": ""
     }
   ],
   "vendor_questions": [],

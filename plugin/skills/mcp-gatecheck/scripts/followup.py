@@ -37,7 +37,7 @@ REGISTER_FIELDS = ["server", "version", "source", "archetype", "data_tier", "ver
                    "required_conditions_open", "business_owner", "requested_by", "clients", "assessed_on",
                    "assessor", "next_review", "review_months", "tool_count", "risky_capabilities",
                    "manifest_fingerprint", "report", "notes", "server_id", "gatecheck_version", "rubric_version",
-                   "produced_from"]
+                   "produced_from", "approved_version", "request_data_tier", "deployment_settings"]
 
 
 def slugify(text):
@@ -135,7 +135,9 @@ def task_prompt(f, r, base, owner, lib=None, sid=None):
     conds = [c for c in r["conditions"] if c["priority"] == "required"]
     state = [
         f"Server: {s.get('name')}",
-        f"Version: {s.get('version')}",
+        f"Version: {s.get('version')}"
+        + (f" (approved version to deploy: {r['approved_version']})"
+           if r.get("approved_version") and r["approved_version"] != str(s.get("version") or "") else ""),
         f"Server type: {r['archetype']['label']}",
         f"Source: {s.get('source')}",
         f"Previous verdict: {r['verdict']} (score {r['score']}/100, {r['tier']['label']} data) on {f.get('assessment', {}).get('date')}",
@@ -150,6 +152,10 @@ def task_prompt(f, r, base, owner, lib=None, sid=None):
     if conds:
         state.append("Required conditions at approval:")
         state += [f"  - {c['text']}" for c in conds]
+    settings = [c for c in r["conditions"] if c["priority"] == "setup"]
+    if settings and r["verdict"] != "FAIL":
+        state.append("Deployment settings at approval:")
+        state += [f"  - {c['text']}" for c in settings]
     # One line per value: embedded line breaks become visible \n so a value cannot pose as a new field.
     state_text = "\n".join(x.replace("\r", "\\r").replace("\n", "\\n") if not x.startswith("  - ") else
                            "  - " + x[4:].replace("\r", "\\r").replace("\n", "\\n") for x in state)
@@ -170,7 +176,7 @@ def task_prompt(f, r, base, owner, lib=None, sid=None):
               "(scripts/collect_signals.py, or web search of the package/repository, OSV.dev and GitHub advisories).",
               "2. Capture the current tool definitions (scripts/snapshot_tools.py --url ... for remote servers, or ask the owner "
               "for a tools/list export) and compare them with the baseline below (scripts/diff_tools.py baseline.json current.json).",
-              "3. Confirm each required condition is still in place.",
+              "3. Confirm each required condition and deployment setting is still in place.",
               "4. Re-score with the GATECHECK rubric and produce an updated decision record.",
               "5. Report: unchanged / changed-but-acceptable / re-review needed, with reasons, to the owners above.",
               "6. If approved again, set the next reminder per the rubric's review cadence.",
@@ -237,6 +243,9 @@ def register_row(f, r, base, name, sid, report, next_review):
         "gatecheck_version": r.get("gatecheck_version") or str(r.get("tool") or "").partition("/")[2],
         "rubric_version": r.get("rubric_version") or "",
         "produced_from": provenance.describe(r["produced_from"]) if isinstance(r.get("produced_from"), dict) else "",
+        "approved_version": r.get("approved_version") or "",
+        "request_data_tier": (r.get("request_tier") or r["tier"])["key"],
+        "deployment_settings": r.get("setup_conditions") or 0,
     }
 
 
