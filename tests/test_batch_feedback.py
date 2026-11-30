@@ -81,15 +81,20 @@ class P8P9Conditions(unittest.TestCase):
         self.assertEqual(got["Block x.example at egress."], "required")
         self.assertFalse([w for w in r["warnings"] if "extra_conditions" in w])
 
-    def test_explicit_priority_on_weak_criterion_is_honoured_except_on_key_criteria(self):
-        f = _findings(WOLFRAM)
+    def test_explicit_priority_on_weak_criterion_is_honoured_except_where_the_rubric_requires_it(self):
+        # Since the priority floor: weight 4+ weak (EGR-2) stays required, as rubric.md says; weight 3 (GOV-3) can
+        # be recommended.
+        f = _findings({**WOLFRAM, "GOV-3": "weak"})
         f["criteria"]["EGR-2"]["condition"] = "Ask the vendor to stop logging queries."
         f["criteria"]["EGR-2"]["condition_priority"] = "recommended"
         f["criteria"]["AUT-1"]["condition"] = "Put the server behind the gateway's SSO."
         f["criteria"]["AUT-1"]["condition_priority"] = "recommended"
+        f["criteria"]["GOV-3"]["condition"] = "Ask for a SECURITY.md."
+        f["criteria"]["GOV-3"]["condition_priority"] = "recommended"
         r, _, _ = _run(f)
         got = {c["source"]: c["priority"] for c in r["conditions"]}
-        self.assertEqual(got["EGR-2"], "recommended")
+        self.assertEqual(got["GOV-3"], "recommended")
+        self.assertEqual(got["EGR-2"], "required")
         self.assertEqual(got["AUT-1"], "required")  # key criterion
 
     def test_condition_on_na_criterion_warns(self):

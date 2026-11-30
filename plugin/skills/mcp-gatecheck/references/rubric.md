@@ -22,7 +22,7 @@ Contents: [How a verdict is reached](#how-a-verdict-is-reached) · [Hard-fail ga
    - any gate `unknown` (it could not be checked)
    - a *key* least-privilege criterion (AUT-1, AUT-2, TOL-1) rated weak
    - the lethal trifecta (EXP-2 weak) with confidential or restricted data
-   - any *required* condition outstanding. A required condition comes from a criterion of weight 4 or more rated weak, a weight 5+ or key criterion rated unknown, or an unknown gate.
+   - any *required* condition outstanding. A required condition comes from a criterion of weight 4 or more rated weak, a weight 5+ or key criterion rated unknown, or an unknown gate. The assessor's `condition_priority` can't make these recommended.
 
    **Deployment settings don't cap.** A condition with priority `setup` is a documented vendor setting applied in the configuration before go-live: read-only mode, toolsets, scopes, an exact version pin. It needs a source (the vendor's page), and only conditions on criteria rated strong or partial, or extra conditions, can be setup. A PASS with setup items reads "approve with the deployment settings below". A setting that isn't documented by the vendor, or a control the organisation has to build (a gateway, a sandbox, a process), stays required.
 5. **FAIL whatever the score** (new in v1.1.0, not gates): **retired**, an archived or deprecated server when an official alternative exists (`server.lifecycle` plus `server.official_alternative`); and **no-use**, nothing in the request needs it, such as a protocol test fixture (`request.business_use: false` plus `business_use_evidence`). The record says what to use or do instead.

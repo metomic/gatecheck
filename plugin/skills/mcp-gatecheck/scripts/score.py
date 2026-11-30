@@ -627,14 +627,22 @@ def score(findings, rubric):
         if prio_custom and not custom:
             prio_custom = ""
         prio_custom = check_prio(prio_custom, c["id"], c["custom_source"], c["rating"] in ("strong", "partial"))
+        # The ratings that make a condition required (rubric.md: weight 4+ rated weak, weight 5+ or key rated
+        # unknown). The assessor's own priority is honoured anywhere else, but can't lower these.
+        floor = ((c["rating"] == "weak" and (c["weight"] >= 4 or c.get("key")))
+                 or (c["rating"] == "unknown" and (c["weight"] >= 5 or c.get("key"))))
+        if custom and floor and prio_custom and prio_custom != "required":
+            why = "a key criterion" if c.get("key") else f"a criterion of weight {c['weight']}"
+            warnings.append(f"{c['id']}: condition_priority '{prio_custom}' is ignored: {why} rated {c['rating']} "
+                            "makes its condition required.")
+            prio_custom = "required"
         if c["rating"] == "weak":
-            prio = "required" if (custom or c["weight"] >= 4 or c.get("key")) else "recommended"
-            # An explicit priority on the assessor's own condition is honoured, except on a key criterion.
-            if custom and prio_custom and not c.get("key"):
+            prio = "required" if (custom or floor) else "recommended"
+            if custom and prio_custom:
                 prio = prio_custom
             add_cond(custom or c["condition"], prio, c["id"], bool(custom))
         elif c["rating"] == "unknown":
-            prio = "required" if (c["weight"] >= 5 or c.get("key")) else "recommended"
+            prio = "required" if floor else "recommended"
             text = c.get("if_unknown") or f"Obtain evidence for {c['title'].lower()} ({c['id']}): {c['vendor_question']}"
             add_cond(custom or text, (prio_custom or prio) if custom else prio, c["id"], bool(custom))
         elif custom:
