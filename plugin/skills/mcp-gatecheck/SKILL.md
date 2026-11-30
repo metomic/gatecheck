@@ -4,7 +4,7 @@ description: Security and GRC inspection of MCP (Model Context Protocol) servers
 license: Apache-2.0
 metadata:
   author: Metomic
-  version: 1.2.0
+  version: 1.2.1
   homepage: https://metomic.io/gatecheck
 ---
 
@@ -70,7 +70,7 @@ Identify exactly what would run, and who runs it. Classify it as one of:
 - `reference`: a reference or example server published by the MCP project itself (for example `@modelcontextprotocol/server-*` and `modelcontextprotocol/servers-archived`). They are maintained as examples, not products, whichever system they connect to.
 
 Also record in `server`:
-- `credentials`: `none` if the server needs no credentials and reaches no non-public organisational data (a local scratchpad, a public-docs service). AUT-1 and AUT-2 are then n/a and AUT-3 strong. Otherwise `needed`.
+- `credentials`: `none` if the server needs no credentials and reaches no non-public organisational data (a local scratchpad, a public-docs service): AUT-1 and AUT-2 are then n/a and AUT-3 strong. `ambient` for a local server that takes no credentials but acts with the user's own file or network access (a filesystem or browser server): AUT-1 n/a and AUT-3 strong, and AUT-2 rates how far that access reaches. Otherwise `needed`.
 - `lifecycle`: `active`, `archived` or `deprecated`, plus `official_alternative` when one exists. An archived or deprecated server with an official alternative is FAIL (retired) whatever it scores: assess the alternative instead.
 - `approved_version`: when a newer version ships during the assessment (usually the fix for an advisory), the version to deploy. The record, register and scheduled task show it.
 
@@ -153,6 +153,11 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --from-json tools.json --o
 #   the manifest's captured_at is then the original capture's and loaded_at is today: copy its note into
 #   tools_summary.capture_note so the report says the tool list was re-used
 
+# No tool list and no sandbox, but the tool definitions are literals in the shipped code: transcribe them into
+# tools/list-shaped JSON and load them with --from-source. Good enough for GATE-E (quote the file:line), never a
+# drift baseline: the manifest gets no fingerprint and the report says the list came from code.
+python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --from-source literals.json --source-refs "dist/index.js:72-80" --out <run>/manifest.json
+
 # Local server: ONLY inside a disposable sandbox with no real credentials. It runs as the user's account and
 # can read their files. The script prints a warning and waits 3 seconds; --yes skips the wait (sandbox only).
 python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --stdio "npx -y <package>@<version>" --allow-exec --out <run>/manifest.json
@@ -160,7 +165,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/snapshot_tools.py --stdio "npx -y <package>@
 
 For GitHub's higher rate limit, `collect_signals.py` takes `--github-token-file <file>` or `--github-token -` (the user types it at a hidden prompt). It is optional.
 
-The output fingerprints every tool, which gives you the drift baseline. It also classifies each tool's capabilities (read, write, destructive, execute, egress, admin) and flags poisoning indicators. The classification is heuristic, so read the flagged tools and any write, delete, execute or send tools yourself. If you cannot run code, read the tool definitions directly and apply the checks in `references/rubric.md` under GATE-E and TOL.
+The output fingerprints every tool, which gives you the drift baseline. It also classifies each tool's capabilities (read, write, destructive, execute, egress, admin) and flags poisoning indicators. Remote and stdio captures also list the server's resources and resource templates (names and descriptions only; their contents are never read), with the same poisoning checks and their own fingerprint, because GATE-E covers what the tools point the AI to. The classification is heuristic, so read the flagged tools and any write, delete, execute or send tools yourself. If it is wrong (a scratchpad tool counted as write, a browser click left unclassified), correct the counts in `tools_summary.capabilities` and say why in `tools_summary.capability_note`: the review date uses your counts, and the record shows the note. If you cannot run code, read the tool definitions directly and apply the checks in `references/rubric.md` under GATE-E and TOL.
 
 ### Step 5: Assess gates first, then criteria
 
@@ -177,7 +182,7 @@ Read `references/rubric.md`. It defines the nine gates and 23 criteria with what
 
    Set a check `true` only when the document shows it, and quote the page or section in `note`. Then cite the document from the criterion it supports with `"evidence_refs": ["E1"]`. The scorer uses a document only when all four checks are true; otherwise the criterion is treated as unknown. Supplied documents can support criteria and GATE-H (who operates the service); they can't clear the technical gates. You can check relevance, never authenticity: the record says so, and shows who supplied each document, flagging the requester. Never copy a document's contents into the record or the library: title, issuer, date and a page reference are enough, because these documents are often under NDA. A written answer from the vendor is a document too (kind `vendor-answer`); an answer relayed by the requester with nothing from the vendor isn't.
 5. **Assisted checks.** For anything the scripts can't test but the user could, add an `assisted_checks` entry: the check, how to do it, and the criteria or gates it would settle. Typical ones: sign in with OAuth from the requested client (AUT-1, AUT-3); capture a local server's tool list inside a sandbox (GATE-E, CHG-2); download the SOC 2 or DPA from the vendor's trust portal (HST-1, HST-2); ask the vendor the open vendor questions in writing. `references/evidence-playbook.md` has the list.
-6. **Extra conditions** are a list of strings (required) or `{"text": ..., "priority": "required" | "setup" | "recommended", "source": ...}` (setup needs the source). Use them for controls that belong to no single criterion, such as "block these hosts at egress".
+6. **Extra conditions** are a list of strings (required) or `{"text": ..., "priority": "required" | "setup" | "recommended", "source": ...}` (setup needs the source). Use them for controls that belong to no single criterion, such as "block these hosts at egress". A required extra condition holds the verdict at CONDITIONAL like any other. Don't repeat conditions the scorer adds itself: an unknown gate's check, and, when `server_data_tier` lowers the thresholds, the required "keep higher-tier content out of what the agent sends".
 
 Record anything you assumed rather than were told (data tier, write access, clients) in `request.assumptions`. For `assessment.evidence_level`, a remote server with a live tool list and no source is `desk+live-tools`.
 
@@ -241,7 +246,7 @@ gatecheck-reports/
     <date>_<version>_<mode>/   findings, evidence (signals, scan, manifest), reports, reminders
 ```
 
-- The server id comes from where it is published (`npm-<package>`, `pypi-<package>`, `github-<owner>-<repo>`, and for remote servers `remote-<host>` plus the URL path, except a bare `/mcp` or `/sse`: `https://learn.microsoft.com/api/mcp` is `remote-learn-microsoft-com-api-mcp`), so every run of a server lands in the same folder. For a remote server, the version comes from `serverInfo` in the manifest, which you don't have yet at Step 3: capture once to a temporary file first if you want it in the folder name, and pass a short form (`remote-da6d0cc`, not a 40-character hash or a sentence) to `library.py start --version`; otherwise the run folder says `unversioned`. `server.version` in the findings is a version string only; explanations go in the evidence. Note that `serverInfo.version` can be the SDK's or a dependency's version: check it against the release you think you are assessing. Runs are never overwritten: a second run on the same day gets a `-2` suffix. `library.py list` also shows runs that were started but never scored.
+- The server id comes from where it is published (`npm-<package>`, `pypi-<package>`, `github-<owner>-<repo>`, and for remote servers `remote-<host>` plus the URL path, except a bare `/mcp` or `/sse`: `https://learn.microsoft.com/api/mcp` is `remote-learn-microsoft-com-api-mcp`), so every run of a server lands in the same folder. For a remote server, the version comes from `serverInfo` in the manifest, which you don't have yet at Step 3: capture once to a temporary file first if you want it in the folder name, and pass a short form (`remote-da6d0cc`, not a 40-character hash or a sentence) to `library.py start --version`; otherwise the run folder says `unversioned`. `server.version` in the findings is a version string only; explanations go in the evidence. Note that `serverInfo.version` can be the SDK's or a dependency's version: check it against the release you think you are assessing. For a remote server, use `serverInfo.version` unless it is clearly an SDK default or contradicts the MCP Registry entry for the same URL; then use the registry's version and give both in the evidence. Runs are never overwritten: a second run on the same day gets a `-2` suffix. `library.py list` also shows runs that were started but never scored.
 - **Before a new assessment,** check `index.md` or run `python3 ${CLAUDE_SKILL_DIR}/scripts/library.py list --library gatecheck-reports` for an earlier decision on the same server, and mention it.
 - To answer questions such as "which servers are due for review?" or "what have we failed?", read `runs.jsonl` rather than opening every report.
 - Reports can contain internal details (systems, users, conditions). If the library is shared, give it the same access controls as other risk records.

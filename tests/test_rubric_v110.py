@@ -129,7 +129,7 @@ class TwoDataTiers(unittest.TestCase):
         self.assertEqual((r["tier"]["key"], r["request_tier"]["key"]), ("public", "confidential"))
         self.assertIn("the server only reaches Public data; the request is Confidential", md)
         tier_cond = next(c for c in r["conditions"] if c["source"] == "TIER")
-        self.assertEqual(tier_cond["priority"], "recommended")
+        self.assertEqual(tier_cond["priority"], "required")  # recommended until v1.2.1
         self.assertIn("Keep Confidential content out of what the agent sends", tier_cond["text"])
         self.assertIn("Confidential data: baseline 6-month review.", r["review"]["reasons"])
 
@@ -232,7 +232,7 @@ class RubricWording(unittest.TestCase):
 
     def test_gate_wording(self):
         self.assertIn("legal entity", self.g["GATE-H"]["trips_when"])
-        self.assertIn("Data the agent sends counts", self.g["GATE-H"]["trips_when"])
+        self.assertIn("What the agent sends it counts", self.g["GATE-H"]["trips_when"])
         self.assertIn("organisation's non-public data", self.g["GATE-A1"]["trips_when"])
         self.assertIn("literal in the code", self.g["GATE-E"]["clears_when"])
         self.assertIn("won't fix", self.g["GATE-K"]["trips_when"])

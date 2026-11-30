@@ -1,5 +1,5 @@
 {
-  "rubric_version": "1.2.0",
+  "rubric_version": "1.2.1",
   "name": "GATECHECK rubric for MCP servers",
   "ratings": {
     "strong": 1.0,
@@ -117,8 +117,8 @@
       "id": "GATE-H",
       "area": "HST",
       "title": "Unaccountable operator handling sensitive data",
-      "trips_when": "A remote server whose operator can't be named as a legal entity (a company or person you could contract with, from the terms, an imprint, a company register or the DPA) would hold users' credentials or OAuth tokens, or would receive data above Public. Data the agent sends counts: search terms and questions from a Confidential session are Confidential. A privacy page or terms with no named entity are not enough.",
-      "clears_when": "The operator is the system vendor or a named, contracted legal entity (terms, privacy policy, DPA), the server is self-hosted, or it receives only Public data and holds no credentials.",
+      "trips_when": "A remote server whose operator can't be named as a legal entity (a company or person you could contract with, from the terms, an imprint, a company register or the DPA) would hold users' credentials or OAuth tokens, or would receive data above Public. What the agent sends it counts at the request's data tier, even when the server itself only reaches public data (server_data_tier): search terms and questions from a Confidential session are Confidential. A privacy page or terms with no named entity are not enough.",
+      "clears_when": "The operator is the system vendor or a named, contracted legal entity (terms, privacy policy, DPA), or the server is self-hosted. An anonymous operator clears only when the request itself is Public data and the server holds no credentials.",
       "condition_if_unknown": "Identify the operator and obtain terms, privacy policy and a DPA before any sensitive data flows."
     },
     {
@@ -181,7 +181,7 @@
       "title": "Authentication model",
       "weight": 6,
       "key": true,
-      "strong": "Per-user delegated authorisation: OAuth 2.1 with PKCE per the MCP authorization spec, or enterprise-managed authorisation through your identity provider. Actions are attributable to the individual user. If the server needs no credentials and reaches no non-public organisational data, AUT-1 and AUT-2 are n/a (set server.credentials to 'none').",
+      "strong": "Per-user delegated authorisation: OAuth 2.1 with PKCE per the MCP authorization spec, or enterprise-managed authorisation through your identity provider. Actions are attributable to the individual user. If the server needs no credentials and reaches no non-public organisational data, AUT-1 and AUT-2 are n/a (set server.credentials to 'none'). A local server that takes no credentials but acts with the user's own file or network access is 'ambient': AUT-1 is n/a and AUT-2 rates how far that access reaches.",
       "partial": "Per-user API tokens or personal access tokens supplied by each user.",
       "weak": "One shared service account or static key used by everyone, or no authentication.",
       "condition": "Use per-user OAuth/SSO where offered; if only a shared credential is possible, create a dedicated least-privilege service account, store it in a secrets manager and rotate it at least every 90 days.",
@@ -205,7 +205,7 @@
       "area": "AUT",
       "title": "Credential handling",
       "weight": 4,
-      "strong": "Short-lived, audience-bound tokens; no token passthrough; credentials kept in an OS keychain or secrets manager; tokens never logged. A server that needs no credentials is strong (set server.credentials to 'none').",
+      "strong": "Short-lived, audience-bound tokens; no token passthrough; credentials kept in an OS keychain or secrets manager; tokens never logged. A server that needs no credentials is strong (server.credentials 'none' or 'ambient').",
       "partial": "Long-lived token held in an environment variable or config file, with documented rotation.",
       "weak": "Plaintext secrets in shared config files or repositories, tokens written to logs, or long-lived tokens with no rotation.",
       "condition": "Keep credentials out of plaintext config (use the client's secret storage or a secrets manager) and set a rotation date.",
@@ -490,8 +490,8 @@
   ],
   "rules": {
     "deployment_settings": "A condition with priority 'setup' is a documented vendor setting applied in the client or server config before go-live (read-only mode, toolsets, scopes, an exact version pin). It needs a source (the vendor's page). Setup items are listed in the record but don't hold a verdict at CONDITIONAL. Only conditions on criteria rated strong or partial, and extra conditions, can be setup; anything else is treated as required.",
-    "no_credentials": "server.credentials = 'none': the server needs no credentials and reaches no non-public organisational data. AUT-1 and AUT-2 are n/a and AUT-3 is strong.",
-    "server_data_tier": "request.server_data_tier with request.server_data_tier_basis: the highest tier of data the server can read or act on. Thresholds use the lower of this and request.data_tier. Review dates and the trifecta cap still use request.data_tier, and the record adds a condition to keep higher-tier content out of what is sent.",
+    "no_credentials": "server.credentials = 'none': the server needs no credentials and reaches no non-public organisational data; AUT-1 and AUT-2 are n/a and AUT-3 is strong. 'ambient' (v1.2.1): a local server that takes no credentials but acts with the user's own file or network access; AUT-1 is n/a, AUT-3 is strong, and AUT-2 rates how far that access reaches (allowed directories, domains).",
+    "server_data_tier": "request.server_data_tier with request.server_data_tier_basis: the highest tier of data the server can read or act on. Thresholds use the lower of this and request.data_tier. Review dates, the trifecta cap and GATE-H keep the request's tier, and the record adds a required condition to keep higher-tier content out of what is sent, so such a server is at best CONDITIONAL (v1.2.1; it was recommended in v1.1.0 and v1.2.0).",
     "retired": "server.lifecycle 'archived' or 'deprecated' with server.official_alternative set: FAIL, use the alternative.",
     "no_business_use": "request.business_use false with request.business_use_evidence: FAIL, no legitimate use for this request (test fixtures, demos).",
     "code_reading_evidence": "A gate can trip on code reading alone when the record quotes the path from tool input to the dangerous sink (file:line for each step). No proof of concept is needed, and none should be run.",

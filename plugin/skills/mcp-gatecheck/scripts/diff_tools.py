@@ -39,16 +39,39 @@ SENSITIVE_PARAMS = {"command", "cmd", "script", "code", "sql", "shell", "express
 ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3}
 
 
+
+def changed_span(a, b, context=40, limit=300):
+    """The part of two descriptions that differs, with a little context: a change after character 200 used to
+    be invisible because both sides were cut at the same point."""
+    p = 0
+    while p < min(len(a), len(b)) and a[p] == b[p]:
+        p += 1
+    q = 0
+    while q < min(len(a), len(b)) - p and a[len(a) - 1 - q] == b[len(b) - 1 - q]:
+        q += 1
+    start = max(0, p - context)
+
+    def part(x):
+        end = min(len(x), len(x) - q + context)
+        seg = x[start:end]
+        if len(seg) > limit:
+            seg = seg[:limit] + "…"
+        return ("…" if start else "") + seg + ("…" if end < len(x) and not seg.endswith("…") else "")
+    return part(a), part(b)
+
 def load(path):
     with open(path, "r", encoding="utf-8") as fh:
         d = json.load(fh)
     if isinstance(d.get("tools"), dict):  # lite baseline
         return {"lite": True, "server": d.get("server", {}), "fingerprint": d.get("manifest_fingerprint"),
-                "gatecheck_version": d.get("gatecheck_version"),
+                "gatecheck_version": d.get("gatecheck_version"), "resources": None,
                 "tools": {k: {"name": k, "fingerprint": v} for k, v in d["tools"].items()}}
     tools = d.get("tools") or []
+    res = d.get("resources")
     return {"lite": False, "server": d.get("server", {}), "fingerprint": d.get("manifest_fingerprint"),
             "gatecheck_version": d.get("gatecheck_version"),
+            # None = this manifest predates resource capture (v1.2.1), so resources can't be compared
+            "resources": None if res is None else {(r.get("uri") or r.get("uriTemplate") or r.get("name")): r for r in res},
             "tools": {t["name"]: t for t in tools}}
 
 
@@ -95,7 +118,8 @@ def compare(base, cur):
         if esc:
             add("high", name, "capability-escalation", f"now looks {', '.join(sorted(esc))} (was {', '.join(sorted(bcaps))})")
         if (bt.get("description") or "") != (ct.get("description") or ""):
-            add("medium", name, "description", f"was: {(bt.get('description') or '')[:200]!r} -> now: {(ct.get('description') or '')[:200]!r}")
+            was, now = changed_span(bt.get("description") or "", ct.get("description") or "")
+            add("medium", name, "description", f"was: {was!r} -> now: {now!r}")
         bp = set((bt.get("inputSchema") or {}).get("properties", {}) or {})
         cp = set((ct.get("inputSchema") or {}).get("properties", {}) or {})
         added_p, removed_p = cp - bp, bp - cp
@@ -117,6 +141,25 @@ def compare(base, cur):
     for name in base["tools"]:
         if name not in cur["tools"]:
             add("low", name, "removed", "tool no longer offered")
+    if base.get("resources") is not None and cur.get("resources") is not None:
+        br, cr = base["resources"], cur["resources"]
+        for key, r in cr.items():
+            label = f"resource {key}"
+            if key not in br:
+                add("high" if high_flags(r) else "medium", label, "added", "new resource listed")
+                continue
+            if r.get("fingerprint") != br[key].get("fingerprint"):
+                new_flags = high_flags(r) - high_flags(br[key])
+                if new_flags:
+                    add("high", label, "poisoning-indicator", "; ".join(sorted(new_flags))[:400])
+                elif (br[key].get("description") or "") != (r.get("description") or ""):
+                    was, now = changed_span(br[key].get("description") or "", r.get("description") or "")
+                    add("medium", label, "description", f"was: {was!r} -> now: {now!r}")
+                else:
+                    add("low", label, "changed", "resource definition changed")
+        for key in br:
+            if key not in cr:
+                add("low", f"resource {key}", "removed", "resource no longer listed")
     worst = max((ORDER[c["severity"]] for c in changes), default=0)
     level = [k for k, v in ORDER.items() if v == worst][0]
     action = {
