@@ -93,8 +93,15 @@ def _post(url, data, timeout, headers=None, as_json=False):
         raise SignInError(f"{url} could not be reached: {type(e).__name__}")
 
 
+def _plain(text, limit=200):
+    """Text from the callback or the token endpoint, made safe to print: control characters removed, length capped."""
+    s = "".join(c if c.isprintable() else " " for c in str(text))
+    return s[:limit] + ("…" if len(s) > limit else "")
+
+
 class _Callback(http.server.BaseHTTPRequestHandler):
     result = None  # set per server: dict shared with the waiting thread
+    state = b""    # set per sign-in: the one-time state the callback must carry
 
     def log_message(self, *a):
         pass
@@ -106,6 +113,14 @@ class _Callback(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         q = urllib.parse.parse_qs(u.query)
+        got = (q.get("state") or [""])[0].encode("utf-8", "surrogatepass")
+        if not self.state or not secrets.compare_digest(got, self.state):
+            # Anything on this machine (or a page in the browser) can request the callback URL. A request without
+            # this sign-in's state is answered 400 and ignored: it neither ends the sign-in nor gets printed.
+            self.send_response(400)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.result.update({k: (v[0] if v else "") for k, v in q.items()
                             if k in ("code", "state", "error", "error_description", "iss")})
         self.result["received"] = True
@@ -189,6 +204,7 @@ def sign_in(mcp_url, prm, asm, *, safe, timeout=30.0, client_id=None, client_sec
                               "and, if the server requires one, --client-secret-file")
         verifier, challenge = pkce_pair()
         state = secrets.token_urlsafe(24)
+        srv.RequestHandlerClass.state = state.encode("ascii")
         params = {"response_type": "code", "client_id": client_id, "redirect_uri": redirect,
                   "code_challenge": challenge, "code_challenge_method": "S256", "state": state,
                   "resource": info["resource"]}
@@ -206,12 +222,12 @@ def sign_in(mcp_url, prm, asm, *, safe, timeout=30.0, client_id=None, client_sec
         while not result.get("received") and time.monotonic() < deadline:
             srv.handle_request()
         if not result.get("received"):
-            raise SignInError(f"no sign-in callback within {int(wait)} seconds")
+            raise SignInError(f"no sign-in callback with this sign-in's state within {int(wait)} seconds (requests "
+                              "without it are ignored)")
+        # (the handler accepted only a callback carrying this sign-in's state, so its text can now be shown)
         if result.get("error"):
-            raise SignInError(f"sign-in was refused: {result.get('error')}"
-                              + (f" ({result['error_description'][:200]})" if result.get("error_description") else ""))
-        if not secrets.compare_digest(result.get("state") or "", state):
-            raise SignInError("sign-in callback had the wrong state; ignored (possible forged request)")
+            raise SignInError(f"sign-in was refused: {_plain(result.get('error'), 100)}"
+                              + (f" ({_plain(result['error_description'])})" if result.get("error_description") else ""))
         if result.get("iss") and asm.get("issuer") and result["iss"] != asm["issuer"]:
             raise SignInError("sign-in callback came from an unexpected issuer; ignored")
         form = {"grant_type": "authorization_code", "code": result.get("code") or "", "redirect_uri": redirect,

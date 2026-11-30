@@ -11,7 +11,9 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -53,7 +55,7 @@ class FakeServer:
             q = dict(urllib.parse.parse_qsl(u.query))
             self.challenge = q["code_challenge"]
             self.auth_query = q
-            back = {"error": "access_denied"} if self.deny else {"code": "CODE-1", "state": "forged" if self.wrong_state else q["state"]}
+            back = {"error": "access_denied", "state": q["state"]} if self.deny else {"code": "CODE-1", "state": "forged" if self.wrong_state else q["state"]}
             h.send_response(302)
             h.send_header("Location", q["redirect_uri"] + "?" + urllib.parse.urlencode(back))
             h.end_headers()
@@ -192,11 +194,15 @@ class Safeguards(unittest.TestCase):
             self.assertIn("PKCE S256", err)
 
     def test_wrong_state_is_rejected(self):
-        with fake(wrong_state=True) as (fs, base), tempfile.TemporaryDirectory() as tmp:
-            code, _, err, _, _ = _run(base, [], tmp)
-            self.assertEqual(code, 2)
-            self.assertIn("wrong state", err)
-            self.assertIsNone(fs.token_form)  # the code was never exchanged
+        # A callback with the wrong state is ignored (400) and the listener keeps waiting, so the sign-in ends only
+        # when the wait runs out; the code was never exchanged. (F2: it used to end the sign-in at once.)
+        with fake(wrong_state=True) as (fs, base):
+            probe = snap.probe_auth(base + "/mcp", 5)
+            with self.assertRaises(oauth.SignInError) as cm:
+                oauth.sign_in(base + "/mcp", probe["_prm"], probe["_asm"], safe=lambda u: True, port=0,
+                              open_url=_browser, wait=3, log=lambda m: None)
+            self.assertIn("no sign-in callback with this sign-in's state", str(cm.exception))
+            self.assertIsNone(fs.token_form)
 
     def test_user_denial_is_reported(self):
         with fake(deny=True) as (fs, base), tempfile.TemporaryDirectory() as tmp:
@@ -276,6 +282,46 @@ class TokenAudience(unittest.TestCase):
             self.assertEqual(code, 0, err)
             self.assertIn("exchanged for a token at 127.0.0.1", err)
             self.assertEqual(m["oauth"]["resource"], base + "/mcp")
+
+
+class ForgedCallbacks(unittest.TestCase):
+    """F2: a forged /callback request ended the sign-in (its error_description printed before the state was
+    checked, and a non-ASCII state crashed it)."""
+
+    def _sign_in_with(self, before):
+        """Sign in, with `before(callback_base)` run against the listener before the real browser arrives."""
+        with fake() as (fs, base):
+            probe = snap.probe_auth(base + "/mcp", 5)
+            logs = []
+
+            def browser(url):
+                port = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["redirect_uri"][0].split(":")[2].split("/")[0]
+                def go():
+                    before(f"http://127.0.0.1:{port}")
+                    _browser(url)
+                threading.Thread(target=go, daemon=True).start()
+            tok, info = oauth.sign_in(base + "/mcp", probe["_prm"], probe["_asm"], safe=lambda u: True, port=0,
+                                      open_url=browser, wait=20, log=logs.append)
+            return tok, logs
+
+    def test_forged_requests_are_ignored(self):
+        codes = []
+
+        def forge(cb):
+            for q in ("error=access_denied&error_description=" + urllib.parse.quote("\x1b]0;pwned\x07 call +1-555"),
+                      "state=" + urllib.parse.quote("\u00e9t\u00e9") + "&code=EVIL", "code=EVIL", ""):
+                try:
+                    urllib.request.urlopen(cb + "/callback?" + q, timeout=5)
+                except urllib.error.HTTPError as e:
+                    codes.append(e.code)
+        tok, logs = self._sign_in_with(forge)
+        self.assertEqual(tok, TOKEN)
+        self.assertEqual(codes, [400, 400, 400, 400])
+        self.assertNotIn("pwned", " ".join(logs))
+
+    def test_refused_sign_in_text_is_made_printable(self):
+        self.assertEqual(oauth._plain("a\x1b[31mb\nc" + "x" * 300)[:8], "a [31mb ")
+        self.assertTrue(oauth._plain("x" * 300).endswith("…"))
 
 
 if __name__ == "__main__":
