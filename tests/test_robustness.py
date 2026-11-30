@@ -1054,5 +1054,31 @@ class SavedInstructionsAndResources(unittest.TestCase):
         self.assertEqual([r["fingerprint"] for r in again["resources"]], [r["fingerprint"] for r in m["resources"]])
 
 
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _doc(name):
+    with open(os.path.join(ROOT_DIR, name), encoding="utf-8") as fh:
+        return " ".join(fh.read().split())
+
+
+class DocumentedFacts(unittest.TestCase):
+    """E1-E3: PRIVACY.md, SECURITY.md and the evidence playbook must match what the code does."""
+
+    def test_privacy_lists_every_host_and_identifier(self):
+        with open(os.path.join(ROOT_DIR, "plugin", "skills", "mcp-gatecheck", "scripts", "collect_signals.py")) as fh:
+            src = fh.read()
+        hosts = set(re.findall(r'f?"https://([a-z0-9.-]+)/', src)) - {"github.com", "osv.dev"}  # (links in text)
+        privacy = _doc("PRIVACY.md")
+        for h in sorted(hosts):
+            self.assertIn(h, privacy)
+        for text in ("gatecheck-snapshot/<version> (+https://metomic.io/gatecheck)", "`gatecheck-oauth`",
+                     "gatecheck-signals/<version> (+https://metomic.io/gatecheck)", f'"{snap.oauth_signin.CLIENT_NAME}"',
+                     "`resources/list`", "`resources/templates/list`", "`prompts/list`", "`server/discover`",
+                     "http://127.0.0.1:<port>/callback", "revocation endpoint", "without `--oauth`"):
+            self.assertIn(text, privacy)
+        self.assertEqual(snap.CLIENT_INFO["name"], "gatecheck-snapshot")
+
+
 if __name__ == "__main__":
     unittest.main()
