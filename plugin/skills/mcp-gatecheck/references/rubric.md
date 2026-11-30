@@ -83,7 +83,7 @@ Key criteria (marked ★) cap the verdict at CONDITIONAL when weak. *N/A when se
 | TOL-2 Definition quality | 5 | Clear descriptions and titles; `readOnlyHint` set and accurate on every tool, and `destructiveHint` never `false` on a tool that deletes or overwrites; constrained schemas | Missing annotations or loose schemas | Misleading descriptions, contradictory annotations, free-form parameters that execute (a command, code, SQL or shell) or fetch any URL; a search string isn't one |
 | TOL-3 Destructive safeguards | 4 | Confirmation, dry-run, soft-delete or resource allow-lists, or no destructive tools | Relies on the client's per-call approval prompt | Irreversible/bulk actions with no safeguard |
 
-Annotations are **hints from the server**: the MCP specification says clients should not trust them from untrusted servers. Use them as evidence of care, not as proof of behaviour. A good bar: every tool has a `title` and an accurate `readOnlyHint`. The specification defaults `destructiveHint` to true when `readOnlyHint` is false, so it need not be repeated, but a tool that deletes or overwrites must not set it to false.
+Annotations are **hints from the server**: the MCP specification says clients must consider tool annotations untrusted unless they come from trusted servers. Use them as evidence of care, not as proof of behaviour. A good bar: every tool has a `title` and an accurate `readOnlyHint`. The specification defaults `destructiveHint` to true when `readOnlyHint` is false, so it need not be repeated, but a tool that deletes or overwrites must not set it to false.
 
 ### E: Exposure to untrusted content (12)
 | ID | Wt | Strong | Partial | Weak |
@@ -140,7 +140,7 @@ Outbound communication includes obvious channels (send email, post message, crea
 - **One server, one record.** If the same server will be used for two very different data tiers, assess the higher tier, or write two records. `server_data_tier` is for what the server can reach, not for a second use.
 - **Write access means changing something outside the server's own process.** A scratchpad held in memory isn't write; a memory file on disk is.
 - **A newer version during the assessment.** If a fixed version ships while you assess, set `server.approved_version`. The record, register and scheduled task show the version to deploy.
-- **Disagreement.** Two reviewers may differ by one notch on a criterion; that moves the score by at most 3 points. Gate decisions should not differ. If they do, the evidence is ambiguous: quote it and escalate.
+- **Disagreement.** Two reviewers may differ by one notch on a criterion; that moves the score by at most 3.5 points (EXP-2, weight 7, when every criterion is scored; a little more when some are n/a). Gate decisions should not differ. If they do, the evidence is ambiguous: quote it and escalate.
 
 ## Review cadence
 
@@ -156,11 +156,11 @@ Event triggers override the calendar: tool-definition drift, new major version, 
 
 ## Worked examples
 
-**Vendor-hosted, OAuth, read-mostly, internal data.** Gates clear; AUT strong; TOL-1 strong with toolsets restricted; EXP-1 partial (tickets from customers); EXP-2 partial (no send tools). Score ≈ 85 → **PASS** for internal data, 12-month review shortened to 6 by the trifecta legs.
+**Vendor-hosted, OAuth, read-mostly, internal data.** Gates clear; AUT strong; TOL-1 strong with toolsets restricted; EXP-1 partial (tickets from customers); EXP-2 partial (no send tools); as a hosted service, COD-1 and COD-2 partial (the operator's audit doesn't name the MCP service) and COD-3 and KNV-2 not scored; HST-2 and CHG-1 partial; everything else strong. Score ≈ 85 → **PASS** for internal data, 12-month review shortened to 6 by the trifecta legs.
 
-**Community stdio wrapper around a SaaS API, shared admin API key, single maintainer, write tools, confidential data.** AUT-1 weak ★, AUT-2 weak ★, GOV-2 partial, COD-1 partial, KNV unknown → score ≈ 45 → **FAIL (below-threshold)**. Recommend the vendor's official server.
+**Community stdio wrapper around a SaaS API, shared admin API key, single maintainer, write tools, confidential data.** AUT-1 weak ★ and AUT-2 weak ★ (one shared admin key); KNV-1 and KNV-2 unknown; EGR-1 and EGR-2 strong (it talks only to the vendor's API, no telemetry); HST-1 n/a (self-operated); every other criterion partial (a single identifiable maintainer, no provenance, write tools that can't be switched off but are limited, a key in a config file with documented rotation, client-side logs only). Score ≈ 44 → **FAIL (below-threshold)**, and the weak key criteria would hold it at CONDITIONAL even above the line. Recommend the vendor's official server.
 
-**Official local reference server, no credentials, scratch state only, confidential request.** `server.credentials: none` (AUT n/a/strong); the vendor's own settings (stdio, logging off, exact scoped version) are `setup` items with the README as their source. Score ≈ 95 → **PASS: approve with the deployment settings below**.
+**Official local reference server, no credentials, scratch state only, confidential request.** `server.credentials: none` with a `credentials_basis` (it takes no credentials and keeps only its own scratch state), so AUT-1, AUT-2 and AUT-3 are n/a and not scored; HST-1 n/a (self-operated); GOV-2 and KNV-1 partial (a reference server with little outside scrutiny); everything else strong. The vendor's own settings (stdio, logging off, exact scoped version) are `setup` items with the README as their source. Score ≈ 94 → **PASS: approve with the deployment settings below**.
 
 **Archived community server with an official replacement.** `server.lifecycle: archived`, `official_alternative` set → **FAIL (retired)**: "use the official server instead", whatever it scores.
 
