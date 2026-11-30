@@ -151,7 +151,10 @@
       "weak": "Anonymous or unlinkable publisher, package and repository do not match, or a brand-new account.",
       "condition": "Prefer the vendor's official server; otherwise record the maintainer's identity and accept only the exact package/commit reviewed.",
       "condition_remote": "Prefer the vendor's official hosted server; otherwise record the operator's legal identity and the exact endpoint URL that was reviewed.",
-      "vendor_question": "Who is the accountable maintainer or company for this server, and how can we verify that the published package was built from your repository?"
+      "vendor_question": "Who is the accountable maintainer or company for this server, and how can we verify that the published package was built from your repository?",
+      "vendor_question_remote": "Which legal entity operates this hosted service, and where is that stated (terms, imprint, DPA)?",
+      "condition_internal": "Record the team that owns and maintains this server's code, and deploy only the exact version or commit that was reviewed.",
+      "vendor_question_internal": "Which team owns and maintains this server, and which version or commit will be deployed?"
     },
     {
       "id": "GOV-2",
@@ -173,7 +176,8 @@
       "partial": "A contact route exists but no published policy.",
       "weak": "No way to report vulnerabilities.",
       "condition": "Subscribe to the repository's security advisories / release feed so a fix is not missed.",
-      "vendor_question": "How should vulnerabilities be reported, and how quickly do you commit to fix critical issues?"
+      "vendor_question": "How should vulnerabilities be reported, and how quickly do you commit to fix critical issues?",
+      "condition_remote": "Subscribe to the operator's security advisories or status page so a fix or incident is not missed."
     },
     {
       "id": "AUT-1",
@@ -282,6 +286,7 @@
       "weak": "Closed binary or obfuscated/minified package from a non-vendor, or package contents differ from the repository.",
       "condition": "Pin the exact reviewed version (and digest/hash where possible) and install only from the official registry.",
       "vendor_question": "Are releases built in CI from tagged source, and do you publish provenance or signatures?",
+      "vendor_question_remote": "How are changes to the hosted service built, reviewed and deployed, and does an audit (SOC 2 Type 2 or ISO 27001) cover that change management?",
       "if_unknown": "Confirm the installed artifact comes from the official registry/release channel and matches the reviewed source version.",
       "condition_remote": "Use only the endpoint URL the vendor documents, over HTTPS, and record it in the register.",
       "if_unknown_remote": "Confirm the endpoint is the one the operator documents (not a mirror or look-alike domain) and is served over HTTPS.",
@@ -297,6 +302,7 @@
       "weak": "Install scripts that fetch/execute code, or runtime download of code or instructions.",
       "condition": "Install with install scripts disabled, from the lockfile where the package ships one (e.g. npm ci --ignore-scripts, uv sync --frozen, pip install --require-hashes); never use auto-updating launch commands such as '@latest'.",
       "vendor_question": "Does installation run any scripts, and are all dependencies pinned with a lockfile?",
+      "vendor_question_remote": "How do you control the releases and dependencies of the hosted service (release process, dependency scanning, patching)?",
       "if_unknown": "Inspect the package's install scripts and lockfile before go-live.",
       "condition_remote": "Ask the operator how they control releases and dependencies of the hosted service (release process, dependency scanning).",
       "if_unknown_remote": "Ask the operator how releases and dependencies of the hosted service are controlled: its code and lockfile can't be inspected.",

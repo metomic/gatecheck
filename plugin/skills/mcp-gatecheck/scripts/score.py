@@ -520,7 +520,12 @@ def score(findings, rubric):
         if not self_operated:
             # A hosted server has no package, lockfile or container of yours: use the wording for remote servers.
             c = {**c, "condition": c.get("condition_remote", c.get("condition")),
-                 "if_unknown": c.get("if_unknown_remote", c.get("if_unknown"))}
+                 "if_unknown": c.get("if_unknown_remote", c.get("if_unknown")),
+                 "vendor_question": c.get("vendor_question_remote", c.get("vendor_question"))}
+        elif arch_key in ("internal", "self-hosted-remote"):
+            # Your own deployment: there may be no outside vendor to prefer or to ask.
+            c = {**c, "condition": c.get("condition_internal", c.get("condition")),
+                 "vendor_question": c.get("vendor_question_internal", c.get("vendor_question"))}
         crit_results.append({
             **c, "rating": rating, "value": value,
             "earned": None if value is None else c["weight"] * value,
