@@ -92,16 +92,16 @@ class NoCredentials(unittest.TestCase):
     def test_none_makes_aut1_aut2_na_and_aut3_strong(self):
         ratings = dict(ALL_STRONG, **{"AUT-1": "weak", "AUT-2": "na", "AUT-3": "partial"})
         f = _findings(ratings)
-        f["server"]["credentials"] = "none"
+        f["server"].update({"credentials": "none", "credentials_basis": "public documentation only"})
         r, _, _ = _run(f)
         got = {c["id"]: c["rating"] for c in r["criteria"]}
-        self.assertEqual((got["AUT-1"], got["AUT-2"], got["AUT-3"]), ("na", "na", "strong"))
+        self.assertEqual((got["AUT-1"], got["AUT-2"], got["AUT-3"]), ("na", "na", "na"))  # AUT-3 strong until v1.2.1
         self.assertEqual(r["verdict"], "PASS")  # no key-criterion cap from AUT-1
         self.assertTrue(any("AUT-1: rated weak" in w for w in r["warnings"]))
 
     def test_the_assessors_condition_on_a_forced_na_criterion_is_kept(self):
         f = _findings(dict(ALL_STRONG, **{"AUT-1": "weak"}))
-        f["server"]["credentials"] = "none"
+        f["server"].update({"credentials": "none", "credentials_basis": "public dataset"})
         f["criteria"]["AUT-1"]["condition"] = "Public-data lookups only: no confidential text in queries."
         r, _, _ = _run(f)
         kept = [c for c in r["conditions"] if c["source"] == "AUT-1"]
@@ -129,7 +129,7 @@ class TwoDataTiers(unittest.TestCase):
         self.assertEqual((r["tier"]["key"], r["request_tier"]["key"]), ("public", "confidential"))
         self.assertIn("the server only reaches Public data; the request is Confidential", md)
         tier_cond = next(c for c in r["conditions"] if c["source"] == "TIER")
-        self.assertEqual(tier_cond["priority"], "recommended")
+        self.assertEqual(tier_cond["priority"], "required")  # recommended until v1.2.1
         self.assertIn("Keep Confidential content out of what the agent sends", tier_cond["text"])
         self.assertIn("Confidential data: baseline 6-month review.", r["review"]["reasons"])
 
@@ -232,7 +232,7 @@ class RubricWording(unittest.TestCase):
 
     def test_gate_wording(self):
         self.assertIn("legal entity", self.g["GATE-H"]["trips_when"])
-        self.assertIn("Data the agent sends counts", self.g["GATE-H"]["trips_when"])
+        self.assertIn("What the agent sends it counts", self.g["GATE-H"]["trips_when"])
         self.assertIn("organisation's non-public data", self.g["GATE-A1"]["trips_when"])
         self.assertIn("literal in the code", self.g["GATE-E"]["clears_when"])
         self.assertIn("won't fix", self.g["GATE-K"]["trips_when"])

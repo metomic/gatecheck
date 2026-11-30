@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.1 (2026-11-30)
+Fixes from a re-run of the 20-server batch on v1.2.0 (3 PASS, 4 CONDITIONAL, 13 FAIL, against 0, 10 and 10 on v1.0.15). **Rubric v1.2.1.**
+- **Servers scored on a lower data tier are CONDITIONAL at best.** When `server_data_tier` lowers the thresholds, the condition to keep higher-tier content out of what the agent sends is now required, not recommended. AWS Knowledge had passed at 70.2 on the Public line while nothing was known about what happens to queries sent from a Confidential session. Re-scoring the re-run's 20 records with all of v1.2.1, two verdicts change: AWS Knowledge PASS 70 to CONDITIONAL 69, and Wolfram CONDITIONAL 52 to FAIL 49 (just under the Public line of 50, after losing the AUT-3 points it hadn't earned).
+- **GATE-H no longer contradicts itself.** "Clears when" allowed an anonymous operator that "receives only Public data", while "trips when" said queries from a Confidential session count. Three assessors gave three answers on the same facts. Now queries count at the request's tier even when the server only reaches public data; an anonymous operator clears only when the request itself is Public and no credentials are held.
+- **Not taking credentials is neutral, not rewarded, and must be justified.** With `server.credentials: "none"`, AUT-1, AUT-2 and AUT-3 are all n/a (AUT-3 was rated strong, adding 1–3 points to every such server). The value needs `credentials_basis` and GATE-A1 clear; otherwise the AUT criteria are scored as rated, so a server that should authenticate can't use it to skip them. The record says "Authentication not scored", gives the reason, and notes that anyone who can reach the server can use it and its actions can't be tied to a user.
+- **`server.credentials: "ambient"`** for a local server that takes no credentials but acts with the user's own file or network access (filesystem, browser servers): AUT-1 and AUT-3 n/a, AUT-2 rated on how far that access reaches. Same reason and GATE-A1 rules.
+- **`snapshot_tools.py`:**
+  - Lists resources and resource templates (names and descriptions; contents are never read), with poisoning checks and a separate `resources_fingerprint`. Tool fingerprints and existing baselines are unchanged.
+  - `--from-source` with `--source-refs` for tool definitions transcribed from literals in shipped code: status `from-source`, evidence for GATE-E, never a drift baseline.
+  - Tools with a vendor prefix (`slack_get_channel_history`) and browser actions (navigate, click, fill, screenshot) are classified instead of left unclassified.
+- **`diff_tools.py`** shows the part of a description that changed instead of the first 200 characters (a change hotelscasa made after character 200 was invisible), and compares resources when both manifests have them.
+- **`collect_signals.py`:** a repository named in npm's deprecation message wins over the bugs URL (archived reference packages were resolved to the active monorepo), and the MCP Registry is also searched by the host's registrable name and reverse-DNS namespace (`com.wolfram`).
+- **Record and SKILL.md:** `tools_summary.capability_note` explains corrected capability counts (shown in the record; the review date uses them); guidance on remote `serverInfo` versions; required extra conditions cap the verdict, and the scorer's own conditions shouldn't be repeated.
+- 19 new tests (`tests/test_v121.py`), 243 in total.
+
 ## 1.2.0 (2026-11-30)
 **Rubric v1.2.0: evidence the organisation supplies.** Many scores were held down by evidence that exists but isn't public (a DPA, a SOC 2 report) or by checks the scripts can't make. The ratings themselves are unchanged.
 - **Intake asks what the organisation already holds:** whether it is already the vendor's customer, and which non-public documents it has. The request form has a new section for this.

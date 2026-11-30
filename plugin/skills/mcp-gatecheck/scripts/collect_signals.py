@@ -620,6 +620,33 @@ def _norm_url(u):
     return f"{(u.hostname or '').lower()}{u.path.rstrip('/')}"
 
 
+def repo_from_npm(n):
+    """The GitHub repository for an npm package. A deprecation message that names one wins: archived reference
+    packages point their bugs URL at the active monorepo but their deprecation text at the archive. Then the
+    version's repository, the package's repository, bugs and homepage."""
+    dep = [u.rstrip(".,;:") for u in re.findall(r"https?://github\.com/[^\s)\]'\"]+", str(n.get("deprecated") or ""))]
+    for cand in (*dep, n.get("version_repository"), n.get("repository"), n.get("bugs"), n.get("homepage")):
+        r = parse_repo(cand)
+        if r:
+            return r
+    return None
+
+
+GENERIC_HOST_LABELS = ("www", "mcp", "api", "com", "io", "net", "org", "ai", "dev", "global", "app")
+
+
+def host_terms(host):
+    """Registry search terms from a remote server's host: its first meaningful label, the registrable name
+    ("wolfram" in agenttools.wolfram.com) and the reverse-DNS namespace vendors use ("com.wolfram")."""
+    labels = [p for p in (host or "").lower().split(".") if p]
+    terms = [p for p in labels if p not in GENERIC_HOST_LABELS][:1]
+    if len(labels) >= 2:
+        if labels[-2] not in GENERIC_HOST_LABELS and labels[-2] not in terms:
+            terms.append(labels[-2])
+        terms.append(f"{labels[-1]}.{labels[-2]}")
+    return terms
+
+
 def registry_signals(terms, repo=None, package=None, remote_url=None):
     """Search the official MCP Registry with each term (the package's mcpName, the package, the repository, the
     owner, the remote host) and match on repository, package or remote URL. One row per server name: the
@@ -829,10 +856,7 @@ def main(argv=None):
         eco, pkgname = "npm", name
         version = sig["npm"].get("version_assessed") or version
         n = sig["npm"]
-        # Many packages leave "repository" empty: fall back to the bugs and homepage URLs and the deprecation text.
-        for cand in (n.get("version_repository"), n.get("repository"), n.get("bugs"), n.get("homepage"),
-                     *(re.findall(r"https?://github\.com/\S+", str(n.get("deprecated") or "")))):
-            repo = repo or parse_repo(cand)
+        repo = repo or repo_from_npm(n)
     if a.pypi:
         name = a.pypi
         if "==" in name:
@@ -856,7 +880,7 @@ def main(argv=None):
                                   "were checked). Archival, security policy, advisories and Scorecard were NOT checked: "
                                   "find the repository by hand and re-run with --github"}
     host = (urllib.parse.urlsplit(a.remote_url).hostname or "") if a.remote_url else ""
-    host_term = [p for p in host.split(".") if p not in ("www", "mcp", "api", "com", "io", "net", "org", "ai", "dev")][:1]
+    host_term = host_terms(host)
     terms = [a.registry_search, (sig.get("npm") or {}).get("mcp_name"), pkgname, pkgname.split("/")[-1] if pkgname else None,
              repo.split("/")[-1] if repo else None, repo.split("/")[0] if repo else None, *host_term]
     if any(terms):

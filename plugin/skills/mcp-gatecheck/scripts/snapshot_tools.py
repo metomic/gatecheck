@@ -634,17 +634,20 @@ VERBS = {
               "deploy", "rerun", "cancel", "resolve", "complete", "duplicate", "copy", "import", "configure",
               "install", "manage", "mutate", "store", "record", "log", "book", "order", "pay", "refund", "charge",
               "reserve", "purchase", "buy", "checkout",
-              "react", "vote", "follow", "unfollow", "link", "unlink", "tag", "untag", "convert_to"},
+              "react", "vote", "follow", "unfollow", "link", "unlink", "tag", "untag", "convert_to",
+              "click", "fill", "type", "press", "hover", "select", "drag", "drop_file", "evaluate_js"},
     "execute": {"exec", "execute", "run", "shell", "bash", "sh", "cmd", "command", "eval", "script", "terminal",
                 "powershell", "python", "javascript", "sql", "repl", "spawn", "evaluate"},
     "egress": {"send", "email", "mail", "forward", "reply", "notify", "share", "publish", "post", "tweet",
-               "webhook", "broadcast", "message", "sms", "dm", "chat", "http", "request", "call", "ping"},
+               "webhook", "broadcast", "message", "sms", "dm", "chat", "http", "request", "call", "ping",
+               "navigate", "goto", "visit", "open_url"},
     "read": {"get", "list", "search", "read", "fetch", "find", "query", "view", "describe", "show",
              "download", "lookup", "retrieve", "export", "count", "check", "inspect", "browse",
              "status", "info", "summarize", "summarise", "whoami", "me", "diff", "compare",
              "explain", "analyze", "analyse", "preview", "scan", "calculate", "compute", "convert", "format",
              "generate", "render", "translate", "validate", "parse", "echo", "sum", "multiply", "resolve_id",
-             "suggest", "recommend", "estimate", "test", "ask", "think", "plan", "watch", "poll", "await", "wait"},
+             "suggest", "recommend", "estimate", "test", "ask", "think", "plan", "watch", "poll", "await", "wait",
+             "screenshot", "snapshot"},
 }
 ALL_VERBS = set().union(*VERBS.values())
 # Verbs that are clearly actions wherever they appear in a name.
@@ -821,6 +824,8 @@ def classify(tool):
     primary = None
     if toks and toks[0] in ALL_VERBS:
         primary = toks[0]
+    elif len(toks) > 1 and toks[1] in ALL_VERBS:
+        primary = toks[1]  # a vendor prefix first: slack_get_channel_history, puppeteer_navigate
     elif toks and toks[-1] in ALL_VERBS:
         primary = toks[-1]
     if primary:
@@ -952,7 +957,37 @@ def analyse(tools, prompts):
                             "flags": [{"severity": s, "detail": d, "kind": "poisoning"} for s, d in poison]})
     names = sorted(f"{t['name']}:{t['fingerprint']}" for t in out_tools)
     manifest_fp = sha("\n".join(names))
+    analyse.max_sev = max_sev
     return out_tools, out_prompts, cap_counts, flagged, manifest_fp, max_sev
+
+
+RESOURCE_KEYS = ("uri", "uriTemplate", "name", "title", "description", "mimeType")
+
+
+def analyse_resources(resources, templates, flagged, max_sev):
+    """Resources and resource templates the server lists (their contents are never read). Their names and
+    descriptions are text the AI sees, so they get the same poisoning checks as tools. Fingerprinted separately,
+    so adding resource capture doesn't change any existing tool fingerprint or baseline."""
+    order = {"none": 0, "info": 1, "low": 2, "medium": 3, "high": 4, "not-checked": 0}
+    out = []
+    for kind, items in (("resource", resources), ("template", templates)):
+        for raw in items or []:
+            if not isinstance(raw, dict):
+                continue
+            r = {k: raw.get(k) for k in RESOURCE_KEYS if raw.get(k) is not None}
+            try:
+                poison = poison_checks({"name": r.get("name"), "description": r.get("description")})
+            except Exception as e:  # noqa: BLE001
+                poison = [("high", f"malformed resource definition could not be analysed ({type(e).__name__})")]
+            for s, d in poison:
+                if s in ("high", "medium"):
+                    flagged.append(f"{kind} {r.get('name') or r.get('uri') or r.get('uriTemplate')}: [{s}] {d}")
+                if order.get(s, 0) > order.get(max_sev, 0):
+                    max_sev = s
+            out.append({"kind": kind, **r, "fingerprint": sha(canonical(r)),
+                        "flags": [{"severity": s, "detail": d, "kind": "poisoning"} for s, d in poison]})
+    fp = sha("\n".join(sorted(f"{x['kind']}:{x.get('uri') or x.get('uriTemplate')}:{x['fingerprint']}" for x in out))) if out else None
+    return out, fp, max_sev
 
 
 ORIGIN_KEYS = ("captured_at", "method", "source", "gatecheck_version", "rubric_version", "produced_from")
@@ -1045,7 +1080,8 @@ def render_md(manifest):
          (f"Captured {oc.get('captured_at')} via {oc.get('method')} by Gatecheck v{oc.get('gatecheck_version') or 'unknown'}, "
           f"re-used {md_text(manifest.get('loaded_at') or '')} · " if oc else f"Captured {manifest['captured_at']} via {manifest['method']} · ") +
          f"{len(manifest['tools'])} tools · "
-         f"fingerprint `{manifest['manifest_fingerprint']}`", "",
+         + (f"from code literals at {md_text(manifest.get('source_refs'))} (not a drift baseline)"
+            if manifest.get("method") == "code-literals" else f"fingerprint `{manifest['manifest_fingerprint']}`"), "",
          "Capability classes are heuristic (from names, parameters and annotations). Verify any tool marked write, destructive, execute, egress or admin.", "",
          "| Tool | Capabilities | Annotations | Flags |", "|---|---|---|---|"]
     if not manifest["tools"]:
@@ -1058,6 +1094,13 @@ def render_md(manifest):
         ann = ", ".join(f"{k}={v}" for k, v in (t.get("annotations") or {}).items() if str(k).endswith("Hint"))
         fl = "; ".join(f"{f['severity']}: {f['detail']}" for f in t["flags"] if f["severity"] in ("high", "medium"))
         L.append(f"| `{md_text(t['name'])}` | {', '.join(t['capabilities'])} | {md_text(ann) or '-'} | {md_text(fl) or '-'} |")
+    if manifest.get("resources"):
+        L += ["", f"## Resources ({len(manifest['resources'])}, listed only; contents not read)", "",
+              f"Fingerprint `{manifest.get('resources_fingerprint')}`", "",
+              "| Kind | URI | Name | Flags |", "|---|---|---|---|"]
+        for r in manifest["resources"]:
+            fl = "; ".join(f"{f['severity']}: {f['detail']}" for f in r["flags"] if f["severity"] in ("high", "medium"))
+            L.append(f"| {r['kind']} | `{md_text(r.get('uri') or r.get('uriTemplate'))}` | {md_text(r.get('name'))} | {md_text(fl) or '-'} |")
     return "\n".join(L) + "\n"
 
 
@@ -1067,6 +1110,9 @@ def main(argv=None):
     src.add_argument("--url", help="remote Streamable HTTP MCP endpoint")
     src.add_argument("--stdio", help="command line that starts a LOCAL server (requires --allow-exec)")
     src.add_argument("--from-json", help="saved tools/list JSON")
+    src.add_argument("--from-source", help="tools/list-shaped JSON transcribed from tool definitions that are literals "
+                                          "in a local server's shipped code (no live capture); needs --source-refs")
+    ap.add_argument("--source-refs", help="with --from-source: where the literals are, e.g. 'dist/index.js:72-80'")
     ap.add_argument("--header", action="append", default=[],
                     help="extra HTTP header 'Name: value' (repeatable). Visible in shell history and the process "
                          "list, so put credentials in --header-file instead")
@@ -1084,8 +1130,21 @@ def main(argv=None):
     manifest = {"schema": "gatecheck/manifest@1", "captured_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
                 "source": args.url or args.stdio or args.from_json, "server": {}, "notes": [], **provenance.stamp()}
     tools, prompts, session, connected = [], [], None, False
+    resources, templates = [], []
+    if args.from_source and not (args.source_refs or "").strip():
+        print("error: --from-source needs --source-refs naming the file:line of the literal definitions", file=sys.stderr)
+        return 2
     try:
-        if args.from_json:
+        if args.from_source:
+            manifest["method"] = "code-literals"
+            tools, prompts, srv = load_tools_json(args.from_source)
+            manifest["source"] = provenance.mask_any_home(provenance.mask_home(args.from_source))
+            manifest["source_refs"] = args.source_refs.strip()
+            manifest["notes"].append(f"Tool definitions transcribed from literals in the shipped code "
+                                     f"({args.source_refs.strip()}), not captured from a running server. Good enough "
+                                     "to judge GATE-E when every name, description and schema is a literal; not a drift "
+                                     "baseline: capture a live tool list for that.")
+        elif args.from_json:
             manifest["method"] = "from-json"
             tools, prompts, srv = load_tools_json(args.from_json)
             manifest["server"] = srv
@@ -1139,6 +1198,13 @@ def main(argv=None):
             # Always present: null means the server sent none, which is different from "not captured".
             manifest["server"]["instructions"] = session.instructions or None
             tools = list_all(session, "tools/list", "tools")
+            if (session.capabilities or {}).get("resources") is not None:
+                for method, key in (("resources/list", "resources"), ("resources/templates/list", "resourceTemplates")):
+                    try:
+                        got = list_all(session, method, key)
+                        (resources if key == "resources" else templates).extend(got)
+                    except Exception as e:
+                        manifest["notes"].append(f"{method} failed: {e}")
             if (session.capabilities or {}).get("prompts") is not None:
                 try:
                     prompts = list_all(session, "prompts/list", "prompts")
@@ -1172,10 +1238,13 @@ def main(argv=None):
         if ins:
             manifest["notes"].append("server instructions flagged: " + "; ".join(d for _, d in ins))
     t, p, caps, flagged, fp, max_sev = analyse(tools, prompts)
+    res, res_fp, max_sev = analyse_resources(resources, templates, flagged, max_sev)
     # Say plainly when there is nothing to judge: zero tools is not "no poisoning found".
     handshake = connected
     err = manifest.get("error") or ""
-    if t:
+    if t and args.from_source:
+        status = "from-source"
+    elif t:
         status = "captured"
     elif re.search(r"\bHTTP (401|403)\b", err):
         status = "auth-required"
@@ -1201,10 +1270,14 @@ def main(argv=None):
                              "lines of its error output are in stderr_tail. Poisoning and drift cannot be checked.",
         }[status])
     manifest["status"] = status
-    manifest.update({"tools": t, "prompts": p, "manifest_fingerprint": fp if t else None,
+    # A transcription from code is evidence for GATE-E but not a drift baseline, so it carries no manifest
+    # fingerprint (library.usable_baseline needs one); the per-tool fingerprints are kept for comparison.
+    baseline_fp = fp if (t and status == "captured") else None
+    manifest.update({"tools": t, "prompts": p, "resources": res, "resources_fingerprint": res_fp,
+                     "manifest_fingerprint": baseline_fp,
                      "summary": {"captured": bool(t), "total": len(t), "capabilities": caps,
-                                 "flagged": flagged, "max_poisoning_severity": max_sev,
-                                 "manifest_fingerprint": fp if t else None}})
+                                 "resources": len(res), "flagged": flagged, "max_poisoning_severity": max_sev,
+                                 "manifest_fingerprint": baseline_fp, "code_literals_fingerprint": fp if status == "from-source" else None}})
     text = json.dumps(manifest, indent=2, ensure_ascii=False)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:
@@ -1216,6 +1289,7 @@ def main(argv=None):
                "version": manifest["server"].get("version"), "protocol": manifest["server"].get("protocol_version"),
                "error": manifest.get("error"), "exit_code": manifest.get("exit_code"), "stderr_tail": manifest.get("stderr_tail"), "tools": len(t), "capabilities": caps,
                "max_poisoning_severity": max_sev, "flagged": flagged[:40], "manifest_fingerprint": manifest["manifest_fingerprint"],
+               "resources": len(res),
                "auth_probe": manifest.get("auth_probe"), "notes": manifest["notes"], "out": args.out}
     # ASCII-only on the terminal: hostile tool text can carry bidi overrides and invisible characters.
     print(json.dumps(summary, indent=2, ensure_ascii=True))

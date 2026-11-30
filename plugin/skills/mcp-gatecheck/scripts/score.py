@@ -107,7 +107,7 @@ def make_template(rubric):
             "source": "", "publisher": "",
             "archetype": "|".join(rubric["archetypes"].keys()),
             "transport": "stdio|streamable-http|sse", "official_alternative": "",
-            "lifecycle": "active|archived|deprecated", "credentials": "needed|none", "approved_version": ""
+            "lifecycle": "active|archived|deprecated", "credentials": "needed|none|ambient", "credentials_basis": "", "approved_version": ""
         },
         "request": {
             "requested_by": "", "business_owner": "", "use_case": "", "clients": [],
@@ -127,7 +127,7 @@ def make_template(rubric):
         "tools_summary": {
             "captured": False, "total": 0,
             "capabilities": {"read": 0, "write": 0, "destructive": 0, "execute": 0, "egress": 0, "admin": 0},
-            "flagged": [], "manifest_fingerprint": "", "capture_note": ""
+            "flagged": [], "manifest_fingerprint": "", "capture_note": "", "capability_note": ""
         },
         "gates": {g["id"]: {"status": "clear|tripped|unknown", "evidence": "", "evidence_refs": []} for g in rubric["gates"]},
         "criteria": {c["id"]: {"rating": "strong|partial|weak|unknown|na", "evidence": "", "evidence_refs": [],
@@ -291,10 +291,27 @@ def score(findings, rubric):
 
     # ---- server facts the v1.1.0 rules use
     creds = str(server.get("credentials") or "needed").lower().strip()
-    if creds not in ("needed", "none"):
-        warnings.append(f"server.credentials '{creds}' is not 'needed' or 'none'; treated as needed.")
+    if creds not in ("needed", "none", "ambient"):
+        warnings.append(f"server.credentials '{creds}' is not 'needed', 'none' or 'ambient'; treated as needed.")
         creds = "needed"
-    no_creds_rating = {"AUT-1": "na", "AUT-2": "na", "AUT-3": "strong"} if creds == "none" else {}
+    # none: nothing to authenticate or scope. ambient: a local server that takes no credentials but acts with the
+    # user's own file or network access, so there is no sign-in to rate but its reach (AUT-2) still matters.
+    # Neutral, not rewarded (v1.2.1): the criteria drop out rather than score full marks, because taking no
+    # credentials removes one risk but is not a control. Allowed only with a stated reason and GATE-A1 clear, so
+    # a server that should have authentication can't use it to avoid the AUT criteria.
+    creds_basis = str(server.get("credentials_basis") or "").strip()
+    if creds in ("none", "ambient"):
+        a1 = next((g for g in gate_results if g["id"] == "GATE-A1"), None)
+        if not creds_basis:
+            warnings.append(f"server.credentials '{creds}' needs server.credentials_basis (why nothing needs "
+                            "authenticating); ignored, so the AUT criteria are scored as rated.")
+            creds = "needed"
+        elif a1 is not None and a1["status"] != "clear":
+            warnings.append(f"server.credentials '{creds}' is ignored because GATE-A1 is {a1['status']}: a server "
+                            "that may expose non-public data or actions without authentication is scored as needing it.")
+            creds = "needed"
+    no_creds_rating = {"none": {"AUT-1": "na", "AUT-2": "na", "AUT-3": "na"},
+                       "ambient": {"AUT-1": "na", "AUT-3": "na"}}.get(creds, {})
     lifecycle = str(server.get("lifecycle") or "active").lower().strip()
     if lifecycle not in ("active", "archived", "deprecated"):
         warnings.append(f"server.lifecycle '{lifecycle}' is not active, archived or deprecated; treated as active.")
@@ -314,7 +331,7 @@ def score(findings, rubric):
         if c["id"] in no_creds_rating and rating != no_creds_rating[c["id"]]:
             # No credentials and no non-public data: there is nothing to authenticate or scope.
             if rating not in ("unknown",):
-                warnings.append(f"{c['id']}: rated {rating}, but server.credentials is 'none', so it is "
+                warnings.append(f"{c['id']}: rated {rating}, but server.credentials is '{creds}', so it is "
                                 f"{no_creds_rating[c['id']]}. If the server does hold credentials, fix server.credentials.")
             rating = no_creds_rating[c["id"]]
         refs = _refs(raw)
@@ -455,9 +472,11 @@ def score(findings, rubric):
             prio = check_prio(prio, "extra_conditions", src)
             add_cond(extra.get("text", ""), prio, "assessor", True, src)
     if thr_key != tier_key:
+        # Required (v1.2.1): the lower thresholds hold only if nothing more sensitive is sent to the server, and
+        # that is a usage rule nobody can verify in advance, so the approval is conditional on it.
         add_cond(f"Keep {tier['label']} content out of what the agent sends to this server (search terms, questions, "
-                 f"pasted text). It is scored against {thr['label']} thresholds because it can only reach "
-                 f"{thr['label']} data: {str(request.get('server_data_tier_basis')).strip()}", "recommended", "TIER")
+                 f"pasted text), and tell users so. It is scored against {thr['label']} thresholds because it can only "
+                 f"reach {thr['label']} data: {str(request.get('server_data_tier_basis')).strip()}", "required", "TIER")
     conditions.sort(key=lambda x: VALID_PRIORITY.index(x["priority"]))  # stable: keeps weight order within groups
     required = [c for c in conditions if c["priority"] == "required"]
     setup = [c for c in conditions if c["priority"] == "setup"]
@@ -611,6 +630,7 @@ def score(findings, rubric):
         "fail_rules": fail_rules,
         "setup_conditions": len(setup) if verdict != "FAIL" else 0,
         "approved_version": str(server.get("approved_version") or "").strip(),
+        "auth_not_scored": {"credentials": creds, "basis": creds_basis} if creds in ("none", "ambient") else None,
         "supplied_evidence": list(docs.values()),
         "relies_on_supplied": [d["id"] for d in used],
         "requester_supplied": [d["id"] for d in used if d["supplier_role"] == "requester"],
@@ -650,7 +670,7 @@ def not_assessed(findings, rubric, scope, tier_key, tier, arch_key, arch, warnin
         "tier": {"key": tier_key, **tier},
         "request_tier": {"key": tier_key, **tier},
         "archetype": {"key": arch_key, **arch},
-        "fail_rules": [], "setup_conditions": 0, "approved_version": "",
+        "fail_rules": [], "setup_conditions": 0, "approved_version": "", "auth_not_scored": None,
         "supplied_evidence": [], "relies_on_supplied": [], "requester_supplied": [], "open_questions": None,
         "assisted_checks": [],
         "gates": [], "tripped_gates": [], "unknown_gates": [], "areas": [], "criteria": [],
@@ -759,6 +779,18 @@ def supplied_text(r):
         return ""
     return (f"Relies on {n} supplied document{'s' if n != 1 else ''}"
             + (f" ({q} from the requester)" if q else "") + f": {SUPPLIED_NOTE}")
+
+
+def auth_text(r):
+    """The flag for a server whose authentication criteria were not scored, with the assessor's reason."""
+    a = r.get("auth_not_scored")
+    if not a:
+        return ""
+    if a["credentials"] == "ambient":
+        return ("Sign-in not scored: this local server takes no credentials of its own and acts with the user's own "
+                f"file or network access (reason: {a['basis']}). How far that access reaches is rated under AUT-2.")
+    return ("Authentication not scored: this server takes no credentials (reason: " + a["basis"] + "). Anyone who can "
+            "reach it can use it, and its actions can't be tied to a user.")
 
 
 def open_text(r):
@@ -870,6 +902,8 @@ def render_md(f, r):
              f"Unverified evidence: {md(unverified_text(r))}.")
     if r["capped_because"]:
         L.append("Not a full PASS because: " + md("; ".join(r["capped_because"])) + ".")
+    if auth_text(r):
+        L.append(md(auth_text(r)))
     if open_text(r):
         L.append(md(open_text(r)))
     if supplied_text(r):
@@ -963,6 +997,9 @@ def render_md(f, r):
         if ts.get("capture_note"):
             L.append("")
             L.append(md(ts["capture_note"]))
+        if ts.get("capability_note"):
+            L.append("")
+            L.append("Capability counts corrected by the assessor: " + md(ts["capability_note"]))
         if ts.get("manifest_fingerprint"):
             L.append(f"Baseline fingerprint: `{md(ts['manifest_fingerprint'])}`")
         for fl in ts.get("flagged") or []:
@@ -1123,7 +1160,7 @@ def render_html(f, r):
              + f"<div class='s'>Data classification: {esc(tier_text(r))}</div>"
              f"<div class='s'>PASS needs {r['tier']['pass']}+</div><div class='s'>CONDITIONAL needs {r['tier']['conditional']}+</div>"
              f"<div class='s'>Unverified: {esc(unverified_text(r))}</div></div></div>")
-    for extra_line in (open_text(r), supplied_text(r)):
+    for extra_line in (auth_text(r), open_text(r), supplied_text(r)):
         if extra_line:
             H.append(f"<p class='meta'>{esc(extra_line)}</p>")
     if sm.get("headline") or sm.get("plain_english"):
@@ -1184,6 +1221,8 @@ def render_html(f, r):
         H.append(f"<p>{esc(ts.get('total', 0))} tools captured · " + " · ".join(f"{esc(k)}: <b>{esc(n)}</b>" for k, n in caps.items()) + "</p>")
         if ts.get("capture_note"):
             H.append(f"<p class='meta'>{rich(ts['capture_note'])}</p>")
+        if ts.get("capability_note"):
+            H.append(f"<p class='meta'>Capability counts corrected by the assessor: {rich(ts['capability_note'])}</p>")
         if ts.get("manifest_fingerprint"):
             H.append(f"<p class='meta'>Baseline fingerprint <code>{esc(ts['manifest_fingerprint'])}</code></p>")
         if ts.get("flagged"):

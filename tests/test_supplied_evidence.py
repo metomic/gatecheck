@@ -189,7 +189,7 @@ class Documented(unittest.TestCase):
             return fh.read()
 
     def test_rules_and_docs(self):
-        self.assertEqual(RUBRIC["rubric_version"], "1.2.0")
+        self.assertGreaterEqual(tuple(int(x) for x in RUBRIC["rubric_version"].split(".")), (1, 2, 0))
         for k in ("supplied_evidence", "open_questions", "assisted_checks"):
             self.assertIn(k, RUBRIC["rules"])
         skill = self._read("plugin", "skills", "mcp-gatecheck", "SKILL.md")

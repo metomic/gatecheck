@@ -10,7 +10,8 @@
     "transport": "stdio|streamable-http|sse",
     "official_alternative": "",
     "lifecycle": "active|archived|deprecated",
-    "credentials": "needed|none",
+    "credentials": "needed|none|ambient",
+    "credentials_basis": "",
     "approved_version": ""
   },
   "request": {
@@ -56,7 +57,8 @@
     },
     "flagged": [],
     "manifest_fingerprint": "",
-    "capture_note": ""
+    "capture_note": "",
+    "capability_note": ""
   },
   "gates": {
     "GATE-G": {
