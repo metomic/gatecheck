@@ -1040,6 +1040,19 @@ class SavedInstructionsAndResources(unittest.TestCase):
         again = self._capture(live)
         self.assertTrue(any(isinstance(n, str) and n.startswith("server instructions flagged") for n in again["notes"]))
 
+    def test_saved_resources_are_analysed(self):
+        tools = [{"name": "get_item", "description": "Get an item."}]
+        m = self._capture({"tools": tools, "resources": [{"uri": "file:///notes", "name": "notes", "description": self.BAD}],
+                           "resourceTemplates": [{"uriTemplate": "db://{table}", "name": "table"}]})
+        self.assertEqual([(r["kind"], r.get("uri") or r.get("uriTemplate")) for r in m["resources"]],
+                         [("resource", "file:///notes"), ("template", "db://{table}")])
+        self.assertTrue(m["resources_fingerprint"])
+        self.assertTrue(any(f.startswith("resource notes: [high]") for f in m["summary"]["flagged"]))
+        self.assertEqual(m["summary"]["max_poisoning_severity"], "high")
+        again = self._capture(m)  # a manifest re-used with --from-json: same resources, same fingerprints
+        self.assertEqual(again["resources_fingerprint"], m["resources_fingerprint"])
+        self.assertEqual([r["fingerprint"] for r in again["resources"]], [r["fingerprint"] for r in m["resources"]])
+
 
 if __name__ == "__main__":
     unittest.main()

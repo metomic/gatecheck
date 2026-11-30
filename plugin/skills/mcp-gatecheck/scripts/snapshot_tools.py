@@ -1218,6 +1218,23 @@ def capture_origin(data):
     return provenance.mask_any_home(origin)
 
 
+def saved_resources(data):
+    """(resources, resource templates) saved with the tools: a Gatecheck manifest's analysed list (what Gatecheck
+    added is dropped, so they are analysed afresh like the tools), or resources/resourceTemplates lists."""
+    if not isinstance(data, dict):
+        return [], []
+    res, tmpl = [], []
+    if isinstance(data.get("resources"), list) and any(isinstance(r, dict) and "kind" in r for r in data["resources"]):
+        for r in data["resources"]:
+            if isinstance(r, dict):
+                (tmpl if r.get("kind") == "template" else res).append({k: r.get(k) for k in RESOURCE_KEYS if k in r})
+        return res, tmpl
+    for key, out in (("resources", res), ("resourceTemplates", tmpl)):
+        if isinstance(data.get(key), list):
+            out.extend(r for r in data[key] if isinstance(r, dict))
+    return res, tmpl
+
+
 def load_tools_json(path):
     with open(path, "r", encoding="utf-8") as fh:
         data = json.load(fh)
@@ -1225,6 +1242,7 @@ def load_tools_json(path):
     prompts = []
     if isinstance(data, dict) and "result" in data and isinstance(data["result"], dict):
         data = data["result"]
+    load_tools_json.resources = saved_resources(data)
     if isinstance(data, dict) and isinstance(data.get("tools"), list) and data["tools"] and "fingerprint" in data["tools"][0]:
         # already a gatecheck manifest: drop what Gatecheck added (its own flags would otherwise be scanned as
         # tool text and reported twice), keeping the definition exactly as the server sent it
@@ -1365,6 +1383,7 @@ def main(argv=None):
         if args.from_source:
             manifest["method"] = "code-literals"
             tools, prompts, srv = load_tools_json(args.from_source)
+            resources, templates = load_tools_json.resources
             if isinstance((srv or {}).get("instructions"), str):
                 manifest["server"]["instructions"] = srv["instructions"]
             manifest["source"] = provenance.mask_any_home(provenance.mask_home(args.from_source))
@@ -1376,6 +1395,7 @@ def main(argv=None):
         elif args.from_json:
             manifest["method"] = "from-json"
             tools, prompts, srv = load_tools_json(args.from_json)
+            resources, templates = load_tools_json.resources
             manifest["server"] = srv
             manifest["source"] = provenance.mask_any_home(provenance.mask_home(args.from_json))
             origin = load_tools_json.origin
