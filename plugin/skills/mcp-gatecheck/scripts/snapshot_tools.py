@@ -1210,6 +1210,22 @@ def analyse_resources(resources, templates, flagged, max_sev):
     return out, fp, max_sev
 
 
+def instruction_flags(instructions, flagged, max_sev):
+    """The server's instructions (sent at initialize) are text the AI sees on every turn: poisoning flags in them go
+    into `flagged`, labelled as coming from the server instructions, and count toward max_poisoning_severity."""
+    order = {"none": 0, "info": 1, "low": 2, "medium": 3, "high": 4, "not-checked": 0}
+    try:
+        found = poison_checks({"instructions": str(instructions)})
+    except Exception as e:  # noqa: BLE001
+        found = [("high", f"server instructions could not be analysed ({type(e).__name__})")]
+    for s, d in found:
+        if s in ("high", "medium"):
+            flagged.append(f"server instructions: [{s}] {d}")
+        if order.get(s, 0) > order.get(max_sev, 0):
+            max_sev = s
+    return max_sev
+
+
 ORIGIN_KEYS = ("captured_at", "method", "source", "gatecheck_version", "rubric_version", "produced_from")
 
 
@@ -1528,6 +1544,9 @@ def main(argv=None):
             manifest["notes"].append("server instructions flagged: " + "; ".join(d for _, d in ins))
     t, p, caps, flagged, fp, max_sev = analyse(tools, prompts)
     res, res_fp, max_sev = analyse_resources(resources, templates, flagged, max_sev)
+    if session and session.instructions:
+        # GATE-E covers server instructions: their flags count toward the result like a tool's.
+        max_sev = instruction_flags(session.instructions, flagged, max_sev)
     # Say plainly when there is nothing to judge: zero tools is not "no poisoning found".
     handshake = connected
     err = manifest.get("error") or ""

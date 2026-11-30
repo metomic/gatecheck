@@ -29,13 +29,13 @@ Inputs: the previous decision record and the approved baseline. In the report li
    python3 ${CLAUDE_SKILL_DIR}/scripts/diff_tools.py --library gatecheck-reports --server <server-id> <run>/manifest.json --out <run>/drift.json
    #   outside the library: diff_tools.py baseline.json current.manifest.json --out drift.json
    ```
-   With `--library`, a server that has no approved baseline is an error (exit 3), never a silent "no drift".
+   With `--library`, a server that has no approved baseline is an error (exit 3), never a silent "no drift". Prompts and server instructions are compared only when both manifests carry them (an imported tools/list usually has neither); otherwise the drift report says so in a note, and you read them yourself.
    | Drift severity | Meaning | Action |
    |---|---|---|
    | none | identical fingerprints | record "no drift" |
-   | low | tools removed, titles or annotations cosmetically changed | log in the register |
-   | medium | descriptions reworded, schemas changed, new read-only tools | a reviewer reads the diff within 5 working days. If acceptable, refresh the baseline. |
-   | high | new write/delete/execute/send/admin tool, new poisoning indicators, read-only annotation dropped, new command/URL/path parameter | restrict or suspend the server and run a full Gatecheck before continued use |
+   | low | tools or prompts removed, titles or annotations cosmetically changed, server instructions removed | log in the register |
+   | medium | descriptions, prompts or server instructions reworded, schemas changed, new read-only tools or prompts | a reviewer reads the diff within 5 working days. If acceptable, refresh the baseline. |
+   | high | new write/delete/execute/send/admin tool, new poisoning indicators (in a tool, prompt or the server instructions), read-only annotation dropped, or added to a tool that looks write/delete/execute/send, new command/URL/path parameter | restrict or suspend the server and run a full Gatecheck before continued use |
 3. **Are the conditions still in place?** Check each required condition from the last record: read-only mode still set, version still pinned, token still scoped, gateway still enforcing.
 4. **Re-score.** Copy the previous run's `findings.json` into `<run>`, set `assessment.mode` to `reinspection` and the new date, update the ratings that changed with new evidence, and run `score.py <run>/findings.json --library gatecheck-reports`. The earlier runs stay as they were; together they are the history of the decision. Compare `gatecheck_version`, `rubric_version` and `produced_from` in the previous run's `scored.json` (or `runs.jsonl`) with this run's: if Gatecheck, the rubric or the install changed, say so in `assessment.note`, because a different result may come from the method rather than the server. `diff_tools.py` adds a `method_note` when the baseline was captured by a different Gatecheck version.
 5. **Report** one of three outcomes: *unchanged*, *changed but acceptable* (baseline refreshed), or *re-review required*. Give the reasons and the owners.
