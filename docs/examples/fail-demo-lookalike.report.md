@@ -121,6 +121,6 @@ Baseline fingerprint: `sha256:6454310260067d0ebf0bf92ba0891a7834d5ed959edeceb46d
 ---
 Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source+live-tools (sandbox) | server type: Community / third-party local server | source: npm: postmark-mcp-lookalike@1.0.16 (synthetic test fixture modelled on the Sept 2025 postmark-mcp incident)
 
-Method: GATECHECK rubric. Produced by Gatecheck v1.1.1, rubric v1.1.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit a2f296b, files sha256:e82cf4af77766a82). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
+Method: GATECHECK rubric. Produced by Gatecheck v1.1.1, rubric v1.1.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 0f7a7ce, files sha256:fafb62319d955b67). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
 
 _Generated with Gatecheck for MCP, a free open-source skill from Metomic (metomic.io/gatecheck)._
