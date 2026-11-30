@@ -125,27 +125,62 @@ rule("mcp.tool-def", "info", r"\.(tool|registerTool|addTool)\s*\(|@(mcp|server|a
 # --- is this an MCP server at all? Signals of an MCP implementation, and of a claim to be one.
 MCP_DEP_NPM = re.compile(r"^(@modelcontextprotocol/[\w.-]+|fastmcp|mcp-framework)$")  # SDK v1 (sdk) and v2 (server, node...)
 MCP_DEP_TEXT = re.compile(
-    r"(?im)(^|[\s\"'\[,])(mcp|fastmcp|mcp-server-[\w-]+)\s*(\[[^\]]*\])?\s*([<>=!~;]|[\"',\]]|$)"  # Python requirement
+    # (one optional run of spaces before the extras, and extras that stop at the next "[": written so a long run
+    # of spaces or of unclosed brackets cannot make the search retry from every character)
+    r"(?im)(^|[\s\"'\[,])(mcp|fastmcp|mcp-server-[\w-]+)\s*(?:(\[[^\]\[]*\])\s*)?([<>=!~;]|[\"',\]]|$)"  # Python requirement
     r"|github\.com/(mark3labs/mcp-go|modelcontextprotocol/go-sdk|metoro-io/mcp-golang)"                 # Go
-    r"|^\s*rmcp\s*="                                                                                 # Rust
+    r"|^[^\S\n]*rmcp\s*="                                                                            # Rust
     r"|io\.modelcontextprotocol|Include=\"ModelContextProtocol")                                       # Java/Kotlin, .NET
 MCP_DEP_FILES = {"requirements.txt", "pyproject.toml", "setup.py", "setup.cfg", "pipfile", "metadata", "pkg-info",
                  "go.mod", "cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts"}
-MCP_IMPORT = re.compile(r"""['"]@modelcontextprotocol/(sdk|server|node|client|core)\b|^\s*(from|import)\s+(mcp|fastmcp)\b|['"]fastmcp['"]|mcp-go/server"""
+MCP_IMPORT = re.compile(r"""['"]@modelcontextprotocol/(sdk|server|node|client|core)\b|^[^\S\n]*(from|import)\s+(mcp|fastmcp)\b|['"]fastmcp['"]|mcp-go/server"""
                         r"|modelcontextprotocol/go-sdk|\buse\s+rmcp\b|io\.modelcontextprotocol|using\s+ModelContextProtocol")
 MCP_PROTOCOL = re.compile(r"""['"](tools/list|tools/call|notifications/initialized)['"]""")
 MCP_CLAIM_DOC = re.compile(r"(?i)\bMCP\s+server\b|\bModel\s+Context\s+Protocol\b")
 
 
+_PYPROJECT_PROJECT = re.compile(r"(?m)^\[project\]")
+_PYPROJECT_DEPS_OPEN = re.compile(r"(?m)^dependencies\s*=\s*\[")
+_DEPS_OPEN = re.compile(r"(?m)^[^\S\n]*(?:dependencies|requires)\s*=\s*\[")
+_SETUP_PY_OPEN = re.compile(r"install_requires\s*=\s*\[")
+
+
+def _bracket_bodies(open_rx, text, pos=0, first=False):
+    """Every 'KEY = [ ... ]' body: what re.findall(KEY + r"\[(.*?)\]") returns, in linear time. The lazy pattern
+    rescans to the end of the file from every unclosed '[', so a 4 MB file of repeated openers stalled the scan."""
+    out = []
+    while True:
+        m = open_rx.search(text, pos)
+        if not m:
+            return out
+        close = text.find("]", m.end())
+        if close == -1:
+            return out
+        out.append(text[m.end():close])
+        if first:
+            return out
+        pos = close + 1
+
+
+def project_dependencies_body(text):
+    """The body of the first 'dependencies = [...]' after the first [project] table of a pyproject.toml, or None.
+    Same answer as re.search(r"(?ms)^\[project\].*?^dependencies\s*=\s*\[(.*?)\]"), in linear time."""
+    m = _PYPROJECT_PROJECT.search(text)
+    if not m:
+        return None
+    body = _bracket_bodies(_PYPROJECT_DEPS_OPEN, text, m.end(), first=True)
+    return body[0] if body else None
+
+
 def dependency_text(base, text):
     """Only the dependency declarations of a build file, so keywords or names that mention MCP don't count."""
     if base == "pyproject.toml":
-        parts = re.findall(r"(?ms)^\s*(?:dependencies|requires)\s*=\s*\[(.*?)\]", text)
+        parts = _bracket_bodies(_DEPS_OPEN, text)
         parts += [m[0] for m in re.findall(r"(?ms)^\[tool\.poetry\.(?:dev-)?dependencies\](.*?)(^\[|\Z)", text)]
         parts += re.findall(r"(?ms)^\[project\.optional-dependencies\](.*?)(?=^\[|\Z)", text)
         return "\n".join(parts)
     if base == "setup.py":
-        return "\n".join(re.findall(r"(?s)install_requires\s*=\s*\[(.*?)\]", text))
+        return "\n".join(_bracket_bodies(_SETUP_PY_OPEN, text))
     if base == "setup.cfg":
         return "\n".join(re.findall(r"(?ms)^install_requires\s*=(.*?)(?=^\S|\Z)", text))
     if base in ("metadata", "pkg-info"):
@@ -315,7 +350,30 @@ def redact(text):
         return text
     for rx in SECRET_RX:
         text = rx.sub(_mask, text)
-    return URL_USERINFO.sub(r"\1[redacted]@", text)
+    return _redact_userinfo(text)
+
+
+_USERINFO = re.compile(r"[^/\s:@'\"`]+:[^/\s@'\"`]+@")
+_SCHEME_CHAR = re.compile(r"(?i)[a-z0-9+.-]")
+_SCHEME_START = re.compile(r"(?i)\b[a-z]")
+
+
+def _redact_userinfo(text):
+    """URL_USERINFO.sub(r"\\1[redacted]@", text) in linear time: start from each '://' instead of retrying the
+    scheme from every character (a multi-megabyte dotted name in package.json stalled the scan)."""
+    out, last, i = [], 0, text.find("://")
+    while i != -1:
+        m = _USERINFO.match(text, i + 3)
+        if m:
+            r = i
+            while r > last and _SCHEME_CHAR.match(text[r - 1]):
+                r -= 1
+            if _SCHEME_START.search(text, r, i):
+                out += [text[last:i + 3], "[redacted]@"]
+                last = m.end()
+        i = text.find("://", max(i + 3, last))
+    out.append(text[last:])
+    return "".join(out)
 
 
 def _redact_obj(o):
@@ -403,9 +461,9 @@ def scan(root, archive_skipped=None):
             findings.append({"rule": "install.setup-py-hook", "severity": "medium", "file": rel, "line": 0,
                              "snippet": "custom install command class", "meaning": "Runs custom code during pip install."})
         if base == "pyproject.toml":
-            m = re.search(r"(?ms)^\[project\].*?^dependencies\s*=\s*\[(.*?)\]", text)
-            if m:
-                manifest_info["direct_dependencies"][rel] = len(re.findall(r"['\"][^'\"]+['\"]", m.group(1)))
+            body = project_dependencies_body(text)
+            if body is not None:
+                manifest_info["direct_dependencies"][rel] = len(re.findall(r"['\"][^'\"]+['\"]", body))
             nm = re.search(r'(?m)^name\s*=\s*["\']([^"\']+)', text)
             vm = re.search(r'(?m)^version\s*=\s*["\']([^"\']+)', text)
             manifest_info["packages"].append({"file": rel, "name": nm.group(1) if nm else None, "version": vm.group(1) if vm else None})
