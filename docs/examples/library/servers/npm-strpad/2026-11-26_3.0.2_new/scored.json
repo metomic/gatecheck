@@ -32,17 +32,17 @@
     }
   },
   "result": {
-    "tool": "gatecheck/1.0.16",
-    "gatecheck_version": "1.0.16",
-    "rubric_version": "1.0.0",
+    "tool": "gatecheck/1.1.0",
+    "gatecheck_version": "1.1.0",
+    "rubric_version": "1.1.0",
     "produced_from": {
       "install": "local-folder",
       "path": "~/gatecheck/plugin/skills/mcp-gatecheck",
-      "commit": "a9d684191ece2ad4a5045cfb0ba725a465f26d42",
+      "commit": "c97a0262f221032000467f27b73a2786af23e4c1",
       "modified": false,
-      "fingerprint": "sha256:1d585cc2d2c06843"
+      "fingerprint": "sha256:db09e82bdf1390cb"
     },
-    "scored_at": "2026-11-27T17:13:22+00:00",
+    "scored_at": "2026-11-30T10:05:57+00:00",
     "verdict": "NOT_ASSESSED",
     "verdict_reason": "out-of-scope",
     "scope": {
@@ -60,11 +60,21 @@
       "conditional": 55,
       "base_review_months": 12
     },
+    "request_tier": {
+      "key": "internal",
+      "label": "Internal",
+      "pass": 75,
+      "conditional": 55,
+      "base_review_months": 12
+    },
     "archetype": {
       "key": "community-local",
       "label": "Community / third-party local server",
       "self_operated": true
     },
+    "fail_rules": [],
+    "setup_conditions": 0,
+    "approved_version": "",
     "gates": [],
     "tripped_gates": [],
     "unknown_gates": [],
