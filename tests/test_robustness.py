@@ -906,5 +906,28 @@ class SilentAcceptanceWarnings(unittest.TestCase):
             self.assertEqual(r[k], ref[k])
 
 
+class NearDuplicateConditions(unittest.TestCase):
+    """C2: conditions were de-duplicated only when identical apart from case, so a trailing full stop or a double
+    space listed the same condition twice."""
+
+    def _conds(self, extras):
+        rubric = score.load_json(score.DEFAULT_RUBRIC)
+        with open(EXAMPLE, encoding="utf-8") as fh:
+            f = json.load(fh)
+        f["extra_conditions"] = extras
+        return [(c["text"], c["priority"]) for c in score.score(f, rubric)["conditions"] if c["source"] == "assessor"]
+
+    def test_one_line_with_the_stricter_priority(self):
+        got = self._conds([{"text": "Use a read-only token.", "priority": "recommended"},
+                           {"text": "use a  read-only token", "priority": "required"}])
+        self.assertEqual(got, [("use a  read-only token", "required")])
+        got = self._conds([{"text": "Block egress;", "priority": "required"}, {"text": "BLOCK EGRESS", "priority": "recommended"}])
+        self.assertEqual(got, [("Block egress;", "required")])
+
+    def test_identical_text_behaves_as_before(self):
+        got = self._conds([{"text": "Pin 1.2", "priority": "recommended"}, {"text": "pin 1.2", "priority": "required"}])
+        self.assertEqual(got, [("Pin 1.2", "recommended")])
+
+
 if __name__ == "__main__":
     unittest.main()

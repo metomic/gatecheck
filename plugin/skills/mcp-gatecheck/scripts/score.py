@@ -554,15 +554,25 @@ def score(findings, rubric):
     # ---- conditions
     conditions = []
     seen = set()
+    loose = {}  # condition text with case, spacing and trailing punctuation normalised -> its index in conditions
 
     def add_cond(text, priority, source, custom=False, setting_source=""):
         key = text.strip().lower()
-        if not text or key in seen:
+        if not text or key in seen:  # the same text (ignoring case): the first is kept, as always
             return
         seen.add(key)
         cond = {"text": text.strip(), "priority": priority, "source": source, "custom": custom}
         if priority == "setup":
             cond["setting_source"] = setting_source
+        lkey = re.sub(r"[\s.;:,!]+$", "", " ".join(key.split()))
+        if lkey in loose:
+            # The same condition written with different spacing or a trailing full stop: one line, not two. Both used
+            # to be listed, so the stricter priority is the one kept and the verdict can't become more lenient.
+            i = loose[lkey]
+            if VALID_PRIORITY.index(priority) < VALID_PRIORITY.index(conditions[i]["priority"]):
+                conditions[i] = cond
+            return
+        loose[lkey] = len(conditions)
         conditions.append(cond)
 
     def check_prio(prio, where, setting_source, rating_ok=True):
