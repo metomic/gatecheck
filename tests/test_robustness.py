@@ -497,5 +497,19 @@ class UnreadableServerJson(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(sdir, "baseline.json")))
 
 
+class ExtraConditionsAsOneString(unittest.TestCase):
+    """A7: extra_conditions written as one string was iterated per character (one condition per letter)."""
+
+    def test_read_as_one_condition(self):
+        rubric = score.load_json(score.DEFAULT_RUBRIC)
+        with open(EXAMPLE, encoding="utf-8") as fh:
+            f = json.load(fh)
+        f["extra_conditions"] = "Block the server's egress hosts"
+        r = score.score(f, rubric)
+        mine = [c for c in r["conditions"] if c["source"] == "assessor"]
+        self.assertEqual([(c["text"], c["priority"]) for c in mine], [("Block the server's egress hosts", "required")])
+        self.assertIn("extra_conditions should be a list; the text was read as one condition.", r["warnings"])
+
+
 if __name__ == "__main__":
     unittest.main()

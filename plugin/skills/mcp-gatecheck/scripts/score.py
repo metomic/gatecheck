@@ -243,6 +243,10 @@ def normalise_findings(f, warnings):
         if v is not None and not isinstance(v, (list, str, dict)):
             warnings.append(f"{k if sect is None else sect + '.' + k} should be a list, not {type(v).__name__}; ignored.")
             holder[k] = []
+    if isinstance(f.get("extra_conditions"), str):
+        # One condition written as a string: iterating it would make each character a required condition.
+        f["extra_conditions"] = [f["extra_conditions"]]
+        warnings.append("extra_conditions should be a list; the text was read as one condition.")
     for i, extra in enumerate(f.get("extra_conditions") or []):
         if isinstance(extra, dict) and extra.get("text") and not isinstance(extra["text"], str):
             extra["text"] = _as_text(extra["text"])
