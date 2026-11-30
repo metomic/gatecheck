@@ -15,4 +15,6 @@ When you, or your AI agent on your instruction, run the optional helper scripts,
 | registry.modelcontextprotocol.io | Official MCP Registry listing | Search term |
 | The MCP server URL you specify | Read-only tool listing and OAuth metadata | Standard MCP list requests, plus any header you supply |
 
+Documents you share with Gatecheck (a DPA, an audit report) are read by the AI agent in your session and are never sent anywhere by Gatecheck's scripts. Records cite them by title, issuer and date only, and the skill tells the agent not to copy their contents into reports or the library.
+
 Reports, manifests, calendar files and the register are written only to the output paths you choose. The AI agent you run Gatecheck in has its own data-handling terms, and those govern your conversation with it.

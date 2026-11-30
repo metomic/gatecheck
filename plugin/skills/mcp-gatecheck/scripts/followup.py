@@ -37,7 +37,8 @@ REGISTER_FIELDS = ["server", "version", "source", "archetype", "data_tier", "ver
                    "required_conditions_open", "business_owner", "requested_by", "clients", "assessed_on",
                    "assessor", "next_review", "review_months", "tool_count", "risky_capabilities",
                    "manifest_fingerprint", "report", "notes", "server_id", "gatecheck_version", "rubric_version",
-                   "produced_from", "approved_version", "request_data_tier", "deployment_settings"]
+                   "produced_from", "approved_version", "request_data_tier", "deployment_settings",
+                   "supplied_documents", "open_questions"]
 
 
 def slugify(text):
@@ -246,6 +247,8 @@ def register_row(f, r, base, name, sid, report, next_review):
         "approved_version": r.get("approved_version") or "",
         "request_data_tier": (r.get("request_tier") or r["tier"])["key"],
         "deployment_settings": r.get("setup_conditions") or 0,
+        "supplied_documents": "; ".join(r.get("relies_on_supplied") or []),
+        "open_questions": len(((r.get("open_questions") or {}).get("criteria")) or []),
     }
 
 

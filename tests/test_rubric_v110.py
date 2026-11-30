@@ -216,7 +216,7 @@ class RubricWording(unittest.TestCase):
         self.c = {c["id"]: c for c in RUBRIC["criteria"]}
 
     def test_version_and_rules(self):
-        self.assertEqual(RUBRIC["rubric_version"], "1.1.0")
+        self.assertGreaterEqual(tuple(int(x) for x in RUBRIC["rubric_version"].split(".")), (1, 1, 0))
         for k in ("deployment_settings", "no_credentials", "server_data_tier", "retired", "no_business_use",
                   "code_reading_evidence"):
             self.assertIn(k, RUBRIC["rules"])

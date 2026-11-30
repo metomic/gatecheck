@@ -83,6 +83,34 @@ In a chat assistant with web browsing but no code tools:
 3. Read the tool list from the README or docs, or ask the requester to paste the tools/list JSON or a screenshot from their client's tool view. Apply the GATE-E checks by eye. Look for instructions addressed to the AI, mentions of other tools or files, and hidden characters (paste the text into a Unicode inspector if anything looks odd).
 4. Rate the criteria using `rubric.md`, add up the score by hand, and write the record in the Markdown report's section order.
 
+## Evidence the organisation supplies
+
+Many vendors publish a trust centre but share the DPA, SOC 2 report or pen-test summary only with customers. If the organisation already has them (procurement, legal or the vendor relationship owner usually does), they count like public evidence once you have confirmed the four checks in SKILL.md Step 5. Common traps:
+
+| Trap | What to check |
+|---|---|
+| A SOC 2 or ISO 27001 report for the vendor, but not this service | The report's system description lists the services in scope. A new MCP endpoint, a beta or an acquired product is often outside it |
+| The right vendor name, the wrong company | The legal entity on the document matches the operator in the terms of service (resellers, regional subsidiaries and same-name companies differ) |
+| A same-name tool | The product named in the document is the one in the request, not another vendor's product with a similar name |
+| Out of date | A SOC 2 Type 2 period that ended over 12 months ago, an expired ISO certificate, a superseded DPA version |
+| Bridge letters and summaries | A bridge letter covers a gap after a report period; it isn't a report. A marketing summary isn't an audit |
+| A claim, not a document | "They told us they don't train on our data" with nothing in writing stays unknown. A vendor's written answer is a document (kind `vendor-answer`) |
+
+Prefer documents from the vendor's trust portal or the contract system over copies forwarded by the requester, and record where each came from. Gatecheck can confirm a document is relevant, never that it is genuine.
+
+## Assisted checks
+
+Checks the scripts can't make but the user can, to settle open items. List the relevant ones in `assisted_checks`.
+
+| Check | How | Settles |
+|---|---|---|
+| OAuth sign-in from the requested client | Add the remote server with the client's OAuth flow (e.g. `claude mcp add --transport http ...`, then `/mcp` to sign in) using a test account, and note which scopes the consent screen asks for | AUT-1, AUT-2, AUT-3 |
+| Tool list from a local server | Start it inside a disposable container with no real credentials and capture with `snapshot_tools.py --stdio ... --allow-exec`, or export tools/list from MCP Inspector | GATE-E, CHG-2, TOL-1 |
+| Trust-portal documents | Download the SOC 2, ISO certificate, DPA and sub-processor list from the vendor's trust portal under the organisation's account | HST-1, HST-2, COD-1 |
+| Vendor questions in writing | Send the record's vendor questions to the vendor's security contact and keep the reply | Whichever criteria they cover |
+| Audit log check | In the vendor's admin console, confirm MCP tool calls appear in the audit log with the user's identity | CHG-3 |
+| Admin controls | Confirm the admin settings the record relies on exist in your plan (read-only mode, toolsets, domain allow-lists) | TOL-1, setup items |
+
 ## Vendor question bank
 
 Send only the questions that matter for the unknowns. `score.py` lists the relevant ones in the report.
