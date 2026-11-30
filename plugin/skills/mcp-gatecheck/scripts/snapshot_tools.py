@@ -104,6 +104,28 @@ def _open(req, timeout):
     return _OPENER.open(req, timeout=timeout)
 
 
+def within_deadline(fn, seconds):
+    """Run fn() with an overall time limit. The socket timeout only bounds each read, so a server that drips one
+    byte every half second could hold a request open indefinitely. Raises TimeoutError when the limit passes; the
+    abandoned request is left on a daemon thread, which ends with the process."""
+    box = {}
+
+    def run():
+        try:
+            box["value"] = fn()
+        except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
+            box["error"] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if t.is_alive():
+        raise TimeoutError(f"no complete response within {seconds:g} s")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
 def _read_capped(resp, limit=None):
     limit = MAX_BODY if limit is None else limit
     data = resp.read(limit + 1)
@@ -179,6 +201,15 @@ def _parse_sse_for_id(resp, want_id, deadline):
 
 
 def http_rpc(url, method, params, req_id, headers, timeout, notify=False):
+    """One JSON-RPC request. --timeout bounds the connection and then the response, so the whole request is
+    abandoned after twice that however slowly the server sends."""
+    try:
+        return within_deadline(lambda: _http_rpc(url, method, params, req_id, headers, timeout, notify), 2 * timeout)
+    except TimeoutError as e:
+        raise HttpError(0, f"{method}: {e}")
+
+
+def _http_rpc(url, method, params, req_id, headers, timeout, notify=False):
     body = {"jsonrpc": "2.0", "method": method}
     if params is not None:
         body["params"] = params
@@ -436,6 +467,13 @@ def _safe_to_follow(url, mcp_url):
 def _get_json(url, timeout, mcp_url=None):
     if mcp_url and not _safe_to_follow(url, mcp_url):
         return None
+    try:
+        return within_deadline(lambda: _get_json_once(url, timeout), 2 * timeout)
+    except TimeoutError:
+        return None
+
+
+def _get_json_once(url, timeout):
     try:
         req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": UA})
         with _open(req, timeout) as r:

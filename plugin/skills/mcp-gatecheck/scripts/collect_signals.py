@@ -35,6 +35,7 @@ import io
 import json
 import re
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -68,7 +69,37 @@ class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_SameOriginRedirect)
 
 
+def within_deadline(fn, seconds):
+    """Run fn() with an overall time limit. The socket timeout only bounds each read, so a server that drips one
+    byte every half second could hold a request open indefinitely. Raises TimeoutError when the limit passes; the
+    abandoned request is left on a daemon thread, which ends with the process."""
+    box = {}
+
+    def run():
+        try:
+            box["value"] = fn()
+        except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
+            box["error"] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if t.is_alive():
+        raise TimeoutError(f"no complete response within {seconds:g} s")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
 def http_json(url, method="GET", body=None, headers=None, timeout=20, limit=30_000_000):
+    """(status, parsed JSON); (0, {"_error": ...}) when unreachable. Abandoned after twice the timeout overall."""
+    try:
+        return within_deadline(lambda: _http_json(url, method, body, headers, timeout, limit), 2 * timeout)
+    except TimeoutError as e:
+        return 0, {"_error": f"TimeoutError: {e}"}
+
+
+def _http_json(url, method="GET", body=None, headers=None, timeout=20, limit=30_000_000):
     h = {"Accept": "application/json", "User-Agent": UA}
     h.update(headers or {})
     data = None
@@ -88,6 +119,13 @@ def http_json(url, method="GET", body=None, headers=None, timeout=20, limit=30_0
 
 def http_text(url, timeout=20, limit=2_000_000):
     """GET a small text file (a go.mod, say). Returns (status, text or None)."""
+    try:
+        return within_deadline(lambda: _http_text(url, timeout, limit), 2 * timeout)
+    except TimeoutError:
+        return 0, None
+
+
+def _http_text(url, timeout=20, limit=2_000_000):
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
         with _OPENER.open(req, timeout=timeout) as r:

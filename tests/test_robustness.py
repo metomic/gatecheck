@@ -7,12 +7,15 @@ import os
 import random
 import re
 import tempfile
+import threading
+import http.server
 import time
 import unittest
 
 from _util import load_script, run_main
 
 snap = load_script("snapshot_tools")
+cs = load_script("collect_signals")
 scan = load_script("scan_source")
 score = load_script("score")
 followup = load_script("followup")
@@ -163,6 +166,60 @@ class LoneSurrogates(unittest.TestCase):
                 self.assertEqual(json.load(fh)["findings"]["server"]["name"], "Demo \ud800 server")
             code, _ = run_main(followup, ["--scored", scored, "--out-dir", os.path.join(d, "fu"), "--register", os.path.join(d, "r.csv")])
             self.assertEqual(code, 0)
+
+
+class _Drip(http.server.BaseHTTPRequestHandler):
+    """Sends headers, then one byte of body every 0.3 s (for about 8 s at most)."""
+    ctype = "application/json"
+
+    def log_message(self, *a):
+        pass
+
+    def _go(self):
+        self.send_response(200)
+        self.send_header("Content-Type", self.ctype)
+        self.end_headers()
+        try:
+            for _ in range(27):
+                self.wfile.write(b" " if self.ctype == "application/json" else b":")
+                self.wfile.flush()
+                time.sleep(0.3)
+        except OSError:
+            pass
+
+    do_GET = do_POST = _go
+
+
+class OverallDeadline(unittest.TestCase):
+    """A4: --timeout bounded each socket read, not the request, so a dripping server hung the capture."""
+
+    def _server(self, ctype):
+        handler = type("D", (_Drip,), {"ctype": ctype})
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        srv.daemon_threads, srv.block_on_close = True, False
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_address[1]}/mcp"
+
+    def test_dripping_json_and_sse_responses_are_abandoned(self):
+        for ctype in ("application/json", "text/event-stream"):
+            url = self._server(ctype)
+            t = time.time()
+            with self.assertRaises(snap.HttpError) as cm:
+                snap.http_rpc(url, "tools/list", {}, 1, {}, 0.5)
+            self.assertLess(time.time() - t, 3, ctype)
+            self.assertIn("within", str(cm.exception))
+
+    def test_metadata_fetch_and_registry_lookups_are_abandoned(self):
+        url = self._server("application/json")
+        t = time.time()
+        self.assertIsNone(snap._get_json(url, 0.5))
+        status, body = cs.http_json(url, timeout=0.5)
+        self.assertEqual(status, 0)
+        self.assertIn("TimeoutError", body["_error"])
+        self.assertEqual(cs.http_text(url, timeout=0.5), (0, None))
+        self.assertLess(time.time() - t, 6)
 
 
 if __name__ == "__main__":
