@@ -41,6 +41,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import library  # noqa: E402  (sibling module: safe file writes)
 import provenance  # noqa: E402  (sibling module: version and where it runs from)
 
 UA = f"gatecheck-signals/{provenance.VERSION} (+https://metomic.io/gatecheck)"
@@ -949,8 +950,8 @@ def main(argv=None):
     sig["unavailable_sources"] = [k for k, v in sig.items() if isinstance(v, dict) and v.get("error")]
     sig["hints"] = hints(sig)
     if a.out:
-        with open(a.out, "w", encoding="utf-8", errors="backslashreplace") as fh:
-            fh.write(json.dumps(sig, indent=2, ensure_ascii=False))
+        # through a temporary file and a rename: a symbolic link at the destination is replaced, not followed
+        library.write_atomic(a.out, json.dumps(sig, indent=2, ensure_ascii=False), like_open=True)
     # ASCII-only on the terminal: registry and repository text is untrusted and can carry bidi/invisible characters.
     print(json.dumps(sig, indent=2, ensure_ascii=True))
     return 0

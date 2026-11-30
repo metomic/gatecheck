@@ -225,10 +225,9 @@ def main(argv=None):
         print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
         return 3
     if a.out:
-        with open(a.out, "w", encoding="utf-8", errors="backslashreplace") as fh:
-            json.dump(r, fh, indent=2, ensure_ascii=False)
-        with open(a.out.rsplit(".json", 1)[0] + ".md", "w", encoding="utf-8", errors="backslashreplace") as fh:
-            fh.write(to_md(r))
+        # through a temporary file and a rename: a symbolic link at the destination is replaced, not followed
+        library.write_atomic(a.out, json.dumps(r, indent=2, ensure_ascii=False), like_open=True)
+        library.write_atomic(a.out.rsplit(".json", 1)[0] + ".md", to_md(r), like_open=True)
     # ASCII-only on the terminal: tool names and descriptions are untrusted and can carry bidi/invisible characters.
     print(json.dumps(r, indent=2, ensure_ascii=True))
     return {"none": 0, "low": 1, "medium": 1, "high": 2}[r["severity"]]

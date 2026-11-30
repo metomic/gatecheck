@@ -1498,12 +1498,11 @@ def main(argv=None):
         out_json = os.path.join(args.out_dir, f"{slug}.scored.json")
         out_md = os.path.join(args.out_dir, f"{slug}.report.md")
         out_html = os.path.join(args.out_dir, f"{slug}.report.html")
-    with open(out_json, "w", encoding="utf-8", errors="backslashreplace") as fh:
-        json.dump({"findings": findings, "result": result}, fh, indent=2, ensure_ascii=False)
-    with open(out_md, "w", encoding="utf-8", errors="backslashreplace") as fh:
-        fh.write(render_md(findings, result))
-    with open(out_html, "w", encoding="utf-8", errors="backslashreplace") as fh:
-        fh.write(render_html(findings, result))
+    # Through a temporary file and a rename: a symbolic link planted in the run folder is replaced, not followed.
+    library.write_atomic(out_json, json.dumps({"findings": findings, "result": result}, indent=2, ensure_ascii=False),
+                         like_open=True)
+    library.write_atomic(out_md, render_md(findings, result), like_open=True)
+    library.write_atomic(out_html, render_html(findings, result), like_open=True)
     files = {"scored": out_json, "markdown": out_md, "html": out_html}
     if run:
         try:

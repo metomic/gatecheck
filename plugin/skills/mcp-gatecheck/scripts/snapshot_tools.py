@@ -1475,12 +1475,11 @@ def main(argv=None):
                                  "manifest_fingerprint": baseline_fp, "code_literals_fingerprint": fp if status == "from-source" else None}})
     text = json.dumps(manifest, indent=2, ensure_ascii=False)
     if args.out:
-        # backslashreplace: a lone surrogate is written as the JSON escape it arrived as, instead of crashing
-        with open(args.out, "w", encoding="utf-8", errors="backslashreplace") as fh:
-            fh.write(text)
+        # write_atomic: a lone surrogate is written as the JSON escape it arrived as, and a symbolic link at the
+        # destination (planted in a run folder) is replaced, not followed
+        library.write_atomic(args.out, text, like_open=True)
         md_path = re.sub(r"\.json$", "", args.out) + ".md"
-        with open(md_path, "w", encoding="utf-8", errors="backslashreplace") as fh:
-            fh.write(render_md(manifest))
+        library.write_atomic(md_path, render_md(manifest), like_open=True)
     summary = {"status": status, "source": manifest["source"], "method": manifest.get("method"), "server": manifest["server"].get("name"),
                "version": manifest["server"].get("version"), "protocol": manifest["server"].get("protocol_version"),
                "error": manifest.get("error"), "exit_code": manifest.get("exit_code"), "stderr_tail": manifest.get("stderr_tail"), "tools": len(t), "capabilities": caps,

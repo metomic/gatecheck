@@ -23,10 +23,10 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import io
 import json
 import os
 import re
-import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -219,10 +219,11 @@ def upsert_register(path, row):
     sid = row.get("server_id")
     rows = [x for x in rows if (x.get("server"), x.get("source")) != key and not (sid and x.get("server_id") == sid)]
     rows.append(row)
-    with open(path, "w", newline="", encoding="utf-8", errors="backslashreplace") as fh:
-        w = csv.DictWriter(fh, fieldnames=REGISTER_FIELDS, extrasaction="ignore")
-        w.writeheader()
-        w.writerows(rows)
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=REGISTER_FIELDS, extrasaction="ignore")
+    w.writeheader()
+    w.writerows(rows)
+    library.write_atomic(path, buf.getvalue(), newline="", like_open=True)  # a planted link is replaced, not followed
     return len(rows)
 
 
@@ -315,7 +316,7 @@ def main(argv=None):
             if run:  # still keep it with the run as evidence of what was (not) captured
                 kept = os.path.join(out_dir, "manifest.json")
                 if os.path.realpath(kept) != os.path.realpath(a.manifest):
-                    shutil.copyfile(a.manifest, kept)
+                    library.copy_atomic(a.manifest, kept)
             a.manifest = None
         else:
             base = lite_baseline(raw_manifest)
@@ -323,7 +324,7 @@ def main(argv=None):
         if run:
             kept = os.path.join(out_dir, "manifest.json")  # keep the evidence with the run
             if os.path.realpath(kept) != os.path.realpath(a.manifest):
-                shutil.copyfile(a.manifest, kept)
+                library.copy_atomic(a.manifest, kept)
             if r["verdict"] != "FAIL":  # only an approved run sets the baseline that later runs are compared against
                 try:
                     written["baseline"] = library.set_baseline(a.library, sid, out_dir, kept)
@@ -332,8 +333,7 @@ def main(argv=None):
                     return 2
         else:
             p = os.path.join(out_dir, names["baseline"])
-            with open(p, "w", encoding="utf-8", errors="backslashreplace") as fh:
-                json.dump(base, fh, indent=2)
+            library.write_atomic(p, json.dumps(base, indent=2), like_open=True)
             written["baseline"] = p
 
     events = []
@@ -354,13 +354,11 @@ def main(argv=None):
                              desc_common + "Required conditions:\n- " + "\n- ".join(req), alarm_days=2))
     if events:
         p = os.path.join(out_dir, names["ics"])
-        with open(p, "w", encoding="utf-8", newline="", errors="backslashreplace") as fh:
-            fh.write(build_ics(events))
+        library.write_atomic(p, build_ics(events), newline="", like_open=True)
         written["calendar"] = p
     if r["verdict"] != "FAIL":
         p = os.path.join(out_dir, names["task"])
-        with open(p, "w", encoding="utf-8", errors="backslashreplace") as fh:
-            fh.write(task_prompt(f, r, base, a.owner, a.library if run else None, sid))
+        library.write_atomic(p, task_prompt(f, r, base, a.owner, a.library if run else None, sid), like_open=True)
         written["scheduled_task_prompt"] = p
 
     if register:

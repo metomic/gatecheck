@@ -650,10 +650,9 @@ def main(argv=None):
     res.update(provenance.stamp())
     res["findings"] = res["findings"][: a.max_findings]
     if a.out:
-        with open(a.out, "w", encoding="utf-8", errors="backslashreplace") as fh:
-            json.dump(res, fh, indent=2, ensure_ascii=False)
-        with open(a.out.rsplit(".json", 1)[0] + ".md", "w", encoding="utf-8", errors="backslashreplace") as fh:
-            fh.write(to_md(res, res["target"]))
+        # through a temporary file and a rename: a symbolic link at the destination is replaced, not followed
+        library.write_atomic(a.out, json.dumps(res, indent=2, ensure_ascii=False), like_open=True)
+        library.write_atomic(a.out.rsplit(".json", 1)[0] + ".md", to_md(res, res["target"]), like_open=True)
     brief = dict(res)
     brief["findings"] = [f for f in res["findings"] if f["severity"] in ("high", "medium")][:60]
     # ASCII-only on the terminal: scanned code can carry bidi overrides and invisible characters.

@@ -572,5 +572,48 @@ class MarkdownInjection(unittest.TestCase):
         self.assertNotIn("## Verdict: PASS", lines)
 
 
+class PlantedSymlinks(unittest.TestCase):
+    """B3: score.py (and the other writers) opened their outputs with open(), so a symbolic link planted in a run
+    folder made them overwrite a file outside the library. Outputs are now replaced, never followed."""
+
+    def _plant(self, path, outside):
+        if os.path.lexists(path):
+            os.unlink(path)
+        os.symlink(outside, path)
+
+    def test_writers_replace_links_instead_of_following_them(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib, outside = os.path.join(d, "lib"), os.path.join(d, "outside.txt")
+            with open(outside, "w") as fh:
+                fh.write("precious")
+            run_main(score, [EXAMPLE, "--library", lib, "--quiet"])
+            sid = os.listdir(os.path.join(lib, "servers"))[0]
+            sdir = os.path.join(lib, "servers", sid)
+            run = os.path.join(sdir, [n for n in os.listdir(sdir) if n[:4].isdigit()][0])
+            for name in ("report.md", "report.html", "scored.json"):
+                self._plant(os.path.join(run, name), outside)
+            run_main(score, [os.path.join(run, "findings.json"), "--library", lib, "--quiet"])
+            self._plant(os.path.join(lib, "register.csv"), outside)
+            self._plant(os.path.join(run, "scheduled-task.md"), outside)
+            run_main(followup, ["--scored", os.path.join(run, "scored.json"), "--library", lib])
+            tools = os.path.join(d, "t.json")
+            with open(tools, "w") as fh:
+                json.dump({"tools": [{"name": "a", "description": "b"}]}, fh)
+            self._plant(os.path.join(run, "manifest.json"), outside)
+            self._plant(os.path.join(run, "manifest.md"), outside)
+            run_main(snap, ["--from-json", tools, "--out", os.path.join(run, "manifest.json")])
+            self._plant(os.path.join(run, "scan.json"), outside)
+            run_main(scan, [os.path.join(os.path.dirname(EXAMPLE)), "--out", os.path.join(run, "scan.json")])
+            with open(outside) as fh:
+                self.assertEqual(fh.read(), "precious")
+            um = os.umask(0)
+            os.umask(um)
+            for name in ("report.md", "report.html", "scored.json", "scheduled-task.md", "manifest.json", "scan.json"):
+                p = os.path.join(run, name)
+                self.assertFalse(os.path.islink(p), name)
+                self.assertEqual(os.stat(p).st_mode & 0o777, 0o666 & ~um, name)  # as open() would have made it
+            self.assertFalse(os.path.islink(os.path.join(lib, "register.csv")))
+
+
 if __name__ == "__main__":
     unittest.main()

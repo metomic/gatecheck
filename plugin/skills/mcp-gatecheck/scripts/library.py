@@ -32,6 +32,7 @@ import datetime as dt
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import urllib.parse
@@ -161,15 +162,41 @@ def rel(library, path):
 
 
 # --------------------------------------------------------------------------- atomic writes
-def write_atomic(path, text):
+def write_atomic(path, text, newline=None, like_open=False):
+    """Write text to path through a temporary file and os.replace. os.replace swaps the directory entry, so a
+    symbolic link planted at path (in a run folder, say) is replaced, never followed to a file outside the library.
+    like_open: give the file the permissions open() would (umask), for files that used to be written with open().
+    newline: as for open() ("" writes line endings exactly as given, for CSV and calendar files)."""
     d = os.path.dirname(path) or "."
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-", suffix=".gc")
     try:
+        if like_open and hasattr(os, "fchmod"):
+            um = os.umask(0)
+            os.umask(um)
+            os.fchmod(fd, 0o666 & ~um)
         # backslashreplace: a lone surrogate from untrusted input (JSON "\\ud800") is written as that escape, which
         # JSON reads back as the same character, instead of aborting the write
-        with os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace", newline=newline) as fh:
             fh.write(text)
         os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def copy_atomic(src, dst):
+    """Copy a file's bytes to dst the way write_atomic writes (a link planted at dst is replaced, not followed)."""
+    d = os.path.dirname(dst) or "."
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-", suffix=".gc")
+    try:
+        if hasattr(os, "fchmod"):
+            um = os.umask(0)
+            os.umask(um)
+            os.fchmod(fd, 0o666 & ~um)
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out)
+        os.replace(tmp, dst)
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)
