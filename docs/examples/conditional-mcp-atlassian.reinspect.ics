@@ -6,7 +6,7 @@ METHOD:PUBLISH
 BEGIN:VEVENT
 UID:mcp-atlassian-community-jira-confluence-server-0-24-8-reinspect-2027-02
  -25@gatecheck
-DTSTAMP:20261130T100557Z
+DTSTAMP:20261130T102418Z
 DTSTART;VALUE=DATE:20270225
 DTEND;VALUE=DATE:20270226
 SUMMARY:Re-inspect MCP server: mcp-atlassian (community Jira/Confluence ser
@@ -35,7 +35,7 @@ END:VEVENT
 BEGIN:VEVENT
 UID:mcp-atlassian-community-jira-confluence-server-0-24-8-conditions-2026-1
  2-25@gatecheck
-DTSTAMP:20261130T100557Z
+DTSTAMP:20261130T102418Z
 DTSTART;VALUE=DATE:20261225
 DTEND;VALUE=DATE:20261226
 SUMMARY:Check approval conditions are in place: mcp-atlassian (community Ji
