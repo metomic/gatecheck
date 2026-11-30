@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 (2026-11-30)
+**Rubric v1.3.0: hosted services are assessed on different evidence from packages.** From a calibration run against Slack's official hosted MCP server, which scored FAIL 53: about 14 of its 47 lost points were for code that no hosted service publishes, and 8 for a tool list that needs a sign-in to see.
+- **Hosted servers:** code and build criteria are rated from the operator's assurance (COD-1 and COD-2 can be strong when a SOC 2 or ISO 27001 scope names the service). COD-3 and KNV-2 are not scored when nothing can be inspected; ratings based on published evidence, such as an open-source core, stay scored. The record says its evidence basis is a hosted service.
+- **Hosted servers you can't sign in to:** when the tool definitions weren't seen (GATE-E unknown), CHG-2 isn't scored on top of the gate, and TOL-2 is at most partial, rated from the vendor's tool documentation. Documentation still can't clear GATE-E.
+- **Effect on the 22 current records** (the 20-server re-run, Slack official and GitHub): local packages unchanged; AWS Knowledge 69 to 75 and Microsoft Learn 61 to 67 (both still CONDITIONAL); Slack official 53 to 59 (62 and CONDITIONAL with TOL-2 rated from Slack's tool docs); GitHub and Context7 unchanged, because their open-source evidence was already rated. One verdict changes: Wolfram FAIL 49 to CONDITIONAL 54.
+- **Records:** a below-threshold FAIL now says what would still hold it at CONDITIONAL above the PASS line, so approvers can see whether PASS is reachable at all; `setup_conditions` counts the setup items a FAIL record lists; `request.client_auth` records how each requested client signs in.
+- **`snapshot_tools.py` auth probe** reports the token endpoint's auth methods and grant profiles, and notes when there's no dynamic client registration (each AI client needs a pre-registered app) or an identity-assertion grant (possible enterprise-managed authorisation).
+- 10 new tests (`tests/test_v130.py`), 253 in total.
+
 ## 1.2.1 (2026-11-30)
 Fixes from a re-run of the 20-server batch on v1.2.0 (3 PASS, 4 CONDITIONAL, 13 FAIL, against 0, 10 and 10 on v1.0.15). **Rubric v1.2.1.**
 - **Servers scored on a lower data tier are CONDITIONAL at best.** When `server_data_tier` lowers the thresholds, the condition to keep higher-tier content out of what the agent sends is now required, not recommended. AWS Knowledge had passed at 70.2 on the Public line while nothing was known about what happens to queries sent from a Confidential session. Re-scoring the re-run's 20 records with all of v1.2.1, two verdicts change: AWS Knowledge PASS 70 to CONDITIONAL 69, and Wolfram CONDITIONAL 52 to FAIL 49 (just under the Public line of 50, after losing the AUT-3 points it hadn't earned).

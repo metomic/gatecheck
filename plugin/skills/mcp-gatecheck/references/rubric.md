@@ -1,4 +1,4 @@
-# GATECHECK rubric (v1.2.1)
+# GATECHECK rubric (v1.3.0)
 
 The machine-readable version is `assets/rubric.json`. If the two ever disagree, `rubric.json` is what `score.py` uses, so fix the discrepancy.
 
@@ -99,7 +99,9 @@ Outbound communication includes obvious channels (send email, post message, crea
 | COD-2 Dependency & install hygiene | 4 | Lockfile, modest dependency tree, no install scripts, no runtime code download | Large/loosely pinned tree or benign build scripts | Install scripts that fetch/execute; runtime code download |
 | COD-3 Code risk patterns | 4 | Static review clean or all hits mitigated | Hits needing mitigation (SSRF-able fetch, broad filesystem access) | Model input reaches shell/eval/unrestricted paths/raw SQL |
 
-For vendor-hosted remote servers you usually can't see the code. Rate COD-1 and COD-2 from the vendor's assurance (SOC 2 change management, secure SDLC statements) and say so; partial is normal. COD-3 is `unknown` unless the vendor publishes source or a pen-test summary.
+**Hosted services (v1.3.0).** A hosted server's code can't be inspected, so it is assessed on different evidence from a package you download. Rate COD-1 and COD-2 from the operator's assurance: strong when a SOC 2 Type 2 or ISO 27001 scope names the service and covers secure development, change management and patching (or its open-source core shows it), partial when the assurance doesn't cover the service. COD-3 and KNV-2 are rated only from what the operator publishes (an open-source core, a pen-test summary); if nothing can be inspected, leave them `unknown` and `score.py` doesn't score them. The operator's assurance (HST-1) and its advisory record (KNV-1) carry that risk instead. The record says its evidence basis is a hosted service, so a hosted 70 and a repository's 70 can be told apart.
+
+**Hosted servers you can't sign in to.** When the tool definitions couldn't be captured (GATE-E unknown), CHG-2 isn't scored (GATE-E already covers the gap) and TOL-2 is at most partial: rate it from the vendor's documentation if it lists every tool with its parameters, otherwise leave it unknown. Documentation can't clear GATE-E.
 
 ### H: Hosting & data handling (10)
 | ID | Wt | Strong | Partial | Weak |

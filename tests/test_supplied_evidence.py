@@ -128,10 +128,10 @@ class OpenQuestionsAndAssistedChecks(unittest.TestCase):
         f = _findings(ratings)
         r, md, html = _run(f)
         oq = r["open_questions"]
-        self.assertEqual(oq["criteria"], ["COD-3", "HST-1", "HST-2"])
+        self.assertEqual(oq["criteria"], ["HST-1", "HST-2"])  # COD-3 unknown on a hosted server isn't scored (v1.3.0)
         self.assertEqual(oq["potential_score"], 96)  # only EGR-2 (4 points, weak) is a real gap
         self.assertTrue(oq["reaches_pass_line"])
-        self.assertIn("Open questions: up to 96/100 if the 3 unverified criteria are answered favourably "
+        self.assertIn("Open questions: up to 96/100 if the 2 unverified criteria are answered favourably "
                       "(PASS needs 80). This is not the score.", md)
         self.assertIn("This is not the score.", html)
         self.assertLess(r["score"], 96)
@@ -176,7 +176,7 @@ class UpdateRunsAndRegister(unittest.TestCase):
 
     def test_register_columns(self):
         f = _hst2("strong", ["E1"], _doc())
-        f["criteria"]["COD-3"]["rating"] = "unknown"
+        f["criteria"]["EGR-2"]["rating"] = "unknown"
         r = score.score(f, RUBRIC)
         row = followup.register_row(f, r, None, "srv", "sid", "report.html", "2027-01-01")
         self.assertEqual((row["supplied_documents"], row["open_questions"]), ("E1", 1))
