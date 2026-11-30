@@ -242,7 +242,7 @@ When the user brings answers or documents for an earlier record ("here's AWS's D
 
 1. Find the latest run for the server (`library.py list`) and start a new run with `library.py start ... --mode update`. Copy the earlier `findings.json` into it, set `assessment.mode` to `update`, `assessment.date` to today and `assessment.updates` to the earlier run's folder name.
 2. Add each document to `supplied_evidence` with its four checks (Step 5), and change only the ratings the new evidence decides, citing it with `evidence_refs` and saying what changed in the evidence. Results from an assisted check are ordinary evidence (a command output or a screenshot reference).
-3. Score and run the follow-ups as usual (Steps 6 and 7). The earlier record stays as it was, so the history shows what changed and why.
+3. Score and run the follow-ups as usual (Steps 6 and 7). The earlier record stays as it was, so the history shows what changed and why. In the reply, give the new record's link directly under the verdict, as in Step 8.
 
 Answers never raise a rating on their own say-so: a claim with no document behind it, or "available on request", stays unknown.
 
