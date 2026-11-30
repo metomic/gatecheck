@@ -308,7 +308,7 @@
       "title": "Code risk patterns",
       "weight": 4,
       "na_allowed": "hosted",
-      "strong": "Static review found no risky patterns, or every hit is mitigated (path canonicalisation, parameterised queries, no shell with model-controlled input, URL allow-lists). Hosted service: rated only from what the operator publishes (open-source core, pen-test summary); if nothing can be inspected it is not scored.",
+      "strong": "The code that implements the tools and install hooks was read and has no risky patterns, or every hit is mitigated (path canonicalisation, parameterised queries, no shell with model-controlled input, URL allow-lists). A scan with no hits is not enough. Hosted service: rated only from what the operator publishes (open-source core, pen-test summary); if nothing can be inspected it is not scored.",
       "partial": "Hits that need mitigation, e.g. fetch of model-supplied URLs (SSRF) or broad filesystem access without allow-listing.",
       "weak": "Model-controlled input reaches shell, eval, unrestricted filesystem paths or raw SQL.",
       "condition": "Restrict what the server process can reach: run it with least-privilege OS permissions (a container for shared or hosted deployments), no access to unrelated credentials, and an egress allow-list where feasible.",
