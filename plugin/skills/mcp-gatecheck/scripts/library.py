@@ -21,7 +21,8 @@ Usage (start a run before collecting evidence, so everything lands in one folder
   python3 library.py start --library gatecheck-reports --npm mcp-remote@0.1.15
   python3 library.py start --library gatecheck-reports --github github/github-mcp-server --version 0.24.0
   python3 library.py start --library gatecheck-reports --url https://mcp.example.com/mcp --mode reinspection
-  python3 library.py list  --library gatecheck-reports            # servers, latest verdict, next review
+  python3 library.py list  --library gatecheck-reports            # servers, latest verdict, next review (JSON)
+  python3 library.py list  --library gatecheck-reports --table    # the same as one Markdown table, overdue first
   python3 library.py index --library gatecheck-reports            # rebuild index.md from server.json files
 """
 from __future__ import annotations
@@ -308,23 +309,87 @@ def _produced_short(latest):
     return " ".join(x for x in (f"v{v}", kind) if x) + (", modified" if pf.get("modified") else "")
 
 
+def review_status(latest, today=None):
+    """'overdue by 12 days', 'due in 9 days' (30 days or less), or '' for a review further away or none."""
+    nr = latest.get("next_review")
+    if not nr:
+        return ""
+    try:
+        days = (dt.date.fromisoformat(str(nr)[:10]) - (today or dt.date.today())).days
+    except ValueError:
+        return ""
+    if days < 0:
+        return f"overdue by {-days} day{'s' if days != -1 else ''}"
+    if days <= 30:
+        return "due today" if days == 0 else f"due in {days} day{'s' if days != 1 else ''}"
+    return ""
+
+
+def _next_review_text(lt):
+    return lt.get("next_review") or ("n/a" if lt.get("verdict") == "NOT_ASSESSED" else "on resubmission")
+
+
+def _review_order(i):
+    """Overdue first, then the soonest review, then servers with no review date (FAIL, not assessed)."""
+    return str((i.get("latest") or {}).get("next_review") or "9999")
+
+
+def _short(text, limit=24):
+    """Long free-text versions in older records ('unversioned (serverInfo reports 1.0.0; ...)') stretch the table."""
+    text = " ".join(str(text if text is not None else "").split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def summary_table(library, today=None):
+    """One Markdown table of every server scanned into this library: its latest verdict, the version and date
+    scanned, and when it is next due. Read-only. Used by `library.py list --table` and the skill's Summary mode."""
+    today = today or dt.date.today()
+    rows = sorted(servers(library), key=_review_order)
+    L = ["| Server | Latest verdict | Score | Version scanned | Last scanned | Gatecheck | Next review | Review status |",
+         "|---|---|---|---|---|---|---|---|"]
+    counts = {}
+    for i in rows:
+        lt = i.get("latest") or {}
+        counts[lt.get("verdict") or "unknown"] = counts.get(lt.get("verdict") or "unknown", 0) + 1
+        st = review_status(lt, today)
+        L.append(f"| {_md(i.get('name') or i.get('server_id'))} | {_md(lt.get('verdict'))} | "
+                 f"{_md('' if lt.get('score') is None else lt.get('score'))} | {_md(_short(lt.get('version')))} | "
+                 f"{_md(lt.get('date'))} | {_md('v' + lt['gatecheck_version'] if lt.get('gatecheck_version') else 'unknown')} | "
+                 f"{_md(_next_review_text(lt))} | {('**' + st + '**') if st.startswith('overdue') else st} |")
+    if not rows:
+        return "No MCP servers have been scanned into this library yet.\n"
+    order = ("PASS", "CONDITIONAL", "FAIL", "NOT_ASSESSED")
+    total = ", ".join(f"{counts[k]} {k}" for k in sorted(counts, key=lambda k: order.index(k) if k in order else 9))
+    overdue = sum(1 for i in rows if review_status(i.get("latest") or {}, today).startswith("overdue"))
+    L += ["", f"{len(rows)} server{'s' if len(rows) != 1 else ''}: {total}."
+          + (f" {overdue} review{'s are' if overdue != 1 else ' is'} overdue." if overdue else "")]
+    pending = unscored_runs(library)
+    if pending:
+        n = sum(len(v) for v in pending.values())
+        L.append(f"{n} run{'s were' if n != 1 else ' was'} started but never scored: run `library.py list` for details.")
+    return "\n".join(L) + "\n"
+
+
 def write_index(library):
     rows = servers(library)
     L = ["# Gatecheck report library", "",
          "One folder per MCP server under `servers/`, one dated folder per run. `runs.jsonl` lists every run; "
          "`register.csv` has one row per server. This index is rebuilt automatically.", "",
-         "| Server | Latest verdict | Score | Version | Assessed | Next review | Baseline | Gatecheck | Report |",
-         "|---|---|---|---|---|---|---|---|---|"]
-    for i in sorted(rows, key=lambda r: str((r.get("latest") or {}).get("next_review") or "9999")):
+         "| Server | Latest verdict | Score | Version | Assessed | Next review | Review status | Baseline | Gatecheck | Report |",
+         "|---|---|---|---|---|---|---|---|---|---|"]
+    for i in sorted(rows, key=_review_order):
         lt = i.get("latest") or {}
         report = lt.get("report")
         L.append(f"| {_md(i.get('name') or i.get('server_id'))} (`{_md(i.get('server_id'))}`) | {_md(lt.get('verdict'))} | "
                  f"{_md(lt.get('score'))} | {_md(lt.get('version'))} | {_md(lt.get('date'))} | "
-                 f"{_md(lt.get('next_review') or ('n/a' if lt.get('verdict') == 'NOT_ASSESSED' else 'on resubmission'))} | {'yes' if i.get('baseline') else 'no'} | "
+                 f"{_md(_next_review_text(lt))} | {review_status(lt) or '-'} | {'yes' if i.get('baseline') else 'no'} | "
                  f"{_md(_produced_short(lt))} | "
                  + (f"[report]({urllib.parse.quote(report)})" if report else "-") + " |")
     if not rows:
-        L.append("| (none yet) | | | | | | | | |")
+        L.append("| (none yet) | | | | | | | | | |")
+    else:
+        L += ["", "The review status is as of the last time this index was rebuilt. For an up-to-date summary, run "
+              "`library.py list --table`."]
     write_atomic(os.path.join(library, INDEX), "\n".join(L) + "\n")
 
 
@@ -369,6 +434,10 @@ def main(argv=None):
     for name in ("list", "index"):
         p = sub.add_parser(name)
         p.add_argument("--library", default="gatecheck-reports")
+        if name == "list":
+            p.add_argument("--table", action="store_true",
+                           help="print one Markdown table of every server: latest verdict, version, date, next review")
+            p.add_argument("--today", help=argparse.SUPPRESS)  # YYYY-MM-DD, for tests
     a = ap.parse_args(argv)
 
     if a.cmd == "start":
@@ -381,6 +450,10 @@ def main(argv=None):
     if a.cmd == "index":
         write_index(a.library)
         print(os.path.join(a.library, INDEX))
+        return 0
+    if getattr(a, "table", False):
+        today = dt.date.fromisoformat(a.today) if a.today else None
+        sys.stdout.write(summary_table(a.library, today))
         return 0
     rows = [{"server_id": i.get("server_id"), "name": i.get("name"), **{k: (i.get("latest") or {}).get(k) for k in
              ("verdict", "score", "version", "date", "next_review", "report", "gatecheck_version")}, "baseline": bool(i.get("baseline"))}

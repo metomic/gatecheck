@@ -23,6 +23,8 @@ Security and GRC teams are being asked to connect every business system to one o
 
 ![Example decision record](docs/examples/conditional-mcp-atlassian.png)
 
+Ask "what have I scanned?" for a one-table summary of every server in your report library: latest verdict, version, date, and when each is due for review.
+
 See the example outputs in [`docs/examples/`](docs/examples/): a real CONDITIONAL review of a popular community Jira/Confluence server (as of 25 Nov 2026, from its public PyPI, GitHub and OSV records; the project may have changed since), a FAIL for a synthetic look-alike modelled on the 2025 postmark-mcp incident, a rug-pull drift report, a calendar reminder and a register.
 
 ## Quick start (Claude Code)
