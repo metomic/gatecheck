@@ -217,6 +217,8 @@ def _safe_target(root_real, name):
 def _write_entry(src, target, budget):
     """Copy one archive entry to a new regular file (never through a link, never with special mode bits)."""
     os.makedirs(os.path.dirname(target), exist_ok=True)
+    if os.path.isdir(target):  # Windows reports this as PermissionError, so name the clash on every platform
+        raise IsADirectoryError(target)
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     written = 0
     with os.fdopen(os.open(target, flags, 0o644), "wb") as dst:

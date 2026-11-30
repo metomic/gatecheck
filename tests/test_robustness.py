@@ -657,7 +657,9 @@ class StdioHandOver(unittest.TestCase):
                 fh.write(f"import json, os\njson.dump(dict(os.environ), open({envfile!r}, 'w'))\n")
             saved = {k: os.environ.get(k) for k in ("HTTPS_PROXY", "https_proxy")}
             os.environ["HTTPS_PROXY"] = "http://alice:s3cret@proxy.corp:8080"
-            os.environ["https_proxy"] = "http://proxy.corp:3128"
+            two_names = os.name != "nt"  # Windows variable names ignore case, so there is only one variable there
+            if two_names:
+                os.environ["https_proxy"] = "http://proxy.corp:3128"
             try:
                 s = snap.StdioSession(f"{sys.executable} {script}", {}, 5)
                 s.proc.wait(timeout=10)
@@ -672,7 +674,8 @@ class StdioHandOver(unittest.TestCase):
             with open(envfile) as fh:
                 env = json.load(fh)
             self.assertEqual(env["HTTPS_PROXY"], "http://proxy.corp:8080")
-            self.assertEqual(env["https_proxy"], "http://proxy.corp:3128")
+            if two_names:
+                self.assertEqual(env["https_proxy"], "http://proxy.corp:3128")
             self.assertNotIn("s3cret", json.dumps(env))
             self.assertIn("HTTPS_PROXY: proxy credentials were removed before starting the server", s.log)
             self.assertFalse(os.path.exists(home))
