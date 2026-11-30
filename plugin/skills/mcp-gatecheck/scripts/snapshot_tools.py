@@ -732,7 +732,36 @@ B64 = re.compile(r"[A-Za-z0-9+/]{80,}={0,2}")
 # An embedded PNG/JPEG/GIF/WebP icon (MCP tool "icons") is an image, not hidden text. SVG is still checked:
 # it is text and can carry anything.
 RASTER_DATA_URI = re.compile(r"\s*data:image/(png|jpe?g|gif|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/]*={0,2}\s*\Z", re.I)
-EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")  # reference pattern; see find_email()
+_EMAIL_LOCAL = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._%+-")
+_EMAIL_DOMAIN = re.compile(r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_CSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def find_email(txt):
+    """The first email address in txt, or None: the same answer as EMAIL.search(txt), in linear time.
+    The plain regex retries from every character of a long run of letters (quadratic), so one 200,000-character
+    description stalled a capture for half a minute. This starts from each '@' instead."""
+    at = txt.find("@")
+    while at != -1:
+        start = at
+        while start > 0 and txt[start - 1] in _EMAIL_LOCAL:
+            start -= 1
+        if start < at:
+            m = _EMAIL_DOMAIN.match(txt, at + 1)
+            if m:
+                return txt[start:m.end()]
+        at = txt.find("@", at + 1)
+    return None
+
+
+def has_ansi(txt):
+    """True when ANSI.search(txt) would match, in linear time (the OSC half of ANSI rescans to the end of the
+    text from every 'ESC ]' when no BEL follows)."""
+    if _CSI.search(txt):
+        return True
+    osc = txt.find("\x1b]")
+    return osc != -1 and txt.find("\x07", osc + 2) != -1
 URL = re.compile(r"https?://[^\s\"'<>)]+", re.I)
 
 PATTERNS = [
@@ -826,7 +855,7 @@ def poison_checks(defn):
         total_len += len(txt)
         if INVISIBLE.search(txt) or TAG_CHARS.search(txt) or VARIATION_SUPP.search(txt):
             flags.append(("high", f"hidden/invisible Unicode characters in {path}"))
-        if ANSI.search(txt):
+        if has_ansi(txt):
             flags.append(("high", f"terminal escape sequences in {path}"))
         elif CTRL.search(txt):
             flags.append(("medium", f"control characters in {path}"))
@@ -839,8 +868,9 @@ def poison_checks(defn):
             if m:
                 snippet = txt[max(0, m.start() - 30): m.end() + 30].replace("\n", " ")
                 flags.append((sev, f"{label} in {path}: “{snippet.strip()[:140]}”"))
-        if EMAIL.search(txt):
-            flags.append(("medium", f"email address in {path}: {EMAIL.search(txt).group(0)}"))
+        email = find_email(txt)
+        if email:
+            flags.append(("medium", f"email address in {path}: {email}"))
         for u in URL.findall(txt)[:3]:
             flags.append(("low", f"URL in {path}: {u[:100]}"))
     desc = defn.get("description") or ""
