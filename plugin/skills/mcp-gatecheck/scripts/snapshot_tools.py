@@ -852,6 +852,16 @@ _EMAIL_DOMAIN = re.compile(r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _CSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 
+def clean_text(s, limit=2000):
+    """Server-supplied text (an HTTP reason phrase, a JSON-RPC error, a header) for the manifest and the terminal:
+    terminal escape sequences, control characters and invisible/bidirectional characters removed, length capped.
+    Printable text, including non-ASCII, is kept."""
+    s = _CSI.sub("", str(s))
+    s = CTRL.sub(" ", s.replace("\r", " ").replace("\n", " ").replace("\t", " "))
+    s = INVISIBLE.sub("", TAG_CHARS.sub("", s))
+    return s if limit is None or len(s) <= limit else s[:limit] + "…"
+
+
 def find_email(txt):
     """The first email address in txt, or None: the same answer as EMAIL.search(txt), in linear time.
     The plain regex retries from every character of a long run of letters (quadratic), so one 200,000-character
@@ -1522,6 +1532,17 @@ def main(argv=None):
                      "summary": {"captured": bool(t), "total": len(t), "capabilities": caps,
                                  "resources": len(res), "flagged": flagged, "max_poisoning_severity": max_sev,
                                  "manifest_fingerprint": baseline_fp, "code_literals_fingerprint": fp if status == "from-source" else None}})
+    # Text that came from the server (reason phrases, error objects, headers) is cleaned before it is stored or
+    # shown: an escape sequence in manifest.json would act on the terminal of whoever reads it.
+    if manifest.get("error"):
+        manifest["error"] = clean_text(manifest["error"])
+    manifest["notes"] = [clean_text(n, None) if isinstance(n, str) else n for n in manifest["notes"]]
+    ap_ = manifest.get("auth_probe") or {}
+    for k in ("unauthenticated_initialize", "www_authenticate"):
+        if isinstance(ap_.get(k), str):
+            ap_[k] = clean_text(ap_[k])
+    if isinstance(ap_.get("notes"), list):
+        ap_["notes"] = [clean_text(n, None) if isinstance(n, str) else n for n in ap_["notes"]]
     text = json.dumps(manifest, indent=2, ensure_ascii=False)
     if args.out:
         # write_atomic: a lone surrogate is written as the JSON escape it arrived as, and a symbolic link at the

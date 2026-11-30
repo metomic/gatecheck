@@ -707,5 +707,29 @@ class StdioHandOver(unittest.TestCase):
             self.assertTrue(any("not on the command line" in n for n in m["notes"] if isinstance(n, str)))
 
 
+class ServerTextInOutputs(unittest.TestCase):
+    """B6: the server's HTTP reason phrase (and JSON-RPC error text) went into manifest.error and notes with any
+    escape or control characters in it."""
+
+    def test_reason_phrase_is_cleaned(self):
+        def route(h):
+            h.send_response(500, "Oops \x1b]0;pwned\x07\x1b[31mRED\x9b")
+            h.send_header("Content-Length", "0")
+            h.end_headers()
+        with tempfile.TemporaryDirectory() as d, http_server({"*": route}) as (base, _):
+            out = os.path.join(d, "m.json")
+            run_main(snap, ["--url", base + "/mcp", "--no-auth-probe", "--timeout", "5", "--out", out])
+            with open(out, encoding="utf-8") as fh:
+                m = json.load(fh)
+        self.assertIn("Oops", m["error"])
+        self.assertIn("RED", m["error"])
+        for bad in ("\x1b", "\x07", "\x9b"):
+            self.assertNotIn(bad, m["error"])
+            self.assertNotIn(bad, json.dumps(m["notes"], ensure_ascii=False))
+
+    def test_clean_text_keeps_printable_text(self):
+        self.assertEqual(snap.clean_text("caf\u00e9 \u201cquoted\u201d \x1b[1mbold\x1b[0m"), "caf\u00e9 \u201cquoted\u201d bold")
+
+
 if __name__ == "__main__":
     unittest.main()
