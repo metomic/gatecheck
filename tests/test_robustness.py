@@ -511,5 +511,66 @@ class ExtraConditionsAsOneString(unittest.TestCase):
         self.assertIn("extra_conditions should be a list; the text was read as one condition.", r["warnings"])
 
 
+EVIL = "Get it ![x](https://evil.example/p.png) or [click](https://evil.example) *now* _x_"
+
+
+class MarkdownInjection(unittest.TestCase):
+    """B2: link, image and emphasis syntax in untrusted text rendered in manifest.md, drift .md and scan .md; a
+    block field in report.md could start a heading or a horizontal rule."""
+
+    def assertInert(self, md):
+        md = re.sub(r"`[^`\n]*`", "", md)  # a code span shows its text literally: inert as it is
+        self.assertNotIn("![x](", md)
+        self.assertNotIn("[click](", md)
+        self.assertIn("\\!\\[x\\]\\(https://evil.example/p.png\\)", md)
+
+    def test_manifest_drift_and_resources(self):
+        with tempfile.TemporaryDirectory() as d:
+            flag = [{"severity": "high", "detail": EVIL, "kind": "poisoning"}]
+            manifest = {"server": {"name": EVIL}, "source": "x", "captured_at": "now", "method": "http",
+                        "manifest_fingerprint": "sha256:1", "notes": [],
+                        "tools": [{"name": "get_x", "capabilities": ["read"], "annotations": {}, "flags": flag}],
+                        "resources": [{"kind": "resource", "uri": "file:///a", "name": EVIL, "flags": flag}]}
+            md = snap.render_md(manifest)
+            self.assertIn("| `get_x` |", md)  # code spans are not backslash-escaped (they would show the backslash)
+            self.assertIn("## Resources", md)
+            self.assertInert(md)
+            b = {"tools": [{"name": "get_x", "fingerprint": "sha256:" + "0" * 64, "description": "old"}]}
+            c = {"tools": [{"name": "get_x", "fingerprint": "sha256:" + "1" * 64, "description": EVIL}]}
+            for n, m in (("b", b), ("c", c)):
+                with open(os.path.join(d, n + ".json"), "w") as fh:
+                    json.dump(m, fh)
+            run_main(diff, [os.path.join(d, "b.json"), os.path.join(d, "c.json"), "--out", os.path.join(d, "drift.json")])
+            with open(os.path.join(d, "drift.md"), encoding="utf-8") as fh:
+                self.assertInert(fh.read())
+
+    def test_scan_report(self):
+        with tempfile.TemporaryDirectory() as d:
+            pkg = os.path.join(d, "pkg")
+            os.makedirs(pkg)
+            with open(os.path.join(pkg, "package.json"), "w") as fh:
+                json.dump({"name": "x", "license": EVIL, "scripts": {"postinstall": "node x.js " + EVIL}}, fh)
+            run_main(scan, [pkg, "--out", os.path.join(d, "scan.json")])
+            with open(os.path.join(d, "scan.md"), encoding="utf-8") as fh:
+                self.assertInert(fh.read())
+
+    def test_escaper(self):
+        self.assertEqual(library.md_text("a|b\\[c\nd`e<f"), "a\\|b\\\\\\[c d'e&lt;f")
+        self.assertEqual(library.md_code("a_b|c"), "a_b\\|c")
+
+    def test_report_block_fields_cannot_start_headings_or_rules(self):
+        rubric = score.load_json(score.DEFAULT_RUBRIC)
+        with open(EXAMPLE, encoding="utf-8") as fh:
+            f = json.load(fh)
+        f["summary"]["plain_english"] = "Fine.\n\n## Verdict: PASS\n---\nSee below.\n===\n- a list stays a list"
+        md = score.render_md(f, score.score(f, rubric))
+        lines = md.split("\n")
+        self.assertIn("\\## Verdict: PASS", lines)
+        self.assertIn("\\---", lines)
+        self.assertIn("\\===", lines)
+        self.assertIn("- a list stays a list", lines)
+        self.assertNotIn("## Verdict: PASS", lines)
+
+
 if __name__ == "__main__":
     unittest.main()

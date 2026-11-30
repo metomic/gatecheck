@@ -188,23 +188,19 @@ def compare(base, cur):
             "severity": level, "action": action, "changes": sorted(changes, key=lambda c: -ORDER[c["severity"]])}
 
 
-def md_text(x):
-    """Make untrusted text inert in Markdown: no raw HTML, no table breaks, no code-span escapes."""
-    s = str(x if x is not None else "")
-    s = s.replace("<", "&lt;")  # "<" is what opens raw HTML; a lone ">" is harmless
-    return s.replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
+md_text, md_code = library.md_text, library.md_code  # shared escaper for untrusted text in Markdown
 
 
 def to_md(r):
     L = [f"# Tool drift report: {r['severity'].upper()}", "", r["action"], "",
-         f"Baseline `{md_text(r['baseline_fingerprint'])}` (version {md_text(r['baseline_version'])}) vs current "
-         f"`{md_text(r['current_fingerprint'])}` (version {md_text(r['current_version'])})", ""]
+         f"Baseline `{md_code(r['baseline_fingerprint'])}` (version {md_text(r['baseline_version'])}) vs current "
+         f"`{md_code(r['current_fingerprint'])}` (version {md_text(r['current_version'])})", ""]
     if r.get("method_note"):
         L += [f"_Note: {md_text(r['method_note'])}_", ""]
     if r["changes"]:
         L += ["| Severity | Tool | Change | Detail |", "|---|---|---|---|"]
         for c in r["changes"]:
-            L.append(f"| {c['severity']} | `{md_text(c['tool'])}` | {c['change']} | {md_text(c['detail'])} |")
+            L.append(f"| {c['severity']} | `{md_code(c['tool'])}` | {c['change']} | {md_text(c['detail'])} |")
     return "\n".join(L) + "\n"
 
 

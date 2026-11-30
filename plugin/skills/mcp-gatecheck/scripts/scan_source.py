@@ -43,6 +43,7 @@ import urllib.parse
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import library  # noqa: E402  (sibling module: shared Markdown escaping)
 import provenance  # noqa: E402  (sibling module: version and where it runs from)
 
 CODE_EXT = {".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".py", ".go", ".rs", ".java", ".kt",
@@ -584,11 +585,7 @@ def scan(root, archive_skipped=None):
             "mcp_evidence": mcp_ev, "package": manifest_info, "outbound_hosts": host_list, "findings": trimmed}
 
 
-def md_text(x):
-    """Make untrusted text inert in Markdown: no raw HTML, no table breaks, no code-span escapes."""
-    s = str(x if x is not None else "")
-    s = s.replace("<", "&lt;")  # "<" is what opens raw HTML; a lone ">" is harmless
-    return s.replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
+md_text, md_code = library.md_text, library.md_code  # shared escaper for untrusted text in Markdown
 
 
 def to_md(res, target):
@@ -623,7 +620,7 @@ def to_md(res, target):
     for f in res["findings"]:
         if f["severity"] == "info":
             continue
-        L.append(f"| {f['severity']} | {f['rule']} | {md_text(f['file'])}:{f['line']} | `{md_text(f['snippet'][:120])}` "
+        L.append(f"| {f['severity']} | {f['rule']} | {md_text(f['file'])}:{f['line']} | `{md_code(f['snippet'][:120])}` "
                  f"| {md_text(f['meaning'])} |")
     return "\n".join(L) + "\n"
 

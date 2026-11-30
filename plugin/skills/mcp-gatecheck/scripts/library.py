@@ -304,6 +304,25 @@ def unscored_runs(library):
     return out
 
 
+# --------------------------------------------------------------------------- Markdown for untrusted text
+_MD_PUNCT = re.compile(r"([\\\[\]()!*_])")
+
+
+def md_code(x):
+    """Untrusted text for inside a `code span` in a table: a code span shows backslashes and brackets literally,
+    so only what could end the span, the cell or the line is changed."""
+    s = str(x if x is not None else "")
+    s = s.replace("<", "&lt;")
+    return s.replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
+
+
+def md_text(x):
+    """Untrusted text for plain Markdown (a table cell or a line): inert. No raw HTML ("<"), no table breaks,
+    no code spans, no new lines, and no link, image or emphasis syntax (backslash-escaped, so it still reads the
+    same when rendered). Shared by the manifest, drift and source-scan reports."""
+    return md_code(_MD_PUNCT.sub(r"\\\1", str(x if x is not None else "")))
+
+
 def _md(x):
     s = str(x if x is not None else "")
     return s.replace("<", "&lt;").replace("|", "\\|").replace("`", "'").replace("[", "\\[").replace("]", "\\]") \

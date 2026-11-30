@@ -60,6 +60,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import library  # noqa: E402  (sibling module: shared Markdown escaping)
 import oauth_signin  # noqa: E402  (sibling module: interactive sign-in for --oauth)
 import provenance  # noqa: E402  (sibling module: version and where it runs from)
 
@@ -1218,12 +1219,8 @@ def read_header_file(path):
         return parse_header_lines(fh.readlines(), path)
 
 
-def md_text(x):
-    """Make untrusted text inert in Markdown: no raw HTML, no table breaks, no code-span escapes."""
-    s = str(x if x is not None else "")
-    s = s.replace("<", "&lt;")  # "<" is what opens raw HTML; a lone ">" is harmless
-    s = s.replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
-    return s
+# Untrusted text in the Markdown table: the escaper shared with the drift and source-scan reports.
+md_text, md_code = library.md_text, library.md_code
 
 
 def render_md(manifest):
@@ -1245,14 +1242,14 @@ def render_md(manifest):
     for t in manifest["tools"]:
         ann = ", ".join(f"{k}={v}" for k, v in (t.get("annotations") or {}).items() if str(k).endswith("Hint"))
         fl = "; ".join(f"{f['severity']}: {f['detail']}" for f in t["flags"] if f["severity"] in ("high", "medium"))
-        L.append(f"| `{md_text(t['name'])}` | {', '.join(t['capabilities'])} | {md_text(ann) or '-'} | {md_text(fl) or '-'} |")
+        L.append(f"| `{md_code(t['name'])}` | {', '.join(t['capabilities'])} | {md_text(ann) or '-'} | {md_text(fl) or '-'} |")
     if manifest.get("resources"):
         L += ["", f"## Resources ({len(manifest['resources'])}, listed only; contents not read)", "",
               f"Fingerprint `{manifest.get('resources_fingerprint')}`", "",
               "| Kind | URI | Name | Flags |", "|---|---|---|---|"]
         for r in manifest["resources"]:
             fl = "; ".join(f"{f['severity']}: {f['detail']}" for f in r["flags"] if f["severity"] in ("high", "medium"))
-            L.append(f"| {r['kind']} | `{md_text(r.get('uri') or r.get('uriTemplate'))}` | {md_text(r.get('name'))} | {md_text(fl) or '-'} |")
+            L.append(f"| {r['kind']} | `{md_code(r.get('uri') or r.get('uriTemplate'))}` | {md_text(r.get('name'))} | {md_text(fl) or '-'} |")
     return "\n".join(L) + "\n"
 
 

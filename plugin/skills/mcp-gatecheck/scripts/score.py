@@ -987,6 +987,10 @@ def unverified_text(r):
     return f"{r['unknown_share']}% of points" + (f", {n} gate{'s' if n != 1 else ''} not verified" if n else "")
 
 
+# ATX heading, thematic break (---, ***, ___), or setext underline (=== or ---)
+BLOCK_START = re.compile(r"\s{0,3}(#{1,6}(\s|$)|([-*_])(\s*\3){2,}\s*$|=+\s*$|-+\s*$)")
+
+
 def md(x, inline=True):
     """Make untrusted text inert in Markdown: no raw HTML, no link or code syntax. Inline values also lose
     line breaks so they cannot start new blocks."""
@@ -1005,7 +1009,13 @@ def md(x, inline=True):
             p = p.replace("<", "&lt;")  # "<" is what opens raw HTML; a lone ">" is harmless
             out.append(p.replace("[", "\\[").replace("]", "\\]"))
     t = "".join(out)
-    return " ".join(t.split("\n")) if inline else t
+    if inline:
+        return " ".join(t.split("\n"))
+    # A block value keeps its paragraphs, but no line may start a heading or a horizontal rule (or turn the line
+    # above into a heading), which would let the text pose as a section of the record. The first character is
+    # escaped, so the line still reads the same.
+    return "\n".join(re.sub(r"^(\s{0,3})([#=*_-])", r"\1\\\2", ln) if BLOCK_START.match(ln) else ln
+                     for ln in t.split("\n"))
 
 
 def cell(x):
