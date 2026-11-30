@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.2 (2026-11-30)
+**The score holds for the access assessed.** Slack's official server lists only the tools the granted scopes allow: with all 30 scopes it scored CONDITIONAL 61, and the same findings with read-only scopes score about 70. Rubric v1.3.0 is unchanged.
+- New optional `request.access_scope` (`profile`: full, read-write, read-only or least-privilege; `granted`; `narrower`). The record says which access the score holds for. With full or read-write access, it says a narrower set can score differently and is assessed as its own request; with read-only or least-privilege access, it says wider scopes need a re-assessment.
+- SKILL.md and the prompt edition say when to record it. The findings template includes it.
+- 3 new tests (`tests/test_v142.py`), 272 in total.
+
 ## 1.4.1 (2026-11-30)
 **Handshake diagnostics, from the signed-in Slack capture.** Sign-in to Slack's official server worked, but the MCP handshake failed and the manifest said only "HTTP 400: Bad Request" and "this may not be an MCP endpoint". Slack's actual reason, "App is not enabled for Slack MCP server access", was thrown away. Rubric v1.3.0 is unchanged.
 - **Error responses carry the server's reason:** the JSON-RPC error message, OAuth error or plain text, with control characters removed and the length capped at 200.

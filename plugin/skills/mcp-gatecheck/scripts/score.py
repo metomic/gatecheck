@@ -114,7 +114,8 @@ def make_template(rubric):
             "users": "", "systems": [], "data_tier": "public|internal|confidential|restricted",
             "server_data_tier": "", "server_data_tier_basis": "",
             "write_needed": False, "business_use": True, "business_use_evidence": "", "assumptions": [],
-            "client_auth": [{"client": "", "route": "per-user OAuth|PAT|shared key|none", "result": ""}]
+            "client_auth": [{"client": "", "route": "per-user OAuth|PAT|shared key|none", "result": ""}],
+            "access_scope": {"profile": "full|read-write|read-only|least-privilege", "granted": "", "narrower": ""}
         },
         "scope": {
             "status": "in-scope|out-of-scope", "presented_as_mcp": True,
@@ -657,6 +658,7 @@ def score(findings, rubric):
         "evidence_basis": {"hosted": not self_operated, "not_scored": not_scored},
         "approved_version": str(server.get("approved_version") or "").strip(),
         "auth_not_scored": {"credentials": creds, "basis": creds_basis} if creds in ("none", "ambient") else None,
+        "access_scope": access_scope(request),
         "supplied_evidence": list(docs.values()),
         "relies_on_supplied": [d["id"] for d in used],
         "requester_supplied": [d["id"] for d in used if d["supplier_role"] == "requester"],
@@ -696,7 +698,7 @@ def not_assessed(findings, rubric, scope, tier_key, tier, arch_key, arch, warnin
         "tier": {"key": tier_key, **tier},
         "request_tier": {"key": tier_key, **tier},
         "archetype": {"key": arch_key, **arch},
-        "fail_rules": [], "setup_conditions": 0, "approved_version": "", "auth_not_scored": None,
+        "fail_rules": [], "setup_conditions": 0, "approved_version": "", "auth_not_scored": None, "access_scope": None,
         "would_also_cap": [], "evidence_basis": {"hosted": False, "not_scored": []},
         "supplied_evidence": [], "relies_on_supplied": [], "requester_supplied": [], "open_questions": None,
         "assisted_checks": [],
@@ -836,6 +838,37 @@ def would_cap_text(r):
     return ("Even above the PASS line it would be held at CONDITIONAL by: " + "; ".join(w) + ".") if w else ""
 
 
+ACCESS_PROFILES = {"full": "all available scopes", "read-write": "read and write scopes",
+                   "read-only": "read-only scopes", "least-privilege": "the minimum scopes for this use"}
+
+
+def access_scope(request):
+    """v1.4.2: the scopes (or toolsets, permissions) the assessment was made with. Many servers list only the tools
+    the granted scopes allow, so the same server can score differently with a narrower or wider set."""
+    a = request.get("access_scope")
+    if not isinstance(a, dict):
+        return None
+    profile = str(a.get("profile") or "").strip().lower()
+    if profile not in ACCESS_PROFILES:
+        return None
+    return {"profile": profile, "granted": str(a.get("granted") or "").strip()[:300],
+            "narrower": str(a.get("narrower") or "").strip()[:300]}
+
+
+def scope_text(r):
+    """The note that the score holds for this access only: narrower scopes can score higher, wider ones lower."""
+    a = r.get("access_scope")
+    if not a:
+        return ""
+    head = f"Scored for the access in this request: {ACCESS_PROFILES[a['profile']]}" + (
+        f" ({a['granted']})" if a["granted"] else "") + ". "
+    if a["profile"] in ("read-only", "least-privilege"):
+        return head + ("Granting wider scopes adds tools and can lower the score; re-assess before adding them.")
+    return head + ("The tools and the risk depend on the scopes granted, so a narrower set can score differently"
+                   + (f" ({a['narrower']})" if a["narrower"] else "") + ". "
+                   "Assess a narrower configuration, such as read-only, as its own request.")
+
+
 def auth_text(r):
     """The flag for a server whose authentication criteria were not scored, with the assessor's reason."""
     a = r.get("auth_not_scored")
@@ -963,6 +996,8 @@ def render_md(f, r):
         L.append(md(basis_text(r)))
     if auth_text(r):
         L.append(md(auth_text(r)))
+    if scope_text(r):
+        L.append(md(scope_text(r)))
     if open_text(r):
         L.append(md(open_text(r)))
     if supplied_text(r):
@@ -1221,7 +1256,7 @@ def render_html(f, r):
              + f"<div class='s'>Data classification: {esc(tier_text(r))}</div>"
              f"<div class='s'>PASS needs {r['tier']['pass']}+</div><div class='s'>CONDITIONAL needs {r['tier']['conditional']}+</div>"
              f"<div class='s'>Unverified: {esc(unverified_text(r))}</div></div></div>")
-    for extra_line in (would_cap_text(r), basis_text(r), auth_text(r), open_text(r), supplied_text(r)):
+    for extra_line in (would_cap_text(r), basis_text(r), auth_text(r), scope_text(r), open_text(r), supplied_text(r)):
         if extra_line:
             H.append(f"<p class='meta'>{esc(extra_line)}</p>")
     if sm.get("headline") or sm.get("plain_english"):

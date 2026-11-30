@@ -34,7 +34,12 @@
         "route": "per-user OAuth|PAT|shared key|none",
         "result": ""
       }
-    ]
+    ],
+    "access_scope": {
+      "profile": "full|read-write|read-only|least-privilege",
+      "granted": "",
+      "narrower": ""
+    }
   },
   "scope": {
     "status": "in-scope|out-of-scope",
