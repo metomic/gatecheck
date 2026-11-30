@@ -1481,12 +1481,23 @@ def main(argv=None):
     if args.library:
         # Reuse the run folder if the findings already live in one (library.py start); otherwise allocate one.
         loc = library.run_location(args.library, os.path.dirname(os.path.abspath(args.findings)))
-        if loc:
-            sid, run_dir = loc
-        else:
-            sid = library.server_id_from_findings(findings)
-            a = findings.get("assessment") or {}
-            run_dir = library.new_run_dir(args.library, sid, a.get("date"), s.get("version"), a.get("mode"))
+        try:
+            if loc:
+                sid, run_dir = loc
+                new_sid, look_alike = library.resolve_server_id(args.library, sid, library.identity_from_findings(findings))
+                if new_sid != sid:  # started under an id that belongs to another server: move the run to its own
+                    sid, run_dir = new_sid, library.move_run(args.library, run_dir, new_sid)
+            else:
+                sid, look_alike = library.resolve_server_id(args.library, library.server_id_from_findings(findings),
+                                                            library.identity_from_findings(findings))
+                a = findings.get("assessment") or {}
+                run_dir = library.new_run_dir(args.library, sid, a.get("date"), s.get("version"), a.get("mode"))
+        except library.LibraryError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        if look_alike:
+            result["warnings"].append(look_alike)
+            print(f"warning: {look_alike}", file=sys.stderr)
         findings_copy = os.path.join(run_dir, "findings.json")
         if os.path.realpath(findings_copy) != os.path.realpath(args.findings):
             library.write_json(findings_copy, findings)

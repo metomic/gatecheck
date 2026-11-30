@@ -113,6 +113,21 @@ def tool_key(name):
     return name if isinstance(name, str) else json.dumps(name, sort_keys=True, ensure_ascii=False)
 
 
+def manifest_mismatch(findings, manifest):
+    """Why the manifest is not of the assessed server, when that can be told (a live HTTP capture of a remote
+    server, compared by URL), else None. A manifest of another server would become this server's baseline."""
+    origin = manifest.get("original_capture") if isinstance(manifest.get("original_capture"), dict) else manifest
+    if not isinstance(origin, dict) or origin.get("method") != "http":
+        return None
+    want = library.identity_from_findings(findings)
+    got = library.identity(url=origin.get("source"))
+    if not (want and want.get("url")) or not library.identity_key(got):
+        return None
+    if library.identity_key(got) != library.identity_key(want):
+        return f"the manifest was captured from {got['url']}, but this assessment is of {want['url']}"
+    return None
+
+
 def lite_baseline(manifest, prefix=16):
     tools = manifest.get("tools") or []
     return {
@@ -309,6 +324,10 @@ def main(argv=None):
     if a.manifest:
         with open(a.manifest, encoding="utf-8") as fh:
             raw_manifest = json.load(fh)
+        wrong = manifest_mismatch(f, raw_manifest)
+        if wrong:
+            print(f"error: {wrong}; no baseline was set and nothing was written", file=sys.stderr)
+            return 2
         if not library.usable_baseline(raw_manifest):
             print("warning: the manifest has no captured tools, so it was not used as a baseline. "
                   "Capture the tool definitions (snapshot_tools.py) before relying on drift checks.", file=sys.stderr)

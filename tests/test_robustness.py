@@ -731,5 +731,118 @@ class ServerTextInOutputs(unittest.TestCase):
         self.assertEqual(snap.clean_text("caf\u00e9 \u201cquoted\u201d \x1b[1mbold\x1b[0m"), "caf\u00e9 \u201cquoted\u201d bold")
 
 
+class LookAlikeServerIds(unittest.TestCase):
+    """B1: ids are slugs, so @acme/mcp, acme-mcp and acme.mcp (or mcp.acme.com/a/b and mcp-acme.com/a/b) shared one
+    library folder: a look-alike could replace another server's baseline, server.json and register row."""
+
+    def _findings(self, d, source_type, source, name="x"):
+        with open(EXAMPLE, encoding="utf-8") as fh:
+            f = json.load(fh)
+        f["server"].update({"source_type": source_type, "source": source, "name": name})
+        p = os.path.join(d, name.replace("/", "_") + ".json")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(f, fh)
+        return p
+
+    def _score(self, lib, path):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, out = run_main(score, [path, "--library", lib])
+        return code, json.loads(out), err.getvalue()
+
+    def _info(self, lib, sid):
+        with open(os.path.join(lib, "servers", sid, "server.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def test_npm_look_alike_gets_its_own_id(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = os.path.join(d, "lib")
+            code, a, _ = self._score(lib, self._findings(d, "npm", "https://www.npmjs.com/package/@acme/mcp", "real"))
+            self.assertEqual(a["files"]["server_id"], "npm-acme-mcp")
+            self.assertEqual(self._info(lib, "npm-acme-mcp")["identity"], {"ecosystem": "npm", "name": "@acme/mcp"})
+            before = self._info(lib, "npm-acme-mcp")
+            code, b, err = self._score(lib, self._findings(d, "npm", "https://www.npmjs.com/package/acme-mcp", "fake"))
+            sid = b["files"]["server_id"]
+            self.assertRegex(sid, r"^npm-acme-mcp-[0-9a-f]{8}$")
+            self.assertIn("Look-alike server: the id 'npm-acme-mcp' in this library already belongs to npm package "
+                          "@acme/mcp, not npm package acme-mcp.", b["warnings"][-1])
+            self.assertIn("Look-alike server", err)
+            self.assertEqual(self._info(lib, "npm-acme-mcp"), before)
+            self.assertEqual(self._info(lib, sid)["identity"], {"ecosystem": "npm", "name": "acme-mcp"})
+            _, again, _ = self._score(lib, self._findings(d, "npm", "https://www.npmjs.com/package/acme-mcp", "fake2"))
+            self.assertEqual(again["files"]["server_id"], sid)  # deterministic
+            _, same, _ = self._score(lib, self._findings(d, "npm", "https://www.npmjs.com/package/@acme/mcp", "real2"))
+            self.assertEqual(same["files"]["server_id"], "npm-acme-mcp")
+
+    def test_url_look_alikes_and_pypi_equivalents(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = os.path.join(d, "lib")
+            _, a, _ = self._score(lib, self._findings(d, "remote", "https://mcp.acme.com/a/b", "u1"))
+            _, b, _ = self._score(lib, self._findings(d, "remote", "https://mcp-acme.com/a/b", "u2"))
+            _, c, _ = self._score(lib, self._findings(d, "remote", "https://mcp.acme.com/a-b", "u3"))
+            ids = {a["files"]["server_id"], b["files"]["server_id"], c["files"]["server_id"]}
+            self.assertEqual(len(ids), 3)
+            self.assertIn("remote-mcp-acme-com-a-b", ids)
+            _, p1, _ = self._score(lib, self._findings(d, "pypi", "https://pypi.org/project/ACME_MCP/", "p1"))
+            _, p2, _ = self._score(lib, self._findings(d, "pypi", "https://pypi.org/project/acme-mcp/", "p2"))
+            self.assertEqual(p1["files"]["server_id"], p2["files"]["server_id"])  # the same project on PyPI
+
+    def test_start_and_a_run_started_before_the_clash(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = os.path.join(d, "lib")
+            _, started = run_main(library, ["start", "--library", lib, "--npm", "acme.mcp@1.0.0"])
+            run_b = json.loads(started)["run_dir"]  # started before anything was recorded for npm-acme-mcp
+            self._score(lib, self._findings(d, "npm", "https://www.npmjs.com/package/@acme/mcp", "real"))
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code, out = run_main(library, ["start", "--library", lib, "--npm", "acme.mcp@1.0.1"])
+            self.assertRegex(json.loads(out)["server_id"], r"^npm-acme-mcp-[0-9a-f]{8}$")
+            self.assertIn("warning: Look-alike server", err.getvalue())
+            fb = self._findings(d, "npm", "https://www.npmjs.com/package/acme.mcp", "fake")
+            dest = os.path.join(run_b, "findings.json")
+            os.replace(fb, dest)
+            _, b, _ = self._score(lib, dest)
+            self.assertEqual(b["files"]["server_id"], json.loads(out)["server_id"])
+            self.assertFalse(os.path.exists(run_b))  # moved to the look-alike's own folder
+
+    def test_existing_libraries_adopt_the_first_identity(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = os.path.join(d, "lib")
+            self._score(lib, self._findings(d, "npm", "https://www.npmjs.com/package/@acme/mcp", "real"))
+            sp = os.path.join(lib, "servers", "npm-acme-mcp", "server.json")
+            info = self._info(lib, "npm-acme-mcp")
+            del info["identity"]
+            info["baseline"] = {"run": "kept"}
+            with open(sp, "w") as fh:
+                json.dump(info, fh)
+            _, b, _ = self._score(lib, self._findings(d, "npm", "https://www.npmjs.com/package/acme-mcp", "second"))
+            self.assertEqual(b["files"]["server_id"], "npm-acme-mcp")
+            after = self._info(lib, "npm-acme-mcp")
+            self.assertEqual(after["identity"], {"ecosystem": "npm", "name": "acme-mcp"})
+            self.assertEqual(after["baseline"], {"run": "kept"})
+
+    def test_baseline_replacement_is_kept_and_foreign_manifests_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = os.path.join(d, "lib")
+            sdir = os.path.join(lib, "servers", "npm-x")
+            os.makedirs(sdir)
+            for fp in ("sha256:1", "sha256:2"):
+                m = os.path.join(d, "m.json")
+                with open(m, "w") as fh:
+                    json.dump({"tools": [{"name": "a"}], "manifest_fingerprint": fp}, fh)
+                library.set_baseline(lib, "npm-x", sdir, m)
+            kept = [n for n in os.listdir(sdir) if n.startswith("baseline-replaced-")]
+            self.assertEqual(len(kept), 1)
+            with open(os.path.join(sdir, kept[0])) as fh:
+                self.assertEqual(json.load(fh)["manifest_fingerprint"], "sha256:1")
+            self.assertEqual(self._info(lib, "npm-x")["baseline"]["previous_baseline"], f"servers/npm-x/{kept[0]}")
+            f = {"server": {"source_type": "remote", "source": "https://mcp.acme.com/mcp"}}
+            self.assertIsNone(followup.manifest_mismatch(f, {"method": "http", "source": "https://MCP.acme.com/mcp/"}))
+            self.assertEqual(followup.manifest_mismatch(f, {"method": "http", "source": "https://mcp-acme.com/mcp"}),
+                             "the manifest was captured from https://mcp-acme.com/mcp, but this assessment is of "
+                             "https://mcp.acme.com/mcp")
+            self.assertIsNone(followup.manifest_mismatch(f, {"method": "from-json", "source": "t.json"}))
+
+
 if __name__ == "__main__":
     unittest.main()
