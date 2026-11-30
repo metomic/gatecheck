@@ -285,8 +285,8 @@ class TokenAudience(unittest.TestCase):
 
 
 class ForgedCallbacks(unittest.TestCase):
-    """F2: a forged /callback request ended the sign-in (its error_description printed before the state was
-    checked, and a non-ASCII state crashed it)."""
+    """F2, F5: a forged /callback request ended the sign-in (its error_description printed before the state was
+    checked, and a non-ASCII state crashed it), and a silent local connection stalled the wait indefinitely."""
 
     def _sign_in_with(self, before):
         """Sign in, with `before(callback_base)` run against the listener before the real browser arrives."""
@@ -318,6 +318,22 @@ class ForgedCallbacks(unittest.TestCase):
         self.assertEqual(tok, TOKEN)
         self.assertEqual(codes, [400, 400, 400, 400])
         self.assertNotIn("pwned", " ".join(logs))
+
+    def test_a_silent_connection_does_not_stall_the_sign_in(self):
+        import socket
+        held = []
+
+        def silent(cb):
+            host, port = cb.rsplit(":", 1)
+            s = socket.create_connection(("127.0.0.1", int(port)))
+            held.append(s)  # connects and never sends a byte
+            time.sleep(0.2)
+        t = time.time()
+        tok, _ = self._sign_in_with(silent)
+        self.assertEqual(tok, TOKEN)
+        self.assertLess(time.time() - t, 15)
+        for s in held:
+            s.close()
 
     def test_refused_sign_in_text_is_made_printable(self):
         self.assertEqual(oauth._plain("a\x1b[31mb\nc" + "x" * 300)[:8], "a [31mb ")

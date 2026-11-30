@@ -102,6 +102,7 @@ def _plain(text, limit=200):
 class _Callback(http.server.BaseHTTPRequestHandler):
     result = None  # set per server: dict shared with the waiting thread
     state = b""    # set per sign-in: the one-time state the callback must carry
+    timeout = 5    # seconds per connection: one that connects and sends nothing can't hold up the wait
 
     def log_message(self, *a):
         pass
