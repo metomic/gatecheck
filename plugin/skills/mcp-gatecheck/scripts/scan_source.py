@@ -54,6 +54,7 @@ SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".m
              "site-packages", ".next", ".turbo", "coverage", ".idea", ".vscode"}
 TEST_HINT = re.compile(r"(^|/)(tests?|__tests__|spec|specs|fixtures|examples?|docs?|demo|benchmarks?)(/|$)|\.(test|spec)\.[jt]sx?$|_test\.(py|go)$|test_[^/]*\.py$")
 MAX_FILE = 8_000_000  # bundled servers ship single multi-MB files (playwright: a 3.6 MB core bundle)
+LINE_CHUNK, LINE_OVERLAP = 4000, 400      # long lines are scanned in chunks this long, overlapping by this much
 MAX_ARCHIVE_FILES = 20_000                 # entries extracted from one archive
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024      # total uncompressed bytes extracted from one archive
 DOWNGRADE = {"high": "medium", "medium": "low", "low": "info", "info": "info"}
@@ -516,32 +517,38 @@ def scan(root, archive_skipped=None):
                 findings.append({"rule": "obf.minified", "severity": "medium" if not in_test else "low", "file": rel, "line": 0,
                                  "snippet": f"{len(lines)} lines, {len(text)//1024} KiB, longest line {longest} chars",
                                  "meaning": "Minified or bundled code (often third-party libraries). Hits inside it are downgraded; compare with the source repository or scan the source too."})
-        for i, line in enumerate(lines, 1):
-            if len(line) > 4000:
-                line = line[:4000]
-            if (is_code or ext in CONF_EXT) and not in_test:
-                for m in URL_RX.finditer(line):
-                    host = urllib.parse.urlparse(m.group(0)).hostname or ""
-                    if host and host not in BENIGN_HOSTS and not host.endswith((".example.com", ".local", ".test", ".invalid")):
-                        hosts[host].add(f"{rel}:{i}")
-            if is_doc:
-                continue
-            stripped = line.lstrip()
+        for i, full in enumerate(lines, 1):
+            # A long line (a bundle is often one line of megabytes) is scanned in overlapping chunks: only the first
+            # 4,000 characters used to be read. Each rule still reports at most one hit per line, on that line.
+            starts = [0] if len(full) <= LINE_CHUNK else range(0, len(full) - LINE_OVERLAP, LINE_CHUNK - LINE_OVERLAP)
+            stripped = full.lstrip()
             is_comment = stripped.startswith(("//", "#", "*", "/*", "<!--", "--")) and not stripped.startswith("#!")
-            for rid, sev, langs, rx, meaning in R:
-                if langs and ext not in langs:
+            hit = set()
+            for off in starts:
+                line = full[off:off + LINE_CHUNK]
+                if (is_code or ext in CONF_EXT) and not in_test:
+                    for m in URL_RX.finditer(line):
+                        host = urllib.parse.urlparse(m.group(0)).hostname or ""
+                        if host and host not in BENIGN_HOSTS and not host.endswith((".example.com", ".local", ".test", ".invalid")):
+                            hosts[host].add(f"{rel}:{i}")
+                if is_doc:
                     continue
-                if is_comment and not rid.startswith(("secret.", "inject.", "egress.exfil")):
-                    continue
-                if rid.startswith("file.") and "dotenv" in line:
-                    continue
-                m = rx.search(line)
-                if m:
-                    s_ = DOWNGRADE[DOWNGRADE[sev]] if in_test else (DOWNGRADE[sev] if bundled else sev)
-                    snippet = line.strip()[:200] if not bundled else line[max(0, m.start() - 80): m.end() + 80].strip()
-                    note = " (test/example code)" if in_test else (" (inside bundled/minified code)" if bundled else "")
-                    findings.append({"rule": rid, "severity": s_, "file": rel, "line": i,
-                                     "snippet": snippet[:200], "meaning": meaning + note})
+                for rid, sev, langs, rx, meaning in R:
+                    if rid in hit or (langs and ext not in langs):
+                        continue
+                    if is_comment and not rid.startswith(("secret.", "inject.", "egress.exfil")):
+                        continue
+                    if rid.startswith("file.") and "dotenv" in line:
+                        continue
+                    m = rx.search(line)
+                    if m:
+                        hit.add(rid)
+                        s_ = DOWNGRADE[DOWNGRADE[sev]] if in_test else (DOWNGRADE[sev] if bundled else sev)
+                        snippet = line.strip()[:200] if not bundled and off == 0 else \
+                            full[max(0, off + m.start() - 80): off + m.end() + 80].strip()
+                        note = " (test/example code)" if in_test else (" (inside bundled/minified code)" if bundled else "")
+                        findings.append({"rule": rid, "severity": s_, "file": rel, "line": i,
+                                         "snippet": snippet[:200], "meaning": meaning + note})
     for rel in links:
         findings.append({"rule": "file.symlink", "severity": "low", "file": rel, "line": 0, "snippet": "symbolic link",
                          "meaning": "Symbolic link: not followed or scanned. Check where it points if it ships in the package."})
