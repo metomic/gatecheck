@@ -311,7 +311,7 @@ Prefer concrete consequences to abstractions ("an attacker could get the agent t
 |---|---|
 | `references/rubric.md` | Rating gates and criteria (always, in Step 5) |
 | `references/evidence-playbook.md` | Unsure where to find evidence, or what a signal means |
-| `references/threat-guide.md` | Explaining why a finding matters, with real incidents |
+| `references/threat-guide.md` | Explaining why a finding matters, with incidents and published research |
 | `references/reinspection.md` | Re-inspections, drift and scheduling |
 | `references/frameworks.md` | Mapping findings to OWASP MCP Top 10, OWASP Agentic Top 10, NIST AI RMF, ISO/IEC 42001, ISO 27001 and SOC 2. The mapping is indicative and doesn't by itself demonstrate compliance |
 | `assets/rubric.json` | The machine-readable rubric (weights, thresholds, condition text) |
