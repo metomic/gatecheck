@@ -1,0 +1,243 @@
+"""v1.4.0: interactive OAuth sign-in for snapshot_tools.py --oauth. A fake MCP server and authorization server
+on 127.0.0.1 run the whole flow: discovery, dynamic or pre-registered client, PKCE, loopback callback, token
+exchange, tool listing and revocation. The tests check the safeguards as well as the happy path."""
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import io
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.parse
+import urllib.request
+
+from _util import http_server, load_script, run_main
+
+snap = load_script("snapshot_tools")
+oauth = load_script("oauth_signin")
+
+TOKEN = "tok-SECRET-abc123"
+
+
+class FakeServer:
+    """MCP endpoint at /mcp plus an authorization server, all on one loopback port."""
+
+    def __init__(self, dcr=True, s256=True, secret=None, deny=False, wrong_state=False, scope_tools=False):
+        self.dcr, self.s256, self.secret, self.deny, self.wrong_state = dcr, s256, secret, deny, wrong_state
+        self.scope_tools = scope_tools
+        self.challenge, self.revoked, self.token_form, self.token_headers, self.registered = None, False, None, None, None
+        self.base = None
+
+    def route(self, h):
+        u = urllib.parse.urlsplit(h.path)
+        b = self.base
+        if u.path == "/mcp":
+            return self.mcp(h)
+        if u.path == "/.well-known/oauth-protected-resource/mcp":
+            return self.json(h, {"resource": b + "/mcp", "authorization_servers": [b]})
+        if u.path == "/.well-known/oauth-authorization-server":
+            asm = {"issuer": b, "authorization_endpoint": b + "/authorize", "token_endpoint": b + "/token",
+                   "revocation_endpoint": b + "/revoke", "code_challenge_methods_supported": ["S256"] if self.s256 else ["plain"],
+                   "token_endpoint_auth_methods_supported": ["client_secret_post"] if self.secret else ["none"]}
+            if self.dcr:
+                asm["registration_endpoint"] = b + "/register"
+            return self.json(h, asm)
+        if u.path == "/register":
+            self.registered = json.loads(h.body)
+            return self.json(h, {"client_id": "dyn-1"})
+        if u.path == "/authorize":
+            q = dict(urllib.parse.parse_qsl(u.query))
+            self.challenge = q["code_challenge"]
+            self.auth_query = q
+            back = {"error": "access_denied"} if self.deny else {"code": "CODE-1", "state": "forged" if self.wrong_state else q["state"]}
+            h.send_response(302)
+            h.send_header("Location", q["redirect_uri"] + "?" + urllib.parse.urlencode(back))
+            h.end_headers()
+            return
+        if u.path == "/token":
+            form = dict(urllib.parse.parse_qsl(h.body.decode()))
+            self.token_form, self.token_headers = form, dict(h.headers)
+            ok = (form.get("code") == "CODE-1" and base64.urlsafe_b64encode(hashlib.sha256(
+                form["code_verifier"].encode()).digest()).rstrip(b"=").decode() == self.challenge)
+            if self.secret and form.get("client_secret") != self.secret:
+                ok = False
+            if not ok:
+                return self.json(h, {"error": "invalid_grant"}, 400)
+            return self.json(h, {"access_token": TOKEN, "token_type": "Bearer", "expires_in": 3600, "scope": "read"})
+        if u.path == "/revoke":
+            self.revoked = dict(urllib.parse.parse_qsl(h.body.decode())).get("token") == TOKEN
+            return self.json(h, {})
+        h.send_response(404)
+        h.end_headers()
+
+    def mcp(self, h):
+        if h.headers.get("Authorization") != f"Bearer {TOKEN}":
+            h.send_response(401)
+            h.send_header("WWW-Authenticate", f'Bearer resource_metadata="{self.base}/.well-known/oauth-protected-resource/mcp"')
+            h.send_header("Content-Length", "0")
+            h.end_headers()
+            return
+        msg = json.loads(h.body or b"{}")
+        if "id" not in msg:
+            h.send_response(202)
+            h.send_header("Content-Length", "0")
+            h.end_headers()
+            return
+        if msg["method"] == "initialize":
+            res = {"protocolVersion": "2025-11-25", "serverInfo": {"name": "fake", "version": "1.0"},
+                   "capabilities": {"tools": {}}}
+        elif msg["method"] == "tools/list":
+            res = {"tools": [{"name": "search_messages", "description": "Search messages.",
+                              "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}}]}
+        else:
+            return self.json(h, {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32601, "message": "no"}})
+        return self.json(h, {"jsonrpc": "2.0", "id": msg["id"], "result": res})
+
+    @staticmethod
+    def json(h, obj, status=200):
+        data = json.dumps(obj).encode()
+        h.send_response(status)
+        h.send_header("Content-Type", "application/json")
+        h.send_header("Content-Length", str(len(data)))
+        h.end_headers()
+        h.wfile.write(data)
+
+
+def _browser(url):
+    """Stands in for the user: follows the sign-in link (the fake server redirects straight to the callback)."""
+    def go():
+        try:
+            urllib.request.urlopen(url, timeout=10).read()
+        except Exception:  # noqa: BLE001
+            pass
+    threading.Thread(target=go, daemon=True).start()
+
+
+@contextlib.contextmanager
+def fake(**kw):
+    fs = FakeServer(**kw)
+    with http_server({"*": fs.route}) as (base, seen):
+        fs.base = base
+        yield fs, base
+
+
+def _run(base, extra, tmp):
+    out = os.path.join(tmp, "m.json")
+    orig = oauth.open_in_browser
+    snap.oauth_signin.open_in_browser = _browser
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            code, stdout = run_main(snap, ["--url", base + "/mcp", "--oauth", "--callback-port", "0", "--out", out, *extra])
+    finally:
+        snap.oauth_signin.open_in_browser = orig
+    m = None
+    if os.path.exists(out):
+        with open(out, encoding="utf-8") as fh:
+            m = json.load(fh)
+    return code, stdout, err.getvalue(), m, out
+
+
+class SignInFlow(unittest.TestCase):
+    def test_dynamic_registration_end_to_end(self):
+        with fake() as (fs, base), tempfile.TemporaryDirectory() as tmp:
+            code, stdout, err, m, out = _run(base, [], tmp)
+            self.assertEqual(code, 0, err)
+            self.assertEqual((m["status"], m["summary"]["total"]), ("captured", 1))
+            self.assertEqual(m["oauth"]["client_registration"], "dynamic (temporary client registered for this sign-in)")
+            self.assertEqual(fs.registered["token_endpoint_auth_method"], "none")
+            self.assertEqual(fs.auth_query["code_challenge_method"], "S256")
+            self.assertEqual(fs.auth_query["resource"], base + "/mcp")
+            self.assertTrue(fs.revoked)
+            self.assertIn("revoked", m["oauth"]["revocation"])
+            # The token appears nowhere: manifest, its Markdown, stdout or stderr.
+            with open(out[:-5] + ".md", encoding="utf-8") as fh:
+                md = fh.read()
+            for text in (json.dumps(m), md, stdout, err):
+                self.assertNotIn(TOKEN, text)
+                self.assertNotIn("CODE-1", text)
+            self.assertNotIn("_asm", json.dumps(m))
+
+    def test_pre_registered_confidential_client(self):
+        with fake(dcr=False, secret="s3cr3t") as (fs, base), tempfile.TemporaryDirectory() as tmp:
+            sf = os.path.join(tmp, "secret")
+            with open(sf, "w", encoding="utf-8") as fh:
+                fh.write("# client secret\ns3cr3t\n")
+            os.chmod(sf, 0o600)
+            code, stdout, err, m, _ = _run(base, ["--client-id", "app-1", "--client-secret-file", sf, "--scope", "read"], tmp)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(fs.token_form["client_id"], "app-1")
+            self.assertEqual(fs.token_form["client_secret"], "s3cr3t")  # server only offers client_secret_post
+            self.assertEqual(fs.auth_query["scope"], "read")
+            self.assertEqual(m["oauth"]["token_auth"], "client_secret_post")
+            self.assertNotIn("s3cr3t", json.dumps(m) + stdout + err)
+
+    def test_no_dcr_and_no_client_id_explains_what_to_do(self):
+        with fake(dcr=False) as (fs, base), tempfile.TemporaryDirectory() as tmp:
+            code, _, err, m, _ = _run(base, [], tmp)
+            self.assertEqual(code, 2)
+            self.assertIn("needs a pre-registered app", err)
+            self.assertIn("--client-id", err)
+
+
+class Safeguards(unittest.TestCase):
+    def test_refuses_without_s256(self):
+        with fake(s256=False) as (fs, base), tempfile.TemporaryDirectory() as tmp:
+            code, _, err, _, _ = _run(base, [], tmp)
+            self.assertEqual(code, 2)
+            self.assertIn("PKCE S256", err)
+
+    def test_wrong_state_is_rejected(self):
+        with fake(wrong_state=True) as (fs, base), tempfile.TemporaryDirectory() as tmp:
+            code, _, err, _, _ = _run(base, [], tmp)
+            self.assertEqual(code, 2)
+            self.assertIn("wrong state", err)
+            self.assertIsNone(fs.token_form)  # the code was never exchanged
+
+    def test_user_denial_is_reported(self):
+        with fake(deny=True) as (fs, base), tempfile.TemporaryDirectory() as tmp:
+            code, _, err, _, _ = _run(base, [], tmp)
+            self.assertEqual(code, 2)
+            self.assertIn("access_denied", err)
+
+    def test_endpoints_must_pass_the_ssrf_check(self):
+        with self.assertRaises(oauth.SignInError) as cm:
+            oauth.sign_in("https://mcp.example.com/mcp", {}, {"authorization_endpoint": "https://as.example.com/a",
+                                                               "token_endpoint": "http://169.254.169.254/token"},
+                          safe=lambda u: not u.startswith("http://"), port=0)
+        self.assertIn("refusing to contact", str(cm.exception))
+
+    def test_token_endpoint_redirects_are_not_followed(self):
+        def bounce(h):
+            h.send_response(307)
+            h.send_header("Location", "http://127.0.0.1:9/steal")
+            h.end_headers()
+        with http_server({"*": bounce}) as (base, seen):
+            with self.assertRaises(oauth.SignInError):
+                oauth._post(base + "/token", {"code": "x"}, 5)
+            self.assertEqual(len(seen), 1)
+
+    def test_oauth_needs_url_and_callback_listens_on_loopback_only(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(run_main(snap, ["--from-json", "x.json", "--oauth"])[0], 2)
+        srv = oauth._listen(0)
+        try:
+            self.assertEqual(srv.server_address[0], "127.0.0.1")
+        finally:
+            srv.server_close()
+
+    def test_secret_file_skips_comments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "s")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("\n# comment\n  abc  \n")
+            os.chmod(p, 0o600)
+            self.assertEqual(oauth.read_secret_file(p), "abc")
+
+
+if __name__ == "__main__":
+    unittest.main()

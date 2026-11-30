@@ -60,6 +60,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import oauth_signin  # noqa: E402  (sibling module: interactive sign-in for --oauth)
 import provenance  # noqa: E402  (sibling module: version and where it runs from)
 
 CLIENT_INFO = {"name": "gatecheck-snapshot", "version": provenance.VERSION}
@@ -337,9 +338,11 @@ def probe_auth(url, timeout):
         out["protected_resource_metadata"] = {k: prm.get(k) for k in (
             "resource", "authorization_servers", "scopes_supported", "bearer_methods_supported") if k in prm}
         servers = prm.get("authorization_servers") or []
+        out["_prm"] = prm  # full metadata for --oauth; removed before the manifest is written
         if servers:
             asm = _discover_as(servers[0], timeout, url)
             if asm:
+                out["_asm"] = asm
                 out["authorization_server_metadata"] = {k: asm.get(k) for k in (
                     "issuer", "code_challenge_methods_supported", "grant_types_supported",
                     "registration_endpoint", "client_id_metadata_document_supported",
@@ -1133,6 +1136,18 @@ def main(argv=None):
                          "list, so put credentials in --header-file instead")
     ap.add_argument("--header-file", help="file with one 'Name: value' header per line (# comments allowed); "
                                           "use this for Authorization headers")
+    ap.add_argument("--oauth", action="store_true",
+                    help="with --url: sign in interactively (browser, PKCE, loopback callback) and list the tools with "
+                         "the resulting token; the token is kept in memory only and revoked afterwards where possible")
+    ap.add_argument("--client-id", help="with --oauth: your pre-registered app's client ID (needed when the server "
+                                        "has no dynamic client registration)")
+    ap.add_argument("--client-secret-file", help="with --oauth: file holding the app's client secret, if the server "
+                                                 "requires a confidential client")
+    ap.add_argument("--scope", help="with --oauth: space-separated scopes to request (some servers only show the "
+                                    "tools your scopes allow)")
+    ap.add_argument("--callback-port", type=int, default=8765,
+                    help="with --oauth: loopback port for the callback; register http://127.0.0.1:<port>/callback")
+    ap.add_argument("--no-browser", action="store_true", help="with --oauth: print the sign-in link instead of opening it")
     ap.add_argument("--env", action="append", default=[], help="KEY=VALUE for the stdio server (repeatable)")
     ap.add_argument("--allow-exec", action="store_true", help="acknowledge that --stdio runs untrusted code")
     ap.add_argument("--yes", action="store_true", help="skip the 3-second pause after the --stdio warning")
@@ -1146,6 +1161,10 @@ def main(argv=None):
                 "source": args.url or args.stdio or args.from_json, "server": {}, "notes": [], **provenance.stamp()}
     tools, prompts, session, connected = [], [], None, False
     resources, templates = [], []
+    if args.oauth and not args.url:
+        print("error: --oauth needs --url", file=sys.stderr)
+        return 2
+    oauth_token, oauth_info = None, None
     if args.from_source and not (args.source_refs or "").strip():
         print("error: --from-source needs --source-refs naming the file:line of the literal definitions", file=sys.stderr)
         return 2
@@ -1185,6 +1204,19 @@ def main(argv=None):
             except (OSError, ValueError) as e:
                 print(f"error: {e}", file=sys.stderr)
                 return 2
+            if args.oauth:
+                probe = manifest.get("auth_probe") or probe_auth(args.url, min(args.timeout, 15))
+                try:
+                    secret = oauth_signin.read_secret_file(args.client_secret_file) if args.client_secret_file else None
+                    oauth_token, oauth_info = oauth_signin.sign_in(
+                        args.url, probe.get("_prm"), probe.get("_asm"), safe=lambda u: _safe_to_follow(u, args.url),
+                        timeout=min(args.timeout, 30), client_id=args.client_id, client_secret=secret,
+                        scope=args.scope, port=args.callback_port,
+                        open_url=None if args.no_browser else oauth_signin.open_in_browser)
+                except (OSError, oauth_signin.SignInError) as e:
+                    print(f"error: OAuth sign-in failed: {e}", file=sys.stderr)
+                    return 2
+                headers["Authorization"] = f"Bearer {oauth_token}"
             session = HttpSession(args.url, headers, args.timeout)
             session.connect()
             connected = True
@@ -1246,6 +1278,15 @@ def main(argv=None):
             if isinstance(session, StdioSession):
                 manifest["notes"].append(f"server stderr captured at {session.stderr_path}")
 
+    if oauth_token:
+        oauth_info["revocation"] = oauth_signin.revoke(oauth_token, oauth_info)
+        oauth_token = None
+        manifest["oauth"] = oauth_info
+        manifest["notes"].append(f"Signed in with OAuth ({oauth_info.get('client_registration')}); scopes granted: "
+                                 f"{oauth_info.get('scopes_granted')}. Some servers list only the tools these scopes "
+                                 f"allow. {oauth_info.get('revocation')}")
+    for k in ("_prm", "_asm"):
+        (manifest.get("auth_probe") or {}).pop(k, None)
     if args.name:
         manifest["server"]["label"] = args.name
     if session and session.instructions:

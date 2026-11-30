@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 (2026-11-30)
+**Interactive OAuth sign-in for tool capture.** Servers that only list their tools after sign-in (Slack's official server, for one) needed a token pasted into a header file, or MCP Inspector. `snapshot_tools.py --url ... --oauth` now signs in itself. Rubric v1.3.0 is unchanged.
+- **The flow:** reads the server's OAuth metadata, registers a temporary public client if the server offers dynamic client registration (otherwise uses `--client-id` and, if needed, `--client-secret-file`), opens the sign-in page or prints the link, receives the code on `http://127.0.0.1:<port>/callback`, exchanges it with PKCE, lists the tools, and revokes the token where the server allows. The manifest records how the sign-in was done and which scopes were granted, because some servers list only the tools your scopes allow.
+- **Safeguards:** PKCE S256 required; one-time state checked; issuer checked when returned; callback listener on 127.0.0.1 only, with a timeout; OAuth endpoints must pass the SSRF check; token, registration and revocation requests never follow redirects; the access token is never printed, logged or written, and no refresh token is kept; the client secret comes from a file only. It won't use another product's client ID.
+- New `scripts/oauth_signin.py` (standard library). SKILL.md, the evidence playbook, PRIVACY.md, SECURITY.md and the README describe it.
+- 10 new tests (`tests/test_oauth_signin.py`, a fake MCP and authorization server running the whole flow), 263 in total.
+
 ## 1.3.0 (2026-11-30)
 **Rubric v1.3.0: hosted services are assessed on different evidence from packages.** From a calibration run against Slack's official hosted MCP server, which scored FAIL 53: about 14 of its 47 lost points were for code that no hosted service publishes, and 8 for a tool list that needs a sign-in to see.
 - **Hosted servers:** code and build criteria are rated from the operator's assurance (COD-1 and COD-2 can be strong when a SOC 2 or ISO 27001 scope names the service). COD-3 and KNV-2 are not scored when nothing can be inspected; ratings based on published evidence, such as an open-source core, stay scored. The record says its evidence basis is a hosted service.

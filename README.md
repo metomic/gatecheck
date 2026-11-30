@@ -23,6 +23,8 @@ Security and GRC teams are being asked to connect every business system to one o
 
 ![Example decision record](docs/examples/conditional-mcp-atlassian.png)
 
+Servers that only show their tools after sign-in can be captured with `snapshot_tools.py --oauth`: you approve in your browser, and the token stays in memory and is revoked afterwards.
+
 If you already hold vendor documents that aren't public (a DPA, a SOC 2 report), share them: once checked for relevance they count as evidence, and each record shows how far its score could rise if its open questions were answered.
 
 Ask "what have I scanned?" for a one-table summary of every server in your report library: latest verdict, version, date, and when each is due for review.

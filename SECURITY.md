@@ -18,7 +18,8 @@ Please report suspected vulnerabilities privately by email to **security@metomic
 - `snapshot_tools.py` never calls tools. It refuses to start a local server without `--allow-exec`, starts it with an empty environment, and prints a warning and pauses before starting it.
 - `scan_source.py` reads files only. It never installs, imports or executes the code it scans.
 - The auth probe follows server-supplied OAuth metadata URLs only over HTTPS and never to private, loopback or link-local addresses, so a malicious server can't use the inspector to probe your network (SSRF). See Known limitations for the remaining DNS-rebinding gap.
-- Credentials are passed from a file (`--header-file`, `--github-token-file`) or a hidden prompt (`--github-token -`), never read from environment variables.
+- Credentials are passed from a file (`--header-file`, `--github-token-file`, `--client-secret-file`) or a hidden prompt (`--github-token -`), never read from environment variables.
+- `snapshot_tools.py --oauth` signs in with the authorization-code flow and PKCE (S256 only), a one-time state, and a callback listener bound to 127.0.0.1. OAuth endpoints must pass the same SSRF check as the metadata, token and registration requests never follow redirects, and the access token is kept in memory, used for list calls only, never printed or written, and revoked afterwards where the server supports it. No refresh token is kept.
 - Everything the scripts read (server responses, packages, checkouts, findings) is treated as untrusted. The regression tests in `tests/` cover each hardening fix.
 
 ## Known limitations
