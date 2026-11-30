@@ -7,6 +7,8 @@ import os
 import random
 import re
 import tempfile
+import tarfile
+import zipfile
 import contextlib
 import io
 import copy
@@ -385,6 +387,40 @@ class NonStringToolNames(unittest.TestCase):
             base = [os.path.join(d, n) for n in os.listdir(d) if n.endswith(".baseline.json")][0]
             with open(base, encoding="utf-8") as fh:
                 self.assertEqual(sorted(json.load(fh)["tools"]), ['["a", "b"]', "ok"])
+
+
+class ArchivePathClash(unittest.TestCase):
+    """A6: an archive with a file 'p/x' and an entry 'p/x/y.js' (or the reverse) aborted the scan with
+    FileExistsError. The clashing entry is now skipped and reported like other unsafe entries."""
+
+    def _tar(self, d, entries):
+        path = os.path.join(d, "pkg.tgz")
+        with tarfile.open(path, "w:gz") as t:
+            for name, data in entries:
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        return path
+
+    def _zip(self, d, entries):
+        path = os.path.join(d, "pkg.zip")
+        with zipfile.ZipFile(path, "w") as z:
+            for name, data in entries:
+                z.writestr(name, data)
+        return path
+
+    def test_clashing_entries_are_skipped_and_reported(self):
+        for make, entries in ((self._tar, [("p/x", b"plain"), ("p/x/y.js", b"eval(atob(x))"), ("p/ok.js", b"1")]),
+                              (self._zip, [("p/x/y.js", b"1"), ("p/x", b"plain"), ("p/ok.js", b"1")])):
+            with tempfile.TemporaryDirectory() as d:
+                out = os.path.join(d, "scan.json")
+                code, _ = run_main(scan, [make(d, entries), "--out", out])
+                self.assertEqual(code, 0, make.__name__)
+                with open(out, encoding="utf-8") as fh:
+                    res = json.load(fh)
+                clash = [f for f in res["findings"] if f["rule"] == "archive.unsafe-entry"]
+                self.assertEqual(len(clash), 1, res["findings"])
+                self.assertEqual(clash[0]["snippet"], scan.CLASH_REASON)
 
 
 if __name__ == "__main__":

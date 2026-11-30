@@ -230,6 +230,10 @@ def _write_entry(src, target, budget):
     return written
 
 
+_CLASH = (FileExistsError, IsADirectoryError, NotADirectoryError)
+CLASH_REASON = "path clashes with another entry (a file and a folder of the same name); not extracted"
+
+
 def _too_many():
     return ValueError(f"archive has more than {MAX_ARCHIVE_FILES} entries (extraction limit); scan it in a sandbox by hand")
 
@@ -262,8 +266,11 @@ def extract(path, skipped=None):
                     if target is None:
                         skipped.append({"entry": m.filename, "reason": "path escapes the archive root"})
                         continue
-                    with z.open(m) as src:
-                        budget -= _write_entry(src, target, budget)
+                    try:
+                        with z.open(m) as src:
+                            budget -= _write_entry(src, target, budget)
+                    except _CLASH:  # 'p/x' is a file and 'p/x/y.js' needs it to be a folder, or the reverse
+                        skipped.append({"entry": m.filename, "reason": CLASH_REASON})
         elif tarfile.is_tarfile(path):
             with tarfile.open(path) as t:
                 files, count, total = [], 0, 0
@@ -290,8 +297,11 @@ def extract(path, skipped=None):
                     src = t.extractfile(m)
                     if src is None:
                         continue
-                    with src:
-                        budget -= _write_entry(src, target, budget)
+                    try:
+                        with src:
+                            budget -= _write_entry(src, target, budget)
+                    except _CLASH:
+                        skipped.append({"entry": m.name, "reason": CLASH_REASON})
         else:
             raise ValueError("not a directory, zip or tar archive")
     except BaseException:
