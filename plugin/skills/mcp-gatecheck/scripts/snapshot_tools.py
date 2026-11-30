@@ -1231,12 +1231,15 @@ def load_tools_json(path):
         derived = ("capabilities", "param_names", "fingerprint", "flags")
         tools = [{k: v for k, v in t.items() if k not in derived} if isinstance(t, dict) else t for t in data["tools"]]
         return tools, data.get("prompts") or [], data.get("server") or {}
+    srv = {}
     if isinstance(data, dict):
         prompts = data.get("prompts") or []
+        if isinstance(data.get("instructions"), str):  # saved alongside the tools (initialize/discover result)
+            srv["instructions"] = data["instructions"]
         data = data.get("tools", data)
     if not isinstance(data, list):
         raise ValueError("could not find a list of tools in the JSON")
-    return data, prompts, {}
+    return data, prompts, srv
 
 
 # =========================================================================== main
@@ -1362,6 +1365,8 @@ def main(argv=None):
         if args.from_source:
             manifest["method"] = "code-literals"
             tools, prompts, srv = load_tools_json(args.from_source)
+            if isinstance((srv or {}).get("instructions"), str):
+                manifest["server"]["instructions"] = srv["instructions"]
             manifest["source"] = provenance.mask_any_home(provenance.mask_home(args.from_source))
             manifest["source_refs"] = args.source_refs.strip()
             manifest["notes"].append(f"Tool definitions transcribed from literals in the shipped code "
@@ -1484,8 +1489,11 @@ def main(argv=None):
         (manifest.get("auth_probe") or {}).pop(k, None)
     if args.name:
         manifest["server"]["label"] = args.name
-    if session and session.instructions:
-        ins = poison_checks({"description": session.instructions})
+    # The server's instructions are text the AI reads: checked whether they were captured live or saved with the
+    # tools (--from-json, --from-source), and reported the same way.
+    instructions = session.instructions if session else (manifest.get("server") or {}).get("instructions")
+    if instructions and isinstance(instructions, str):
+        ins = poison_checks({"description": instructions})
         if ins:
             manifest["notes"].append("server instructions flagged: " + "; ".join(d for _, d in ins))
     t, p, caps, flagged, fp, max_sev = analyse(tools, prompts)
