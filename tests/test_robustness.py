@@ -12,7 +12,7 @@ import http.server
 import time
 import unittest
 
-from _util import load_script, run_main
+from _util import http_server, load_script, reply, run_main
 
 snap = load_script("snapshot_tools")
 cs = load_script("collect_signals")
@@ -220,6 +220,60 @@ class OverallDeadline(unittest.TestCase):
         self.assertIn("TimeoutError", body["_error"])
         self.assertEqual(cs.http_text(url, timeout=0.5), (0, None))
         self.assertLess(time.time() - t, 6)
+
+
+def _mcp_route(prm, asm):
+    """An open MCP endpoint with one tool, plus the given (malformed) OAuth metadata."""
+    def route(h):
+        if h.path.startswith("/.well-known/oauth-protected-resource"):
+            return reply(body=json.dumps(prm))(h)
+        if h.path.startswith("/.well-known/oauth-authorization-server") or "openid-configuration" in h.path:
+            return reply(body=json.dumps(asm))(h)
+        if h.path != "/mcp":
+            return reply(404)(h)
+        msg = json.loads(h.body or b"{}")
+        if "id" not in msg:
+            return reply(202, ctype=None)(h)
+        res = ({"protocolVersion": "2025-11-25", "serverInfo": {"name": "x"}, "capabilities": {"tools": {}}}
+               if msg["method"] == "initialize" else {"tools": [{"name": "get_item", "description": "Get an item."}]})
+        return reply(body=json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": res}))(h)
+    return route
+
+
+class MalformedOAuthMetadata(unittest.TestCase):
+    """A5: OAuth metadata of the wrong shape aborted the whole capture as "no-mcp-handshake"."""
+
+    def _capture(self, prm, asm=None):
+        routes = {}
+        with tempfile.TemporaryDirectory() as d, http_server(routes) as (base, _):
+            fill = lambda o: json.loads(json.dumps(o).replace("BASE", base))
+            routes["*"] = _mcp_route(fill(prm), fill(asm if asm is not None else {"issuer": "BASE"}))
+            out = os.path.join(d, "m.json")
+            code, _ = run_main(snap, ["--url", base + "/mcp", "--out", out, "--timeout", "5"])
+            with open(out, encoding="utf-8") as fh:
+                return code, json.load(fh)
+
+    def test_capture_continues_and_the_probe_notes_the_problem(self):
+        cases = (([{"resource": "x"}], None, "protected-resource metadata is not a JSON object"),
+                 ({"resource": "BASE/mcp", "authorization_servers": [123]}, None, "authorization_servers that are not URLs"),
+                 ({"resource": "BASE/mcp", "authorization_servers": "BASE"}, None, "authorization_servers that are not URLs"),
+                 ({"resource": "BASE/mcp", "authorization_servers": ["BASE"]}, ["not", "an", "object"],
+                  "authorization server metadata is not a JSON object"),
+                 ({"resource": "BASE/mcp", "authorization_servers": ["BASE"]}, {"issuer": "x", "grant_types_supported": 5},
+                  "fields of the wrong type"))
+        for prm, asm, note in cases:
+            code, m = self._capture(prm, asm)
+            self.assertEqual((code, m["status"]), (0, "captured"), (prm, asm, m.get("error")))
+            self.assertTrue(any(note in n for n in m["auth_probe"]["notes"]), (note, m["auth_probe"]["notes"]))
+
+    def test_an_unexpected_probe_failure_becomes_a_note(self):
+        real = snap.probe_auth
+        snap.probe_auth = lambda *a, **k: 1 / 0
+        try:
+            p = snap.safe_probe_auth("https://mcp.example.invalid/mcp", 1)
+        finally:
+            snap.probe_auth = real
+        self.assertIn("Auth probe could not be completed (ZeroDivisionError)", p["notes"][0])
 
 
 if __name__ == "__main__":

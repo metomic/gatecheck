@@ -399,13 +399,24 @@ def probe_auth(url, timeout):
     if prm is None:
         p = urllib.parse.urlparse(url)
         prm = _get_json(f"{p.scheme}://{p.netloc}/.well-known/oauth-protected-resource", timeout, url)
+    if prm is not None and not isinstance(prm, dict):
+        # The metadata is untrusted: a list or a string is malformed, not a reason to abandon the capture.
+        out["notes"].append("OAuth protected-resource metadata is not a JSON object; ignored.")
+        prm = None
     if prm is not None:
         out["protected_resource_metadata"] = {k: prm.get(k) for k in (
             "resource", "authorization_servers", "scopes_supported", "bearer_methods_supported") if k in prm}
         servers = prm.get("authorization_servers") or []
         out["_prm"] = prm  # full metadata for --oauth; removed before the manifest is written
+        if servers and not (isinstance(servers, list) and isinstance(servers[0], str)):
+            out["notes"].append("OAuth protected-resource metadata lists authorization_servers that are not URLs; "
+                                "authorization server metadata not fetched.")
+            servers = []
         if servers:
             asm = _discover_as(servers[0], timeout, url)
+            if asm is not None and not isinstance(asm, dict):
+                out["notes"].append("OAuth authorization server metadata is not a JSON object; ignored.")
+                asm = None
             if asm:
                 out["_asm"] = asm
                 out["authorization_server_metadata"] = {k: asm.get(k) for k in (
@@ -413,18 +424,37 @@ def probe_auth(url, timeout):
                     "registration_endpoint", "client_id_metadata_document_supported",
                     "authorization_response_iss_parameter_supported", "scopes_supported",
                     "token_endpoint_auth_methods_supported", "authorization_grant_profiles_supported") if k in asm}
-                out["notes"] += as_notes(asm)
+                try:
+                    out["notes"] += as_notes(asm)
+                except TypeError:
+                    out["notes"].append("OAuth authorization server metadata has fields of the wrong type; "
+                                        "client registration options not assessed.")
     if out["unauthenticated_initialize"] == "accepted":
         out["notes"].append("Endpoint accepted an unauthenticated session. Check whether any tool exposes non-public data (GATE-A1).")
     elif out["unauthenticated_initialize"] and out["unauthenticated_initialize"].startswith("HTTP 401"):
         out["notes"].append("Endpoint rejects unauthenticated requests with 401 (good).")
     asm = out.get("authorization_server_metadata") or {}
     if asm:
-        if "S256" not in (asm.get("code_challenge_methods_supported") or []):
+        try:
+            s256 = "S256" in (asm.get("code_challenge_methods_supported") or [])
+        except TypeError:  # a number or other non-list: malformed, so not advertised
+            s256 = False
+        if not s256:
             out["notes"].append("Authorization server does not advertise PKCE S256.")
         if asm.get("registration_endpoint") and not asm.get("client_id_metadata_document_supported"):
             out["notes"].append("Uses Dynamic Client Registration only (deprecated in MCP 2026-07-28 in favour of Client ID Metadata Documents).")
     return out
+
+
+def safe_probe_auth(url, timeout):
+    """probe_auth, but a failure of the probe itself (malformed metadata it did not anticipate) becomes a note:
+    the auth probe is supporting evidence and must not abort the tool capture."""
+    try:
+        return probe_auth(url, timeout)
+    except Exception as e:  # noqa: BLE001
+        return {"unauthenticated_initialize": None, "www_authenticate": None, "protected_resource_metadata": None,
+                "authorization_server_metadata": None,
+                "notes": [f"Auth probe could not be completed ({type(e).__name__}); the tool capture continued."]}
 
 
 def _literal_internal(host):
@@ -1300,7 +1330,7 @@ def main(argv=None):
         elif args.url:
             manifest["method"] = "http"
             if not args.no_auth_probe:
-                manifest["auth_probe"] = probe_auth(args.url, min(args.timeout, 15))
+                manifest["auth_probe"] = safe_probe_auth(args.url, min(args.timeout, 15))
             try:
                 headers = parse_header_lines(args.header, "--header")
                 if args.header_file:
@@ -1309,7 +1339,7 @@ def main(argv=None):
                 print(f"error: {e}", file=sys.stderr)
                 return 2
             if args.oauth:
-                probe = manifest.get("auth_probe") or probe_auth(args.url, min(args.timeout, 15))
+                probe = manifest.get("auth_probe") or safe_probe_auth(args.url, min(args.timeout, 15))
                 try:
                     secret = oauth_signin.read_secret_file(args.client_secret_file) if args.client_secret_file else None
                     oauth_token, oauth_info = oauth_signin.sign_in(
