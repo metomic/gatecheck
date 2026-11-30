@@ -1090,5 +1090,9 @@ class DocumentedFacts(unittest.TestCase):
                      "While this repository is internal"):
             self.assertIn(text, security)
 
+    def test_playbook_names_the_right_metadata(self):
+        self.assertIn("authorization-server metadata it points to (PKCE `S256`",
+                      _doc("plugin/skills/mcp-gatecheck/references/evidence-playbook.md"))
+
 if __name__ == "__main__":
     unittest.main()
