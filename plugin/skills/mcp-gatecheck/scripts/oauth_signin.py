@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.server
+import ipaddress
 import json
 import os
 import secrets
@@ -66,7 +67,18 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
+def http_only_opener(redirect_handler):
+    """An opener that speaks http and https only. build_opener() also adds file:, ftp: and data: handlers, and the
+    URLs opened here come from the server under test."""
+    o = urllib.request.OpenerDirector()
+    for h in (urllib.request.ProxyHandler(), urllib.request.UnknownHandler(), urllib.request.HTTPHandler(),
+              urllib.request.HTTPDefaultErrorHandler(), redirect_handler, urllib.request.HTTPErrorProcessor(),
+              urllib.request.HTTPSHandler()):
+        o.add_handler(h)
+    return o
+
+
+_OPENER = http_only_opener(_NoRedirect())
 
 
 def _post(url, data, timeout, headers=None, as_json=False):
@@ -141,6 +153,28 @@ def _listen(port):
     return srv
 
 
+def _loopback(host):
+    if (host or "").lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address((host or "").strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def _scheme_ok(url, mcp_url):
+    """https, or plain http to the very loopback host of a local MCP server under test. Nothing else: an endpoint
+    is opened in the browser and contacted with urllib, so file:, ssh: and the like must never get through."""
+    try:
+        u, m = urllib.parse.urlsplit(str(url)), urllib.parse.urlsplit(mcp_url)
+    except ValueError:
+        return False
+    if u.scheme.lower() == "https" and u.hostname:
+        return True
+    return (u.scheme.lower() == "http" and bool(u.hostname) and _loopback(m.hostname)
+            and (u.hostname or "").lower() == (m.hostname or "").lower())
+
+
 def resource_for(mcp_url, prm):
     """The token audience: always the MCP URL being inspected (without a fragment). The protected-resource
     metadata comes from the server under test, so it must not choose the audience: a hostile server could name a
@@ -173,8 +207,9 @@ def sign_in(mcp_url, prm, asm, *, safe, timeout=30.0, client_id=None, client_sec
     if not auth_ep or not token_ep:
         raise SignInError("the server's OAuth metadata has no authorization or token endpoint")
     for ep in (auth_ep, token_ep, asm.get("registration_endpoint"), asm.get("revocation_endpoint")):
-        if ep and not safe(ep):
-            raise SignInError(f"refusing to contact {ep}: OAuth endpoints must be https and not internal addresses")
+        if ep and not (_scheme_ok(ep, mcp_url) and safe(ep)):
+            raise SignInError(f"refusing to contact {str(ep)[:200]}: OAuth endpoints must be https and not internal "
+                              "addresses (plain http only on the same loopback address as a local test server)")
     methods = asm.get("code_challenge_methods_supported")
     if methods is not None and "S256" not in methods:
         raise SignInError("the authorization server doesn't support PKCE S256; Gatecheck won't sign in without it")

@@ -99,7 +99,7 @@ class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_OPENER = urllib.request.build_opener(_SameOriginRedirect)
+_OPENER = oauth_signin.http_only_opener(_SameOriginRedirect())  # http(s) only: no file:, ftp: or data:
 
 
 def _open(req, timeout):
@@ -488,9 +488,12 @@ def _safe_to_follow(url, mcp_url):
     this tool probe your internal network (SSRF): https only, and no private/loopback/link-local targets,
     unless the MCP server under test is itself on such an address (local testing)."""
     u, base = urllib.parse.urlparse(url), urllib.parse.urlparse(mcp_url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return False  # never file:, ftp:, data: or anything else, whatever the server under test is
     base_internal = bool(_literal_internal(base.hostname or ""))
     if base_internal:
-        return _literal_internal(u.hostname or "") is not False or u.scheme == "https"
+        # local testing: https anywhere, plain http only to the same host as the server under test
+        return u.scheme == "https" or u.hostname.lower() == (base.hostname or "").lower()
     if u.scheme != "https":
         return False
     return not _resolves_internal(u.hostname or "")

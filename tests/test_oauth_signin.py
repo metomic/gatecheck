@@ -340,5 +340,29 @@ class ForgedCallbacks(unittest.TestCase):
         self.assertTrue(oauth._plain("x" * 300).endswith("…"))
 
 
+class EndpointSchemes(unittest.TestCase):
+    """F3: with a loopback MCP URL, the SSRF check let file:, ssh: and other schemes through to the browser and
+    urllib."""
+
+    def test_only_https_or_same_loopback_http(self):
+        local = "http://127.0.0.1:8123/mcp"
+        for ep in ("file:///etc/passwd", "ssh://127.0.0.1/x", "ftp://127.0.0.1/x", "data:text/plain,x",
+                   "http://10.0.0.5/authorize", "http://localhost:9/authorize", "javascript:alert(1)"):
+            with self.assertRaises(oauth.SignInError, msg=ep) as cm:
+                oauth.sign_in(local, {}, {"authorization_endpoint": ep, "token_endpoint": "http://127.0.0.1:9/t"},
+                              safe=lambda u: snap._safe_to_follow(u, local), port=0)
+            self.assertIn("refusing to contact", str(cm.exception))
+        self.assertTrue(oauth._scheme_ok("http://127.0.0.1:9/token", local))
+        self.assertTrue(oauth._scheme_ok("https://as.example.com/token", local))
+        self.assertFalse(oauth._scheme_ok("http://as.example.com/token", "https://mcp.example.com/mcp"))
+        for bad in ("file:///etc/passwd", "ftp://127.0.0.1/x", "http://10.0.0.5/x", "ssh://127.0.0.1/x"):
+            self.assertFalse(snap._safe_to_follow(bad, local), bad)
+
+    def test_openers_do_not_read_local_files(self):
+        for opener in (oauth._OPENER, snap._OPENER):
+            with self.assertRaises(urllib.error.URLError):
+                opener.open("file:///etc/hosts", timeout=2)
+
+
 if __name__ == "__main__":
     unittest.main()
