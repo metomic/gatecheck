@@ -1079,6 +1079,16 @@ class DocumentedFacts(unittest.TestCase):
             self.assertIn(text, privacy)
         self.assertEqual(snap.CLIENT_INFO["name"], "gatecheck-snapshot")
 
+    def test_security_states_the_stdio_environment(self):
+        security = _doc("SECURITY.md")
+        self.assertIn("`LANG=C.UTF-8`", security)
+        for k in ("PATH", "HOME", "TMPDIR", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
+                  "REQUESTS_CA_BUNDLE", "PIP_CERT", "SYSTEMROOT", "USERPROFILE"):
+            self.assertIn(f"`{k}`", security)
+        for text in ("refresh token the server issues is discarded, not revoked", "not deleted afterwards",
+                     "only when the server advertises a revocation endpoint", "extracts archives into a temporary folder",
+                     "While this repository is internal"):
+            self.assertIn(text, security)
 
 if __name__ == "__main__":
     unittest.main()
