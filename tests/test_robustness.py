@@ -2,6 +2,7 @@
 thing they inspect. None of these change a verdict, score or the wording of a record."""
 from __future__ import annotations
 
+import json
 import os
 import random
 import re
@@ -9,10 +10,12 @@ import tempfile
 import time
 import unittest
 
-from _util import load_script
+from _util import load_script, run_main
 
 snap = load_script("snapshot_tools")
 scan = load_script("scan_source")
+score = load_script("score")
+followup = load_script("followup")
 
 
 class LinearTimePoisonChecks(unittest.TestCase):
@@ -109,6 +112,57 @@ class LinearTimeBuildFileChecks(unittest.TestCase):
             s = "".join(rnd.choice(pieces) for _ in range(rnd.randint(0, 20)))
             self.assertEqual(scan._redact_userinfo(s), scan.URL_USERINFO.sub(r"\1[redacted]@", s), repr(s))
         self.assertEqual(scan.redact("see https://bob:hunter2@host/x"), "see https://[redacted]@host/x")
+
+
+class LoneSurrogates(unittest.TestCase):
+    """A3: a lone surrogate ("\\ud800" in JSON) in tool text or findings must not crash hashing or file writes."""
+
+    TOOL = {"name": "search_issues", "description": "Search issues \u2013 h\u00e9llo \U0001F642",
+            "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}}}
+
+    def test_fingerprints_of_valid_text_are_unchanged(self):
+        # pinned with the v1.4.0 code: baselines captured before this fix must still match
+        self.assertEqual(snap.sha(snap.canonical(self.TOOL)),
+                         "sha256:23e8c115e2de0c1a9ce4ebd74347fcfab09141377e288b9a8455a2323c73bd61")
+        self.assertEqual(snap.analyse([self.TOOL], [])[4],
+                         "sha256:f0a779b1e0f0518609e1417bb253e7ad9b97e8b5ea3b2d381e05bbcca33a8f16")
+
+    def test_capture_with_a_lone_surrogate_completes_and_reloads(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, out = os.path.join(d, "tools.json"), os.path.join(d, "m.json")
+            with open(src, "w") as fh:
+                fh.write('{"tools": [{"name": "t\\ud800", "description": "x \\udfff y"}]}')
+            code, _ = run_main(snap, ["--from-json", src, "--out", out])
+            self.assertEqual(code, 0)
+            with open(out, encoding="utf-8") as fh:
+                m = json.load(fh)
+            self.assertEqual(m["tools"][0]["description"], "x \udfff y")
+            fp = m["tools"][0]["fingerprint"]
+            code, _ = run_main(snap, ["--from-json", out, "--out", os.path.join(d, "m2.json")])
+            with open(os.path.join(d, "m2.json"), encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["tools"][0]["fingerprint"], fp)
+            with open(os.path.join(d, "m.md"), encoding="utf-8") as fh:
+                self.assertIn("t\\ud800", fh.read())
+
+    def test_scoring_and_followup_with_a_lone_surrogate_complete(self):
+        f = score.make_template(score.load_json(score.DEFAULT_RUBRIC))
+        f["server"]["name"] = "Demo \ud800 server"
+        f["server"]["source"] = "https://mcp.example.com/mcp"
+        f["request"]["business_owner"] = "Ops \udc00"
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "findings.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(f, fh)
+            code, _ = run_main(score, [path, "--out-dir", d, "--quiet"])
+            self.assertEqual(code, 0)
+            lib = os.path.join(d, "lib")
+            code, _ = run_main(score, [path, "--library", lib, "--quiet"])
+            self.assertEqual(code, 0)
+            scored = [os.path.join(d, n) for n in os.listdir(d) if n.endswith(".scored.json")][0]
+            with open(scored, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["findings"]["server"]["name"], "Demo \ud800 server")
+            code, _ = run_main(followup, ["--scored", scored, "--out-dir", os.path.join(d, "fu"), "--register", os.path.join(d, "r.csv")])
+            self.assertEqual(code, 0)
 
 
 if __name__ == "__main__":

@@ -643,9 +643,9 @@ def main(argv=None):
     res.update(provenance.stamp())
     res["findings"] = res["findings"][: a.max_findings]
     if a.out:
-        with open(a.out, "w", encoding="utf-8") as fh:
+        with open(a.out, "w", encoding="utf-8", errors="backslashreplace") as fh:
             json.dump(res, fh, indent=2, ensure_ascii=False)
-        with open(a.out.rsplit(".json", 1)[0] + ".md", "w", encoding="utf-8") as fh:
+        with open(a.out.rsplit(".json", 1)[0] + ".md", "w", encoding="utf-8", errors="backslashreplace") as fh:
             fh.write(to_md(res, res["target"]))
     brief = dict(res)
     brief["findings"] = [f for f in res["findings"] if f["severity"] in ("high", "medium")][:60]

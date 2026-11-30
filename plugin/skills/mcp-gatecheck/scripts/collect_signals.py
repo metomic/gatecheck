@@ -888,7 +888,7 @@ def main(argv=None):
     sig["unavailable_sources"] = [k for k, v in sig.items() if isinstance(v, dict) and v.get("error")]
     sig["hints"] = hints(sig)
     if a.out:
-        with open(a.out, "w", encoding="utf-8") as fh:
+        with open(a.out, "w", encoding="utf-8", errors="backslashreplace") as fh:
             fh.write(json.dumps(sig, indent=2, ensure_ascii=False))
     # ASCII-only on the terminal: registry and repository text is untrusted and can carry bidi/invisible characters.
     print(json.dumps(sig, indent=2, ensure_ascii=True))

@@ -976,7 +976,9 @@ def canonical(tool):
 
 
 def sha(s):
-    return "sha256:" + hashlib.sha256(s.encode("utf-8")).hexdigest()
+    # surrogatepass: a lone surrogate (invalid Unicode a server can send as "\\ud800" in JSON) must not crash the
+    # capture. Valid text encodes exactly as before, so existing fingerprints and baselines are unchanged.
+    return "sha256:" + hashlib.sha256(s.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def analyse(tools, prompts):
@@ -1408,10 +1410,11 @@ def main(argv=None):
                                  "manifest_fingerprint": baseline_fp, "code_literals_fingerprint": fp if status == "from-source" else None}})
     text = json.dumps(manifest, indent=2, ensure_ascii=False)
     if args.out:
-        with open(args.out, "w", encoding="utf-8") as fh:
+        # backslashreplace: a lone surrogate is written as the JSON escape it arrived as, instead of crashing
+        with open(args.out, "w", encoding="utf-8", errors="backslashreplace") as fh:
             fh.write(text)
         md_path = re.sub(r"\.json$", "", args.out) + ".md"
-        with open(md_path, "w", encoding="utf-8") as fh:
+        with open(md_path, "w", encoding="utf-8", errors="backslashreplace") as fh:
             fh.write(render_md(manifest))
     summary = {"status": status, "source": manifest["source"], "method": manifest.get("method"), "server": manifest["server"].get("name"),
                "version": manifest["server"].get("version"), "protocol": manifest["server"].get("protocol_version"),

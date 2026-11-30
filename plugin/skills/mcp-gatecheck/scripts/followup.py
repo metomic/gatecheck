@@ -73,17 +73,17 @@ def fenced(text, info=""):
 
 
 def fold(line):
-    b = line.encode("utf-8")
+    b = line.encode("utf-8", "surrogatepass")  # (a lone surrogate from untrusted text must not crash the fold)
     if len(b) <= 75:
         return line
     out, cur = [], b""
     for ch in line:
-        cb = ch.encode("utf-8")
+        cb = ch.encode("utf-8", "surrogatepass")
         if len(cur) + len(cb) > (75 if not out else 74):
-            out.append(cur.decode("utf-8"))
+            out.append(cur.decode("utf-8", "surrogatepass"))
             cur = b""
         cur += cb
-    out.append(cur.decode("utf-8"))
+    out.append(cur.decode("utf-8", "surrogatepass"))
     return "\r\n ".join(out)
 
 
@@ -212,7 +212,7 @@ def upsert_register(path, row):
     sid = row.get("server_id")
     rows = [x for x in rows if (x.get("server"), x.get("source")) != key and not (sid and x.get("server_id") == sid)]
     rows.append(row)
-    with open(path, "w", newline="", encoding="utf-8") as fh:
+    with open(path, "w", newline="", encoding="utf-8", errors="backslashreplace") as fh:
         w = csv.DictWriter(fh, fieldnames=REGISTER_FIELDS, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
@@ -321,7 +321,7 @@ def main(argv=None):
                 written["baseline"] = library.set_baseline(a.library, sid, out_dir, kept)
         else:
             p = os.path.join(out_dir, names["baseline"])
-            with open(p, "w", encoding="utf-8") as fh:
+            with open(p, "w", encoding="utf-8", errors="backslashreplace") as fh:
                 json.dump(base, fh, indent=2)
             written["baseline"] = p
 
@@ -343,12 +343,12 @@ def main(argv=None):
                              desc_common + "Required conditions:\n- " + "\n- ".join(req), alarm_days=2))
     if events:
         p = os.path.join(out_dir, names["ics"])
-        with open(p, "w", encoding="utf-8", newline="") as fh:
+        with open(p, "w", encoding="utf-8", newline="", errors="backslashreplace") as fh:
             fh.write(build_ics(events))
         written["calendar"] = p
     if r["verdict"] != "FAIL":
         p = os.path.join(out_dir, names["task"])
-        with open(p, "w", encoding="utf-8") as fh:
+        with open(p, "w", encoding="utf-8", errors="backslashreplace") as fh:
             fh.write(task_prompt(f, r, base, a.owner, a.library if run else None, sid))
         written["scheduled_task_prompt"] = p
 

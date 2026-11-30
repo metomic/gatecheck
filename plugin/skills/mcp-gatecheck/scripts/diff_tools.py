@@ -222,9 +222,9 @@ def main(argv=None):
         print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
         return 3
     if a.out:
-        with open(a.out, "w", encoding="utf-8") as fh:
+        with open(a.out, "w", encoding="utf-8", errors="backslashreplace") as fh:
             json.dump(r, fh, indent=2, ensure_ascii=False)
-        with open(a.out.rsplit(".json", 1)[0] + ".md", "w", encoding="utf-8") as fh:
+        with open(a.out.rsplit(".json", 1)[0] + ".md", "w", encoding="utf-8", errors="backslashreplace") as fh:
             fh.write(to_md(r))
     # ASCII-only on the terminal: tool names and descriptions are untrusted and can carry bidi/invisible characters.
     print(json.dumps(r, indent=2, ensure_ascii=True))
