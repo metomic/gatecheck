@@ -98,8 +98,10 @@ def _post(url, data, timeout, headers=None, as_json=False):
             err = json.loads(raw.decode("utf-8", "replace"))
         except ValueError:
             err = {}
+        if not isinstance(err, dict):
+            err = {}
         # Only the OAuth error fields, which never echo credentials back.
-        detail = {k: str(err.get(k))[:200] for k in ("error", "error_description") if err.get(k)}
+        detail = {k: _plain(err.get(k)) for k in ("error", "error_description") if err.get(k)}
         raise SignInError(f"{url} returned HTTP {e.code}" + (f": {detail}" if detail else ""))
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise SignInError(f"{url} could not be reached: {type(e).__name__}")
@@ -266,6 +268,10 @@ def sign_in(mcp_url, prm, asm, *, safe, timeout=30.0, client_id=None, client_sec
                               + (f" ({_plain(result['error_description'])})" if result.get("error_description") else ""))
         if result.get("iss") and asm.get("issuer") and result["iss"] != asm["issuer"]:
             raise SignInError("sign-in callback came from an unexpected issuer; ignored")
+        if asm.get("authorization_response_iss_parameter_supported") is True and not result.get("iss"):
+            # RFC 9207: a server that says it returns iss always does; a callback without it may be a mix-up attack
+            raise SignInError("sign-in callback had no issuer (iss), which this authorization server says it always "
+                              "sends; ignored (possible mix-up attack)")
         form = {"grant_type": "authorization_code", "code": result.get("code") or "", "redirect_uri": redirect,
                 "client_id": client_id, "code_verifier": verifier, "resource": info["resource"]}
         headers = {}
@@ -286,7 +292,7 @@ def sign_in(mcp_url, prm, asm, *, safe, timeout=30.0, client_id=None, client_sec
         if not access:
             raise SignInError("the token endpoint returned no access_token")
         info.update({"token_type": str(tok.get("token_type") or ""), "expires_in": tok.get("expires_in"),
-                     "scopes_granted": str(tok.get("scope") or scope or "(server default)")})
+                     "scopes_granted": _plain(tok.get("scope") or scope or "(server default)", 500)})
         info["_revoke"] = {"endpoint": asm.get("revocation_endpoint"), "client_id": client_id,
                            "client_secret": client_secret, "headers": headers}
         return access, info

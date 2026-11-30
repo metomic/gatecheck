@@ -364,5 +364,62 @@ class EndpointSchemes(unittest.TestCase):
                 opener.open("file:///etc/hosts", timeout=2)
 
 
+class ServerTextAndIssuer(unittest.TestCase):
+    """F6: the token response's scope went into the manifest as sent, and the token endpoint's error_description
+    was printed as sent; a server advertising RFC 9207 iss support was accepted without iss in the callback."""
+
+    def _with(self, change):
+        ctx = fake()
+        fs, base = ctx.__enter__()
+        self.addCleanup(ctx.__exit__, None, None, None)
+        real = fs.route
+
+        def route(h):
+            return change(fs, h) or real(h)
+        fs.route = route
+        return fs, base
+
+    def test_scope_is_made_printable(self):
+        def change(fs, h):
+            if urllib.parse.urlsplit(h.path).path == "/token":
+                form = dict(urllib.parse.parse_qsl(h.body.decode()))
+                fs.token_form = form
+                return fs.json(h, {"access_token": TOKEN, "token_type": "Bearer", "scope": "read \x1b]0;x\x07\u202ewrite"})
+        fs, base = self._with(change)
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, err, m, _ = _run(base, [], tmp)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("\x1b", m["oauth"]["scopes_granted"])
+        self.assertNotIn("\u202e", m["oauth"]["scopes_granted"])
+        self.assertTrue(m["oauth"]["scopes_granted"].startswith("read"))
+
+    def test_token_error_description_is_made_printable(self):
+        def bad(h):
+            h.send_response(400)
+            body = json.dumps({"error": "invalid_grant", "error_description": "no \x1b[2J" + "y" * 400}).encode()
+            h.send_header("Content-Length", str(len(body)))
+            h.end_headers()
+            h.wfile.write(body)
+        with http_server({"*": bad}) as (base, _):
+            with self.assertRaises(oauth.SignInError) as cm:
+                oauth._post(base + "/token", {"code": "x"}, 5)
+        self.assertNotIn("\x1b", str(cm.exception))
+        self.assertIn("…", str(cm.exception))
+
+    def test_missing_iss_is_rejected_when_advertised(self):
+        def change(fs, h):
+            if urllib.parse.urlsplit(h.path).path == "/.well-known/oauth-authorization-server":
+                b = fs.base
+                return fs.json(h, {"issuer": b, "authorization_endpoint": b + "/authorize", "token_endpoint": b + "/token",
+                                   "registration_endpoint": b + "/register", "code_challenge_methods_supported": ["S256"],
+                                   "authorization_response_iss_parameter_supported": True})
+        fs, base = self._with(change)
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, err, _, _ = _run(base, [], tmp)
+        self.assertEqual(code, 2)
+        self.assertIn("had no issuer (iss)", err)
+        self.assertIsNone(fs.token_form)
+
+
 if __name__ == "__main__":
     unittest.main()
