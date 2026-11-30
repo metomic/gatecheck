@@ -442,11 +442,13 @@ def scan(root, archive_skipped=None):
                     manifest_info.setdefault("prepare_scripts", {})[rel] = hooks["prepare"]
                 if pj.get("license") and not manifest_info.get("declared_license"):
                     manifest_info["declared_license"] = str(pj.get("license"))[:80]
-                    for k, v in hooks.items():
-                        sev = "high" if re.search(r"curl|wget|node\s+-e|https?://|bash|sh\s+-c|powershell|python\s+-c", v) else (
-                            "info" if k == "prepare" else "medium")
-                        findings.append({"rule": "install.npm-hook", "severity": sev, "file": rel, "line": 0,
-                                         "snippet": f"{k}: {v}"[:200], "meaning": "Runs automatically when the package is installed." if k != "prepare" else "Runs on git/local installs and before publish."})
+                # (this loop was nested under the licence check above, so a package.json without a licence, or
+                # any after the first, had its install hooks listed in manifest_info but never reported)
+                for k, v in hooks.items():
+                    sev = "high" if re.search(r"curl|wget|node\s+-e|https?://|bash|sh\s+-c|powershell|python\s+-c", str(v)) else (
+                        "info" if k == "prepare" else "medium")
+                    findings.append({"rule": "install.npm-hook", "severity": sev, "file": rel, "line": 0,
+                                     "snippet": f"{k}: {v}"[:200], "meaning": "Runs automatically when the package is installed." if k != "prepare" else "Runs on git/local installs and before publish."})
                 deps = pj.get("dependencies") or {}
                 manifest_info["direct_dependencies"][rel] = len(deps)
                 manifest_info["packages"].append({"file": rel, "name": pj.get("name"), "version": pj.get("version"),
