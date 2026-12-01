@@ -6,7 +6,7 @@ Not a full PASS because: score 60 is below the PASS threshold of 80 for Confiden
 Open questions: up to 66/100 if the 2 unverified criteria are answered favourably (PASS needs 80); 1 gate still to check (GATE-E). This is not the score.
 Next re-inspection: **2027-02-25** (3 months).
 
-_Example assessment as of 25 Nov 2026 (advisory facts corrected 26 Nov 2026); the project may have changed since. Produced by Gatecheck v1.4.2._
+_Example assessment as of 25 Nov 2026 (advisory facts corrected 26 Nov 2026); the project may have changed since. Produced by Gatecheck v1.4.3._
 
 ## Summary
 **Usable with conditions, but Atlassian's own Rovo MCP Server is the better choice for confidential Jira/Confluence data.**
@@ -145,6 +145,6 @@ Tool definitions were not captured. Gate E and drift monitoring depend on captur
 ---
 Assessed 2026-11-25 by Gatecheck demo run | evidence level: desk+source (live tool manifest not captured) | server type: Community / third-party local server | source: https://pypi.org/project/mcp-atlassian/0.24.8/ (repo github.com/sooperset/mcp-atlassian)
 
-Method: GATECHECK rubric. Produced by Gatecheck v1.4.2, rubric v1.3.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit 03f5510, files sha256:8b923261cf428f93). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
+Method: GATECHECK rubric. Produced by Gatecheck v1.4.3, rubric v1.3.0 (local folder ~/gatecheck/plugin/skills/mcp-gatecheck, commit b478d9b, files sha256:2c32fe2d5bbafa2e). Decision support only: this record reflects the evidence available at the time of assessment and is not a guarantee of security. The decision rests with your organisation.
 
 _Generated with Gatecheck for MCP, a free open-source skill from Metomic (metomic.io/gatecheck)._
