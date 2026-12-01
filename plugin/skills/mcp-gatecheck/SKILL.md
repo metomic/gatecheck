@@ -220,7 +220,12 @@ This writes into `<run>` a calendar invite (`reinspect.ics`) for the re-inspecti
 
 ### Step 8: Reply
 
-Lead with the verdict and the one-sentence headline. **Directly under it, on its own line, give the link to the report:** `files.html_url` exactly as `score.py` printed it. It is a `file://` URL, and clicking it opens the report in the browser. On the next line give `files.html_path`, the absolute path, for clients that don't turn the URL into a link:
+Lead with the verdict and the one-sentence headline. **Directly under it, on its own line, give the report:**
+
+- **When the scripts ran on the user's own computer** (Claude Code in a terminal or IDE), give the link: `files.html_url` exactly as `score.py` printed it. It is a `file://` URL, and clicking it opens the report in the browser. On the next line give `files.html_path`, the absolute path, for clients that don't turn the URL into a link.
+- **When they ran in a sandbox the user can't browse** (a chat app such as Claude on the web, desktop or Cowork, where the path is inside the app's own workspace, for example under `/sessions/` or `/mnt/`), the link won't open on the user's computer: attach or present `report.html` there instead, and don't give the `file://` link. If you can't attach files, say where the report is in the app's file view.
+
+On the user's own computer it looks like this:
 
 ```
 CONDITIONAL: <the one-sentence headline>
@@ -234,7 +239,7 @@ Copy both from the script output; don't retype, shorten or rebuild them. Never d
 - **What to do next:** the required conditions, or what would change a FAIL
 - **Re-inspect by:** the date
 
-After that, name the follow-up files (calendar invite, scheduled-task prompt, register), and mention once that `files.index_html_url` is the library page listing every server assessed so far. If the user can't open files from where the scripts ran (a chat app working in its own sandbox), attach `report.html` instead and say so. Keep the chat reply short, because the record holds the detail. If key evidence was missing, say which questions went to the vendor, and give the record's "open questions" line: how far the score could rise if they were answered. Offer to update the record when answers or documents arrive.
+After that, name the follow-up files (calendar invite, scheduled-task prompt, register), and mention once that `files.index_html_url` is the library page listing every server assessed so far. Keep the chat reply short, because the record holds the detail. If key evidence was missing, say which questions went to the vendor, and give the record's "open questions" line: how far the score could rise if they were answered. Offer to update the record when answers or documents arrive.
 
 ## Answering open questions
 
@@ -242,7 +247,7 @@ When the user brings answers or documents for an earlier record ("here's AWS's D
 
 1. Find the latest run for the server (`library.py list`) and start a new run with `library.py start ... --mode update`. Copy the earlier `findings.json` into it, set `assessment.mode` to `update`, `assessment.date` to today and `assessment.updates` to the earlier run's folder name.
 2. Add each document to `supplied_evidence` with its four checks (Step 5), and change only the ratings the new evidence decides, citing it with `evidence_refs` and saying what changed in the evidence. Results from an assisted check are ordinary evidence (a command output or a screenshot reference).
-3. Score and run the follow-ups as usual (Steps 6 and 7). The earlier record stays as it was, so the history shows what changed and why. In the reply, give the new record's link directly under the verdict, as in Step 8.
+3. Score and run the follow-ups as usual (Steps 6 and 7). The earlier record stays as it was, so the history shows what changed and why. In the reply, give the new record's link (or, in a sandbox, the attached `report.html`) directly under the verdict, as in Step 8.
 
 Answers never raise a rating on their own say-so: a claim with no document behind it, or "available on request", stays unknown.
 

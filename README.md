@@ -50,7 +50,7 @@ The recommended way to use Gatecheck is the Claude Code plugin. Follow these ste
 
 **Steps:**
 
-1. **Install.** In Claude Code:
+1. **Install.** While the repository is private, sign in to your GitHub account first. Then, in Claude Code:
    ```
    /plugin marketplace add metomic/gatecheck
    /plugin install metomic-gatecheck@metomic
@@ -96,6 +96,8 @@ The prompt edition has no helper scripts. The assistant writes the decision reco
 ### Alternative: Claude apps (web, desktop, Cowork)
 
 Download `mcp-gatecheck.zip` from the [releases](https://github.com/metomic/gatecheck/releases) and upload it under Skills in Claude's settings.
+
+The scripts run in the app's own workspace there, so the assistant attaches `report.html` to its reply instead of giving a `file://` link.
 
 ### Alternative: Claude Code without the plugin
 
