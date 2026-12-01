@@ -147,7 +147,7 @@ _SETUP_PY_OPEN = re.compile(r"install_requires\s*=\s*\[")
 
 
 def _bracket_bodies(open_rx, text, pos=0, first=False):
-    """Every 'KEY = [ ... ]' body: what re.findall(KEY + r"\[(.*?)\]") returns, in linear time. The lazy pattern
+    r"""Every 'KEY = [ ... ]' body: what re.findall(KEY + r"\[(.*?)\]") returns, in linear time. The lazy pattern
     rescans to the end of the file from every unclosed '[', so a 4 MB file of repeated openers stalled the scan."""
     out = []
     while True:
@@ -164,7 +164,7 @@ def _bracket_bodies(open_rx, text, pos=0, first=False):
 
 
 def project_dependencies_body(text):
-    """The body of the first 'dependencies = [...]' after the first [project] table of a pyproject.toml, or None.
+    r"""The body of the first 'dependencies = [...]' after the first [project] table of a pyproject.toml, or None.
     Same answer as re.search(r"(?ms)^\[project\].*?^dependencies\s*=\s*\[(.*?)\]"), in linear time."""
     m = _PYPROJECT_PROJECT.search(text)
     if not m:
