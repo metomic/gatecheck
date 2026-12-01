@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.3 (2026-12-01)
+**Hardening, and the report reaches Claude-app users.** About 40 robustness and security fixes from a code review, and a clearer way to open the report. Rubric v1.3.0 is unchanged and the example verdicts are the same.
+- **The report in the Claude apps:** in a sandbox (Claude web, desktop or Cowork), the assistant attaches `report.html` instead of giving a `file://` link that can't be opened there. On your own computer it gives a clickable link under the verdict, with the full path on the next line, after new, update and re-inspection runs. The library gets an `index.html` page.
+- **Sign-in (`--oauth`):** the inspected URL is the token audience, and a metadata `resource` is sent only when it is the same origin and a parent path, as written. Only a callback carrying this sign-in's state counts, a silent local connection can't stall it, OAuth endpoints must be http(s), and `iss` is required when advertised.
+- **Untrusted text and files:** escape and control characters are stripped from server text, one Markdown escaper is used for all untrusted text, outputs are written by replace and never through a planted link, and lone surrogates no longer crash a run. Linear-time patterns replace ones that could hang on hostile input, and each HTTP request has an overall deadline.
+- **Detection:** `scan_source` scans every code extension it declares, long lines to the end, and npm install hooks whatever the licence says. `snapshot_tools` checks server instructions and saved resources in `--from-json`/`--from-source` input, and parameters named `type`, `format`, `pattern` or `$ref`.
+- **Library:** a look-alike server can no longer take over another server's id (punctuation after a URL in source text no longer counts as a different server), and an unreadable `server.json` is never silently reset.
+- **Malformed input gives warnings, not tracebacks:** findings, registry fields, OAuth metadata and tool names of the wrong shape. `score.py` warns about values it accepted silently and keeps one line per condition.
+- **`--stdio`:** no proxy credentials are passed, the command line is redacted, and the temporary home is removed.
+- **Docs:** the README has one install path with safety, time and cost up front, and the developer notes are in CONTRIBUTING.md. PRIVACY.md lists every host contacted and what is sent; SECURITY.md states what the code does and points to GitHub's private vulnerability reporting now the repository is public.
+- 96 new tests, 368 in total.
+
 ## 1.4.2 (2026-11-30)
 **The score holds for the access assessed.** Slack's official server lists only the tools the granted scopes allow: with all 30 scopes it scored CONDITIONAL 61, and the same findings with read-only scopes score about 70. Rubric v1.3.0 is unchanged.
 - New optional `request.access_scope` (`profile`: full, read-write, read-only or least-privilege; `granted`; `narrower`). The record says which access the score holds for. With full or read-write access, it says a narrower set can score differently and is assessed as its own request; with read-only or least-privilege access, it says wider scopes need a re-assessment.
