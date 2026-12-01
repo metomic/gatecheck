@@ -275,6 +275,18 @@ def register_row(f, r, base, name, sid, report, next_review):
     }
 
 
+def local_report(scored_path):
+    """The report.html that score.py wrote next to this scored.json, or None if it is not there."""
+    d, name = os.path.split(os.path.abspath(scored_path))
+    if name == "scored.json":
+        cand = os.path.join(d, "report.html")
+    elif name.endswith(".scored.json"):
+        cand = os.path.join(d, name[:-len(".scored.json")] + ".report.html")
+    else:
+        return None
+    return cand if os.path.isfile(cand) else None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Write reminders, drift baseline, scheduled-task prompt and register row.")
     ap.add_argument("--scored", required=True, help="<slug>.scored.json from score.py")
@@ -294,6 +306,7 @@ def main(argv=None):
     s, q, asm = f.get("server", {}), f.get("request", {}), f.get("assessment", {})
     slug = slugify(f"{s.get('name', 'server')}-{s.get('version', '')}")
     written = {}
+    links = {}
 
     run = library.run_location(a.library, os.path.dirname(os.path.abspath(a.scored))) if a.library else None
     if a.library and not run:
@@ -312,13 +325,21 @@ def main(argv=None):
         register = a.register
         report = a.report_path or os.path.join(a.out_dir, f"{slug}.report.html")
 
+    def finish(next_review):
+        # "report" repeats score.py's link to the decision record (and the library page), so the reply can give it.
+        html_file = local_report(a.scored)
+        if html_file:
+            links.update(library.report_links(html_file, a.library if run else None))
+        print(json.dumps({"written": written, "next_review": next_review, "verdict": r["verdict"], "report": links},
+                         indent=2))
+        return 0
+
     if r["verdict"] == "NOT_ASSESSED":
         # Not an MCP server: no reminder, no baseline, no scheduled task. The register still records the request.
         if register:
             n = upsert_register(register, register_row(f, r, None, name_of(f), sid, report, "n/a (not an MCP server)"))
             written["register"] = f"{register} ({n} servers)"
-        print(json.dumps({"written": written, "next_review": None, "verdict": r["verdict"]}, indent=2))
-        return 0
+        return finish(None)
 
     base = None
     if a.manifest:
@@ -383,8 +404,7 @@ def main(argv=None):
     if register:
         n = upsert_register(register, register_row(f, r, base, name, sid, report, nr or "on resubmission"))
         written["register"] = f"{register} ({n} servers)"
-    print(json.dumps({"written": written, "next_review": nr, "verdict": r["verdict"]}, indent=2))
-    return 0
+    return finish(nr)
 
 
 if __name__ == "__main__":

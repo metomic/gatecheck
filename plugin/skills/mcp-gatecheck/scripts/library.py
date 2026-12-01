@@ -5,6 +5,7 @@
       register.csv                 one row per server, latest decision (followup.py)
       runs.jsonl                   one line per run (date, server, version, verdict, next review, paths)
       index.md                     human-readable list of servers and their latest decision
+      index.html                   the same list as a page to open in a browser, with a link to each report
       servers/<server-id>/
         server.json                identity, latest decision, approved baseline
         baseline.json              the approved tool manifest (drift checks compare against this)
@@ -23,7 +24,7 @@ Usage (start a run before collecting evidence, so everything lands in one folder
   python3 library.py start --library gatecheck-reports --url https://mcp.example.com/mcp --mode reinspection
   python3 library.py list  --library gatecheck-reports            # servers, latest verdict, next review (JSON)
   python3 library.py list  --library gatecheck-reports --table    # the same as one Markdown table, overdue first
-  python3 library.py index --library gatecheck-reports            # rebuild index.md from server.json files
+  python3 library.py index --library gatecheck-reports            # rebuild index.md and index.html from server.json files
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import pathlib
 import re
 import shutil
 import sys
@@ -41,6 +43,7 @@ import urllib.parse
 SERVERS = "servers"
 RUNS = "runs.jsonl"
 INDEX = "index.md"
+INDEX_HTML = "index.html"
 MODES = ("new", "reinspection", "update")
 
 
@@ -363,7 +366,7 @@ def read_server_info(path):
 
 # --------------------------------------------------------------------------- catalogue
 def record_run(library, sid, run_dir, findings, result):
-    """Add or update this run's line in runs.jsonl and the server's server.json; rebuild index.md."""
+    """Add or update this run's line in runs.jsonl and the server's server.json; rebuild index.md and index.html."""
     s, a = findings.get("server") or {}, findings.get("assessment") or {}
     entry = {
         "date": str(a.get("date") or "")[:10], "server_id": sid, "name": s.get("name"), "version": s.get("version"),
@@ -584,7 +587,8 @@ def summary_table(library, today=None):
     return "\n".join(L) + "\n"
 
 
-def write_index(library):
+def write_index(library, today=None):
+    """Rebuild index.md and index.html from the server.json files."""
     rows = servers(library)
     L = ["# Gatecheck report library", "",
          "One folder per MCP server under `servers/`, one dated folder per run. `runs.jsonl` lists every run; "
@@ -605,6 +609,84 @@ def write_index(library):
         L += ["", "The review status is as of the last time this index was rebuilt. For an up-to-date summary, run "
               "`library.py list --table`."]
     write_atomic(os.path.join(library, INDEX), "\n".join(L) + "\n")
+    write_atomic(os.path.join(library, INDEX_HTML), render_index_html(library, today))
+
+
+# --------------------------------------------------------------------------- links and the library page
+def file_url(path):
+    """file:// URL of a local path, for a link the user can click to open it in a browser.
+    pathlib does the percent-encoding (spaces, non-ASCII) and the Windows drive-letter form."""
+    return pathlib.Path(os.path.abspath(path)).resolve().as_uri()
+
+
+def report_links(report_html, library=None):
+    """Where the finished report is, for the scripts' printed output: its absolute path and file:// URL, and the
+    same for the library page when the run is in a library. Printed only; never stored in scored.json."""
+    out = {"html_path": str(pathlib.Path(os.path.abspath(report_html)).resolve()), "html_url": file_url(report_html)}
+    if library:
+        page = os.path.join(library, INDEX_HTML)
+        out.update({"index_html_path": str(pathlib.Path(os.path.abspath(page)).resolve()), "index_html_url": file_url(page)})
+    return out
+
+
+# A report link on the library page is only ever servers/<server-id>/<run>/report.html, as record_run() writes it.
+# Anything else in a server.json (a URL scheme, an absolute path, "..") is shown without a link.
+_REPORT_REL = re.compile(r"servers/[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*/report\.html")
+_VERDICT_CLASSES = ("PASS", "CONDITIONAL", "FAIL", "NOT_ASSESSED")
+_INDEX_CSS = ("table.lib td:first-child{white-space:normal}"
+              ".pill{display:inline-block;padding:1px 8px;border-radius:10px;font-weight:700;font-size:11.5px;white-space:nowrap}"
+              "td.overdue{color:var(--fail);font-weight:700}")
+
+
+def _report_html():
+    """score.py holds the HTML helpers the decision record uses (escaping, the Content-Security-Policy, the styles).
+    Imported here, not at the top, because score.py imports this module."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import score
+    return score
+
+
+def render_index_html(library, today=None):
+    """The library as one static page: every server, its latest decision and a relative link to its report.html.
+    No scripts and nothing loaded from outside, with the same Content-Security-Policy as the decision record.
+    Names, versions and dates come from server.json files, which may quote untrusted package text: every value
+    is escaped, and the only link is a report path that matches the library's own layout."""
+    sc = _report_html()
+    esc = sc.esc
+    today = today or dt.date.today()
+    rows = sorted(servers(library), key=_review_order)
+    H = ["<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>" + sc.HEAD_META +
+         f"<title>Gatecheck report library</title><style>{sc.CSS}{_INDEX_CSS}</style></head><body><main>"
+         f"<header class='brand'>{sc.WORDMARK}<span class='product'>Gatecheck for MCP</span></header>"
+         "<h1>Gatecheck report library</h1>"
+         "<div class='meta'>Every MCP server assessed into this folder, with its latest decision. "
+         "Soonest review first.</div>"]
+    if not rows:
+        H.append("<p>No MCP servers have been scanned into this library yet.</p>")
+    else:
+        H.append("<table class='lib'><tr><th>Server</th><th>Latest verdict</th><th>Score</th><th>Version</th>"
+                 "<th>Assessed</th><th>Next review</th><th>Review status</th><th>Report</th></tr>")
+        for i in rows:
+            lt = i.get("latest") or {}
+            verdict = str(lt.get("verdict") or "")
+            cls = f" {verdict}" if verdict in _VERDICT_CLASSES else ""
+            status = review_status(lt, today)
+            report = str(lt.get("report") or "")
+            link = (f"<a href='{esc(urllib.parse.quote(report))}'>Open report</a>"
+                    if _REPORT_REL.fullmatch(report) else "-")
+            H.append(f"<tr><td><b>{esc(i.get('name') or i.get('server_id'))}</b><br><code>{esc(i.get('server_id'))}</code></td>"
+                     f"<td><span class='pill{cls}'>{esc(verdict.replace('_', ' '))}</span></td>"
+                     f"<td>{esc(lt.get('score'))}</td><td>{esc(lt.get('version'))}</td><td>{esc(lt.get('date'))}</td>"
+                     f"<td>{esc(_next_review_text(lt))}</td>"
+                     f"<td{' class=' + chr(39) + 'overdue' + chr(39) if status.startswith('overdue') else ''}>{esc(status or '-')}</td>"
+                     f"<td>{link}</td></tr>")
+        H.append("</table>")
+    H.append(f"<div class='foot'>Review status as of {esc(today.isoformat())}, when this page was last rebuilt. It is rebuilt "
+             "each time a server is scored. For an up-to-date summary, ask Gatecheck &quot;what have I scanned?&quot; or run "
+             f"<code>library.py list --table</code>.<br>{esc(sc.ATTRIBUTION)}</div></main></body></html>")
+    return "".join(H)
 
 
 # --------------------------------------------------------------------------- CLI
@@ -674,11 +756,14 @@ def main(argv=None):
         return 0
     if a.cmd == "index":
         write_index(a.library)
-        print(os.path.join(a.library, INDEX))
+        print(os.path.join(a.library, INDEX))  # index.html is rebuilt next to it
         return 0
     if getattr(a, "table", False):
         today = dt.date.fromisoformat(a.today) if a.today else None
         sys.stdout.write(summary_table(a.library, today))
+        page = os.path.join(a.library, INDEX_HTML)
+        if os.path.isfile(page):  # read-only: an older library gets the page the next time it is scored or indexed
+            sys.stdout.write(f"\nLibrary page (open or bookmark): {file_url(page)}\n")
         return 0
     rows = [{"server_id": i.get("server_id"), "name": i.get("name"), **{k: (i.get("latest") or {}).get(k) for k in
              ("verdict", "score", "version", "date", "next_review", "report", "gatecheck_version")}, "baseline": bool(i.get("baseline"))}
