@@ -56,7 +56,7 @@ python -W error::ResourceWarning -m unittest discover -s tests -v
 Three other workflows run on a schedule:
 
 - [`live.yml`](.github/workflows/live.yml) runs the live tests every week and opens an issue if they fail.
-- [`codeql.yml`](.github/workflows/codeql.yml) runs code scanning once the repository is public.
+- [`codeql.yml`](.github/workflows/codeql.yml) runs code scanning on every push to `main`, on pull requests and every Monday.
 - [`quarterly-review.yml`](.github/workflows/quarterly-review.yml) opens a checklist issue each quarter for the reference content that goes stale.
 
 ## Before a release

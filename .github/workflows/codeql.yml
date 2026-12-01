@@ -1,7 +1,7 @@
 name: CodeQL
 
 # Code scanning for Gatecheck's own Python. GitHub provides it free for public repositories;
-# while this repository is internal (code security off), the job is skipped.
+# the job is skipped on a private fork, where code security may be off.
 on:
   push:
     branches: [main]

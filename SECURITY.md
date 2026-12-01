@@ -4,7 +4,7 @@ Gatecheck is a security tool, so we take reports about it seriously.
 
 ## Reporting a vulnerability
 
-Please report suspected vulnerabilities privately by email to **security@metomic.io**, not in an issue. While this repository is internal to Metomic, GitHub's private vulnerability reporting isn't available for it; once the repository is public, you can also use GitHub's **Report a vulnerability** button (Security → Advisories). Gatecheck is a free tool provided as is. We'll review reports as soon as we reasonably can and work with you on a fix and coordinated disclosure, but we can't commit to fixed response or fix times.
+Please report suspected vulnerabilities privately, not in an issue: use GitHub's **Report a vulnerability** button (Security → Advisories), or email **security@metomic.io**. Gatecheck is a free tool provided as is. We'll review reports as soon as we reasonably can and work with you on a fix and coordinated disclosure, but we can't commit to fixed response or fix times.
 
 ## Scope
 
