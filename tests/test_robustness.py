@@ -790,6 +790,22 @@ class LookAlikeServerIds(unittest.TestCase):
             _, p2, _ = self._score(lib, self._findings(d, "pypi", "https://pypi.org/project/acme-mcp/", "p2"))
             self.assertEqual(p1["files"]["server_id"], p2["files"]["server_id"])  # the same project on PyPI
 
+    def test_prose_around_a_url_is_not_a_look_alike(self):
+        # The URL is read from free text, so punctuation after it ("..., official", "<...>", "...sse.") is not part
+        # of the server's identity: the same server written two ways keeps one folder, with no look-alike warning.
+        with tempfile.TemporaryDirectory() as d:
+            lib = os.path.join(d, "lib")
+            _, a, _ = self._score(lib, self._findings(d, "remote", "https://mcp.atlassian.com/v1/sse", "s1"))
+            sid = a["files"]["server_id"]
+            for i, src in enumerate(("https://mcp.atlassian.com/v1/sse, Atlassian official",
+                                     "Remote server <https://mcp.atlassian.com/v1/sse>",
+                                     "Hosted at https://mcp.atlassian.com/v1/sse.",
+                                     "https://mcp.atlassian.com/v1/sse/;")):
+                _, b, err = self._score(lib, self._findings(d, "remote", src, f"s{i + 2}"))
+                self.assertEqual(b["files"]["server_id"], sid, src)
+                self.assertNotIn("Look-alike", err, src)
+            self.assertEqual(sorted(os.listdir(os.path.join(lib, "servers"))), [sid])
+
     def test_start_and_a_run_started_before_the_clash(self):
         with tempfile.TemporaryDirectory() as d:
             lib = os.path.join(d, "lib")

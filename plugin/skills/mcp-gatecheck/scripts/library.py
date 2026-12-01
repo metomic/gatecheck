@@ -75,6 +75,14 @@ _NPM = re.compile(r"(?:npmjs\.com/package/|npm:\s*)(@?[a-z0-9][\w.-]*(?:/[\w.-]+
 _PYPI = re.compile(r"pypi\.org/project/([A-Za-z0-9][\w.-]*)", re.I)
 _GH = re.compile(r"github\.com[/:]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?(?:[/#\s)]|$)", re.I)
 _URL = re.compile(r"https?://[^\s)]+", re.I)
+_URL_TRAIL = ".,;:!?'\"<>[]{}"
+
+
+def _url_in(src):
+    """The first http(s) URL in free text, without punctuation that follows it in prose ("…/sse, official",
+    "<…/sse>", "…/sse."), so the same server written two ways keeps one id and one identity."""
+    m = _URL.search(src)
+    return (m.group(0).rstrip(_URL_TRAIL) or None) if m else None
 
 
 def _source_parts(f):
@@ -91,8 +99,7 @@ def _source_parts(f):
         repo = m.group(1) if m else None
     url = s.get("url")
     if not (pkg or repo or url) and st in ("remote", "http", "url", ""):
-        m = _URL.search(src)
-        url = m.group(0) if m else None
+        url = _url_in(src)
     return st, pkg, repo, url
 
 
@@ -110,8 +117,7 @@ def server_id_from_findings(f):
         repo = m.group(1) if m else None
     url = s.get("url")
     if not (pkg or repo or url) and st in ("remote", "http", "url", ""):
-        m = _URL.search(src)
-        url = m.group(0) if m else None
+        url = _url_in(src)
     return server_id(st, pkg, repo, url, s.get("name"), s.get("id"))
 
 
@@ -154,7 +160,7 @@ def identity_key(ident):
         return None
     if ident.get("url"):
         u = urllib.parse.urlsplit(str(ident["url"]))
-        path = u.path.strip("/").lower()
+        path = u.path.rstrip(_URL_TRAIL).strip("/").lower()
         path = "" if path in ("mcp", "sse") else path
         return "url:" + (u.hostname or "").lower() + (f":{u.port}" if u.port and u.port not in (80, 443) else "") + "/" + path
     eco, name = str(ident.get("ecosystem") or ""), str(ident.get("name") or "")
