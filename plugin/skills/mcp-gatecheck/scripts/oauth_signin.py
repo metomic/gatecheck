@@ -178,10 +178,12 @@ def _scheme_ok(url, mcp_url):
 
 
 def resource_for(mcp_url, prm):
-    """The token audience: always the MCP URL being inspected (without a fragment). The protected-resource
-    metadata comes from the server under test, so it must not choose the audience: a hostile server could name a
-    real vendor's resource and authorization server and receive a token valid there. A metadata 'resource' that
-    is not this URL (same origin, and the same path or a parent of it) is refused."""
+    """The token audience. The protected-resource metadata comes from the server under test, so it must not choose
+    the audience freely: a hostile server could name a real vendor's resource and authorization server and receive
+    a token valid there. A metadata 'resource' that is not this URL (same origin, and the same path or a parent of
+    it) is refused. One that passes is sent as the server wrote it (without a fragment), because authorization
+    servers may check it exactly (RFC 8707): Slack's metadata names https://mcp.slack.com for .../mcp. With no
+    metadata 'resource', the inspected URL is the audience."""
     u = urllib.parse.urlsplit(mcp_url)
     resource = urllib.parse.urlunsplit(u._replace(fragment=""))
     named = (prm or {}).get("resource") if isinstance(prm, dict) else None
@@ -194,6 +196,7 @@ def resource_for(mcp_url, prm):
             raise SignInError(f"the server's metadata names the resource {str(named)[:200]}, which is not the server being "
                               f"inspected ({resource}); refusing to sign in, because the token would be valid for that "
                               "other resource")
+        return urllib.parse.urlunsplit(r._replace(fragment=""))
     return resource
 
 
