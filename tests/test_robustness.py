@@ -1106,7 +1106,7 @@ class DocumentedFacts(unittest.TestCase):
             self.assertIn(f"`{k}`", security)
         for text in ("refresh token the server issues is discarded, not revoked", "not deleted afterwards",
                      "only when the server advertises a revocation endpoint", "extracts archives into a temporary folder",
-                     "While this repository is internal"):
+                     "**Report a vulnerability** button"):
             self.assertIn(text, security)
 
     def test_playbook_names_the_right_metadata(self):

@@ -50,7 +50,7 @@ The recommended way to use Gatecheck is the Claude Code plugin. Follow these ste
 
 **Steps:**
 
-1. **Install.** While the repository is private, sign in to your GitHub account first. Then, in Claude Code:
+1. **Install.** In Claude Code:
    ```
    /plugin marketplace add metomic/gatecheck
    /plugin install metomic-gatecheck@metomic
