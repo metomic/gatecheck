@@ -43,6 +43,7 @@ import urllib.parse
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import library  # noqa: E402  (sibling module: shared Markdown escaping)
 import provenance  # noqa: E402  (sibling module: version and where it runs from)
 
 CODE_EXT = {".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".py", ".go", ".rs", ".java", ".kt",
@@ -53,7 +54,7 @@ SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".m
              "site-packages", ".next", ".turbo", "coverage", ".idea", ".vscode"}
 TEST_HINT = re.compile(r"(^|/)(tests?|__tests__|spec|specs|fixtures|examples?|docs?|demo|benchmarks?)(/|$)|\.(test|spec)\.[jt]sx?$|_test\.(py|go)$|test_[^/]*\.py$")
 MAX_FILE = 8_000_000  # bundled servers ship single multi-MB files (playwright: a 3.6 MB core bundle)
-CODE_EXT = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py", ".go", ".rb", ".rs", ".java", ".kt", ".php", ".cs")
+LINE_CHUNK, LINE_OVERLAP = 4000, 400      # long lines are scanned in chunks this long, overlapping by this much
 MAX_ARCHIVE_FILES = 20_000                 # entries extracted from one archive
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024      # total uncompressed bytes extracted from one archive
 DOWNGRADE = {"high": "medium", "medium": "low", "low": "info", "info": "info"}
@@ -125,27 +126,62 @@ rule("mcp.tool-def", "info", r"\.(tool|registerTool|addTool)\s*\(|@(mcp|server|a
 # --- is this an MCP server at all? Signals of an MCP implementation, and of a claim to be one.
 MCP_DEP_NPM = re.compile(r"^(@modelcontextprotocol/[\w.-]+|fastmcp|mcp-framework)$")  # SDK v1 (sdk) and v2 (server, node...)
 MCP_DEP_TEXT = re.compile(
-    r"(?im)(^|[\s\"'\[,])(mcp|fastmcp|mcp-server-[\w-]+)\s*(\[[^\]]*\])?\s*([<>=!~;]|[\"',\]]|$)"  # Python requirement
+    # (one optional run of spaces before the extras, and extras that stop at the next "[": written so a long run
+    # of spaces or of unclosed brackets cannot make the search retry from every character)
+    r"(?im)(^|[\s\"'\[,])(mcp|fastmcp|mcp-server-[\w-]+)\s*(?:(\[[^\]\[]*\])\s*)?([<>=!~;]|[\"',\]]|$)"  # Python requirement
     r"|github\.com/(mark3labs/mcp-go|modelcontextprotocol/go-sdk|metoro-io/mcp-golang)"                 # Go
-    r"|^\s*rmcp\s*="                                                                                 # Rust
+    r"|^[^\S\n]*rmcp\s*="                                                                            # Rust
     r"|io\.modelcontextprotocol|Include=\"ModelContextProtocol")                                       # Java/Kotlin, .NET
 MCP_DEP_FILES = {"requirements.txt", "pyproject.toml", "setup.py", "setup.cfg", "pipfile", "metadata", "pkg-info",
                  "go.mod", "cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts"}
-MCP_IMPORT = re.compile(r"""['"]@modelcontextprotocol/(sdk|server|node|client|core)\b|^\s*(from|import)\s+(mcp|fastmcp)\b|['"]fastmcp['"]|mcp-go/server"""
+MCP_IMPORT = re.compile(r"""['"]@modelcontextprotocol/(sdk|server|node|client|core)\b|^[^\S\n]*(from|import)\s+(mcp|fastmcp)\b|['"]fastmcp['"]|mcp-go/server"""
                         r"|modelcontextprotocol/go-sdk|\buse\s+rmcp\b|io\.modelcontextprotocol|using\s+ModelContextProtocol")
 MCP_PROTOCOL = re.compile(r"""['"](tools/list|tools/call|notifications/initialized)['"]""")
 MCP_CLAIM_DOC = re.compile(r"(?i)\bMCP\s+server\b|\bModel\s+Context\s+Protocol\b")
 
 
+_PYPROJECT_PROJECT = re.compile(r"(?m)^\[project\]")
+_PYPROJECT_DEPS_OPEN = re.compile(r"(?m)^dependencies\s*=\s*\[")
+_DEPS_OPEN = re.compile(r"(?m)^[^\S\n]*(?:dependencies|requires)\s*=\s*\[")
+_SETUP_PY_OPEN = re.compile(r"install_requires\s*=\s*\[")
+
+
+def _bracket_bodies(open_rx, text, pos=0, first=False):
+    r"""Every 'KEY = [ ... ]' body: what re.findall(KEY + r"\[(.*?)\]") returns, in linear time. The lazy pattern
+    rescans to the end of the file from every unclosed '[', so a 4 MB file of repeated openers stalled the scan."""
+    out = []
+    while True:
+        m = open_rx.search(text, pos)
+        if not m:
+            return out
+        close = text.find("]", m.end())
+        if close == -1:
+            return out
+        out.append(text[m.end():close])
+        if first:
+            return out
+        pos = close + 1
+
+
+def project_dependencies_body(text):
+    r"""The body of the first 'dependencies = [...]' after the first [project] table of a pyproject.toml, or None.
+    Same answer as re.search(r"(?ms)^\[project\].*?^dependencies\s*=\s*\[(.*?)\]"), in linear time."""
+    m = _PYPROJECT_PROJECT.search(text)
+    if not m:
+        return None
+    body = _bracket_bodies(_PYPROJECT_DEPS_OPEN, text, m.end(), first=True)
+    return body[0] if body else None
+
+
 def dependency_text(base, text):
     """Only the dependency declarations of a build file, so keywords or names that mention MCP don't count."""
     if base == "pyproject.toml":
-        parts = re.findall(r"(?ms)^\s*(?:dependencies|requires)\s*=\s*\[(.*?)\]", text)
+        parts = _bracket_bodies(_DEPS_OPEN, text)
         parts += [m[0] for m in re.findall(r"(?ms)^\[tool\.poetry\.(?:dev-)?dependencies\](.*?)(^\[|\Z)", text)]
         parts += re.findall(r"(?ms)^\[project\.optional-dependencies\](.*?)(?=^\[|\Z)", text)
         return "\n".join(parts)
     if base == "setup.py":
-        return "\n".join(re.findall(r"(?s)install_requires\s*=\s*\[(.*?)\]", text))
+        return "\n".join(_bracket_bodies(_SETUP_PY_OPEN, text))
     if base == "setup.cfg":
         return "\n".join(re.findall(r"(?ms)^install_requires\s*=(.*?)(?=^\S|\Z)", text))
     if base in ("metadata", "pkg-info"):
@@ -181,6 +217,8 @@ def _safe_target(root_real, name):
 def _write_entry(src, target, budget):
     """Copy one archive entry to a new regular file (never through a link, never with special mode bits)."""
     os.makedirs(os.path.dirname(target), exist_ok=True)
+    if os.path.isdir(target):  # Windows reports this as PermissionError, so name the clash on every platform
+        raise IsADirectoryError(target)
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     written = 0
     with os.fdopen(os.open(target, flags, 0o644), "wb") as dst:
@@ -193,6 +231,10 @@ def _write_entry(src, target, budget):
                 raise ValueError(f"archive expands beyond the {MAX_ARCHIVE_BYTES}-byte extraction limit")
             dst.write(chunk)
     return written
+
+
+_CLASH = (FileExistsError, IsADirectoryError, NotADirectoryError)
+CLASH_REASON = "path clashes with another entry (a file and a folder of the same name); not extracted"
 
 
 def _too_many():
@@ -227,8 +269,11 @@ def extract(path, skipped=None):
                     if target is None:
                         skipped.append({"entry": m.filename, "reason": "path escapes the archive root"})
                         continue
-                    with z.open(m) as src:
-                        budget -= _write_entry(src, target, budget)
+                    try:
+                        with z.open(m) as src:
+                            budget -= _write_entry(src, target, budget)
+                    except _CLASH:  # 'p/x' is a file and 'p/x/y.js' needs it to be a folder, or the reverse
+                        skipped.append({"entry": m.filename, "reason": CLASH_REASON})
         elif tarfile.is_tarfile(path):
             with tarfile.open(path) as t:
                 files, count, total = [], 0, 0
@@ -255,8 +300,11 @@ def extract(path, skipped=None):
                     src = t.extractfile(m)
                     if src is None:
                         continue
-                    with src:
-                        budget -= _write_entry(src, target, budget)
+                    try:
+                        with src:
+                            budget -= _write_entry(src, target, budget)
+                    except _CLASH:
+                        skipped.append({"entry": m.name, "reason": CLASH_REASON})
         else:
             raise ValueError("not a directory, zip or tar archive")
     except BaseException:
@@ -315,7 +363,30 @@ def redact(text):
         return text
     for rx in SECRET_RX:
         text = rx.sub(_mask, text)
-    return URL_USERINFO.sub(r"\1[redacted]@", text)
+    return _redact_userinfo(text)
+
+
+_USERINFO = re.compile(r"[^/\s:@'\"`]+:[^/\s@'\"`]+@")
+_SCHEME_CHAR = re.compile(r"(?i)[a-z0-9+.-]")
+_SCHEME_START = re.compile(r"(?i)\b[a-z]")
+
+
+def _redact_userinfo(text):
+    """URL_USERINFO.sub(r"\\1[redacted]@", text) in linear time: start from each '://' instead of retrying the
+    scheme from every character (a multi-megabyte dotted name in package.json stalled the scan)."""
+    out, last, i = [], 0, text.find("://")
+    while i != -1:
+        m = _USERINFO.match(text, i + 3)
+        if m:
+            r = i
+            while r > last and _SCHEME_CHAR.match(text[r - 1]):
+                r -= 1
+            if _SCHEME_START.search(text, r, i):
+                out += [text[last:i + 3], "[redacted]@"]
+                last = m.end()
+        i = text.find("://", max(i + 3, last))
+    out.append(text[last:])
+    return "".join(out)
 
 
 def _redact_obj(o):
@@ -374,11 +445,13 @@ def scan(root, archive_skipped=None):
                     manifest_info.setdefault("prepare_scripts", {})[rel] = hooks["prepare"]
                 if pj.get("license") and not manifest_info.get("declared_license"):
                     manifest_info["declared_license"] = str(pj.get("license"))[:80]
-                    for k, v in hooks.items():
-                        sev = "high" if re.search(r"curl|wget|node\s+-e|https?://|bash|sh\s+-c|powershell|python\s+-c", v) else (
-                            "info" if k == "prepare" else "medium")
-                        findings.append({"rule": "install.npm-hook", "severity": sev, "file": rel, "line": 0,
-                                         "snippet": f"{k}: {v}"[:200], "meaning": "Runs automatically when the package is installed." if k != "prepare" else "Runs on git/local installs and before publish."})
+                # (this loop was nested under the licence check above, so a package.json without a licence, or
+                # any after the first, had its install hooks listed in manifest_info but never reported)
+                for k, v in hooks.items():
+                    sev = "high" if re.search(r"curl|wget|node\s+-e|https?://|bash|sh\s+-c|powershell|python\s+-c", str(v)) else (
+                        "info" if k == "prepare" else "medium")
+                    findings.append({"rule": "install.npm-hook", "severity": sev, "file": rel, "line": 0,
+                                     "snippet": f"{k}: {v}"[:200], "meaning": "Runs automatically when the package is installed." if k != "prepare" else "Runs on git/local installs and before publish."})
                 deps = pj.get("dependencies") or {}
                 manifest_info["direct_dependencies"][rel] = len(deps)
                 manifest_info["packages"].append({"file": rel, "name": pj.get("name"), "version": pj.get("version"),
@@ -403,9 +476,9 @@ def scan(root, archive_skipped=None):
             findings.append({"rule": "install.setup-py-hook", "severity": "medium", "file": rel, "line": 0,
                              "snippet": "custom install command class", "meaning": "Runs custom code during pip install."})
         if base == "pyproject.toml":
-            m = re.search(r"(?ms)^\[project\].*?^dependencies\s*=\s*\[(.*?)\]", text)
-            if m:
-                manifest_info["direct_dependencies"][rel] = len(re.findall(r"['\"][^'\"]+['\"]", m.group(1)))
+            body = project_dependencies_body(text)
+            if body is not None:
+                manifest_info["direct_dependencies"][rel] = len(re.findall(r"['\"][^'\"]+['\"]", body))
             nm = re.search(r'(?m)^name\s*=\s*["\']([^"\']+)', text)
             vm = re.search(r'(?m)^version\s*=\s*["\']([^"\']+)', text)
             manifest_info["packages"].append({"file": rel, "name": nm.group(1) if nm else None, "version": vm.group(1) if vm else None})
@@ -446,32 +519,38 @@ def scan(root, archive_skipped=None):
                 findings.append({"rule": "obf.minified", "severity": "medium" if not in_test else "low", "file": rel, "line": 0,
                                  "snippet": f"{len(lines)} lines, {len(text)//1024} KiB, longest line {longest} chars",
                                  "meaning": "Minified or bundled code (often third-party libraries). Hits inside it are downgraded; compare with the source repository or scan the source too."})
-        for i, line in enumerate(lines, 1):
-            if len(line) > 4000:
-                line = line[:4000]
-            if (is_code or ext in CONF_EXT) and not in_test:
-                for m in URL_RX.finditer(line):
-                    host = urllib.parse.urlparse(m.group(0)).hostname or ""
-                    if host and host not in BENIGN_HOSTS and not host.endswith((".example.com", ".local", ".test", ".invalid")):
-                        hosts[host].add(f"{rel}:{i}")
-            if is_doc:
-                continue
-            stripped = line.lstrip()
+        for i, full in enumerate(lines, 1):
+            # A long line (a bundle is often one line of megabytes) is scanned in overlapping chunks: only the first
+            # 4,000 characters used to be read. Each rule still reports at most one hit per line, on that line.
+            starts = [0] if len(full) <= LINE_CHUNK else range(0, len(full) - LINE_OVERLAP, LINE_CHUNK - LINE_OVERLAP)
+            stripped = full.lstrip()
             is_comment = stripped.startswith(("//", "#", "*", "/*", "<!--", "--")) and not stripped.startswith("#!")
-            for rid, sev, langs, rx, meaning in R:
-                if langs and ext not in langs:
+            hit = set()
+            for off in starts:
+                line = full[off:off + LINE_CHUNK]
+                if (is_code or ext in CONF_EXT) and not in_test:
+                    for m in URL_RX.finditer(line):
+                        host = urllib.parse.urlparse(m.group(0)).hostname or ""
+                        if host and host not in BENIGN_HOSTS and not host.endswith((".example.com", ".local", ".test", ".invalid")):
+                            hosts[host].add(f"{rel}:{i}")
+                if is_doc:
                     continue
-                if is_comment and not rid.startswith(("secret.", "inject.", "egress.exfil")):
-                    continue
-                if rid.startswith("file.") and "dotenv" in line:
-                    continue
-                m = rx.search(line)
-                if m:
-                    s_ = DOWNGRADE[DOWNGRADE[sev]] if in_test else (DOWNGRADE[sev] if bundled else sev)
-                    snippet = line.strip()[:200] if not bundled else line[max(0, m.start() - 80): m.end() + 80].strip()
-                    note = " (test/example code)" if in_test else (" (inside bundled/minified code)" if bundled else "")
-                    findings.append({"rule": rid, "severity": s_, "file": rel, "line": i,
-                                     "snippet": snippet[:200], "meaning": meaning + note})
+                for rid, sev, langs, rx, meaning in R:
+                    if rid in hit or (langs and ext not in langs):
+                        continue
+                    if is_comment and not rid.startswith(("secret.", "inject.", "egress.exfil")):
+                        continue
+                    if rid.startswith("file.") and "dotenv" in line:
+                        continue
+                    m = rx.search(line)
+                    if m:
+                        hit.add(rid)
+                        s_ = DOWNGRADE[DOWNGRADE[sev]] if in_test else (DOWNGRADE[sev] if bundled else sev)
+                        snippet = line.strip()[:200] if not bundled and off == 0 else \
+                            full[max(0, off + m.start() - 80): off + m.end() + 80].strip()
+                        note = " (test/example code)" if in_test else (" (inside bundled/minified code)" if bundled else "")
+                        findings.append({"rule": rid, "severity": s_, "file": rel, "line": i,
+                                         "snippet": snippet[:200], "meaning": meaning + note})
     for rel in links:
         findings.append({"rule": "file.symlink", "severity": "low", "file": rel, "line": 0, "snippet": "symbolic link",
                          "meaning": "Symbolic link: not followed or scanned. Check where it points if it ships in the package."})
@@ -516,11 +595,7 @@ def scan(root, archive_skipped=None):
             "mcp_evidence": mcp_ev, "package": manifest_info, "outbound_hosts": host_list, "findings": trimmed}
 
 
-def md_text(x):
-    """Make untrusted text inert in Markdown: no raw HTML, no table breaks, no code-span escapes."""
-    s = str(x if x is not None else "")
-    s = s.replace("<", "&lt;")  # "<" is what opens raw HTML; a lone ">" is harmless
-    return s.replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
+md_text, md_code = library.md_text, library.md_code  # shared escaper for untrusted text in Markdown
 
 
 def to_md(res, target):
@@ -555,7 +630,7 @@ def to_md(res, target):
     for f in res["findings"]:
         if f["severity"] == "info":
             continue
-        L.append(f"| {f['severity']} | {f['rule']} | {md_text(f['file'])}:{f['line']} | `{md_text(f['snippet'][:120])}` "
+        L.append(f"| {f['severity']} | {f['rule']} | {md_text(f['file'])}:{f['line']} | `{md_code(f['snippet'][:120])}` "
                  f"| {md_text(f['meaning'])} |")
     return "\n".join(L) + "\n"
 
@@ -585,10 +660,9 @@ def main(argv=None):
     res.update(provenance.stamp())
     res["findings"] = res["findings"][: a.max_findings]
     if a.out:
-        with open(a.out, "w", encoding="utf-8") as fh:
-            json.dump(res, fh, indent=2, ensure_ascii=False)
-        with open(a.out.rsplit(".json", 1)[0] + ".md", "w", encoding="utf-8") as fh:
-            fh.write(to_md(res, res["target"]))
+        # through a temporary file and a rename: a symbolic link at the destination is replaced, not followed
+        library.write_atomic(a.out, json.dumps(res, indent=2, ensure_ascii=False), like_open=True)
+        library.write_atomic(a.out.rsplit(".json", 1)[0] + ".md", to_md(res, res["target"]), like_open=True)
     brief = dict(res)
     brief["findings"] = [f for f in res["findings"] if f["severity"] in ("high", "medium")][:60]
     # ASCII-only on the terminal: scanned code can carry bidi overrides and invisible characters.

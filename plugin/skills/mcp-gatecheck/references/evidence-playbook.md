@@ -16,7 +16,7 @@ Contents: [Safe handling](#safe-handling) · [By archetype](#by-archetype) · [R
 
 ### vendor-remote (e.g. `https://mcp.<vendor>.com/mcp`)
 - **Identity:** the vendor's documentation links to the endpoint. Check whether it appears in the official MCP Registry under the vendor's domain namespace, and whether it is listed in your AI client's connector directory.
-- **Auth:** `snapshot_tools.py --url` probes it. Look for a 401 without a token, and for the OAuth protected-resource metadata: `scopes_supported`, PKCE `S256`, Client ID Metadata Documents vs DCR. The docs should say whether it supports enterprise-managed (IdP) authorisation.
+- **Auth:** `snapshot_tools.py --url` probes it. Look for a 401 without a token, for the OAuth protected-resource metadata (`scopes_supported`), and for the authorization-server metadata it points to (PKCE `S256`, Client ID Metadata Documents vs DCR). The docs should say whether it supports enterprise-managed (IdP) authorisation.
 - **Scope:** the docs list the tools. Check for read-only mode, toolsets or per-tool allow-lists, and admin controls that restrict which tools the organisation enables.
 - **Assurance:** the trust centre (SOC 2 Type 2 / ISO 27001), DPA, sub-processors, data residency, retention, training-use policy, and audit logs of MCP or API calls.
 - **Code:** usually not visible. Rate COD from assurance documents and say so.

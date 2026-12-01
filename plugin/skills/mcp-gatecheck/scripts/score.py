@@ -193,13 +193,147 @@ def supplied_documents(findings, warnings):
     return docs
 
 
+PLACEHOLDERS = {"none", "n/a", "na", "null", "nil", "-", "--", "no", "unknown", "tbd", "todo", "?"}
+MODES = ("new", "reinspection", "update")
+
+
+def _is_date(s):
+    try:
+        dt.date.fromisoformat(str(s)[:10])
+        return True
+    except ValueError:
+        return False
+
+
+def input_warnings(f, rubric, docs, warnings):
+    """Warnings for values the scorer would otherwise accept silently. Warnings only: each value is still treated
+    exactly as before (an unknown key ignored, a missing tier assumed confidential, and so on)."""
+    gate_ids, crit_ids = [g["id"] for g in rubric["gates"]], {c["id"] for c in rubric["criteria"]}
+    gates, crits = f.get("gates") or {}, f.get("criteria") or {}
+    for k in gates:
+        if k not in gate_ids:
+            warnings.append(f"gates: '{k}' is not a rubric gate id; ignored.")
+    for k in crits:
+        if k not in crit_ids:
+            warnings.append(f"criteria: '{k}' is not a rubric criterion id; ignored.")
+    missing = [g for g in gate_ids if g not in gates]
+    out_of_scope = str((f.get("scope") or {}).get("status", "")).lower().strip() == "out-of-scope"
+    if missing and not out_of_scope:  # (something out of scope is not scored, so its gates don't matter)
+        warnings.append(f"gates: {', '.join(missing)} not given; treated as unknown.")
+    q, a, s, sc = f.get("request") or {}, f.get("assessment") or {}, f.get("server") or {}, f.get("scope") or {}
+    if "business_use" in q and not isinstance(q["business_use"], bool):
+        warnings.append(f"request.business_use should be true or false, not '{str(q['business_use'])[:40]}'; "
+                        "only false counts as no business use.")
+    if "status" in sc and str(sc["status"]).lower().strip() not in ("in-scope", "out-of-scope"):
+        warnings.append(f"scope.status '{str(sc['status'])[:40]}' is not in-scope or out-of-scope; treated as in-scope.")
+    if "data_tier" not in q:
+        warnings.append("request.data_tier is missing; assuming 'confidential'.")
+    if a.get("date") and not _is_date(a["date"]):
+        warnings.append(f"assessment.date '{str(a['date'])[:40]}' is not a date (YYYY-MM-DD); today's date is used "
+                        "for the review schedule.")
+    alt = str(s.get("official_alternative") or "").strip()
+    if alt.lower().rstrip(".") in PLACEHOLDERS:
+        warnings.append(f"server.official_alternative '{alt[:40]}' looks like a placeholder; leave it empty when there "
+                        "is no official alternative (any text counts as one).")
+    mode = a.get("mode")
+    if mode is not None and mode not in MODES:
+        warnings.append(f"assessment.mode '{str(mode)[:40]}' is not new, reinspection or update; treated as new.")
+    elif mode == "update" and not str(a.get("updates") or "").strip():
+        warnings.append("assessment.mode is update but assessment.updates is empty: name the earlier run this updates.")
+    for i, ca in enumerate(q.get("client_auth") or []):
+        if not isinstance(ca, dict):
+            warnings.append(f"request.client_auth[{i}] should be an object with client, route and result; ignored.")
+    a_date = str(a.get("date") or "")[:10] if _is_date(a.get("date") or "") else None
+    for d in docs.values():
+        if not d["issuer"]:
+            warnings.append(f"{d['id']}: issuer is empty; say who issued the document.")
+        if not d["dated"]:
+            warnings.append(f"{d['id']}: dated is empty; give the document's date.")
+        if a_date and _is_date(d["valid_until"]) and d["valid_until"][:10] < a_date:
+            warnings.append(f"{d['id']}: valid_until {d['valid_until'][:10]} is before the assessment date {a_date}.")
+
+
 def _refs(raw):
     r = raw.get("evidence_refs") or []
     return [str(x).strip() for x in (r if isinstance(r, list) else [r]) if str(x).strip()]
 
 
+FINDINGS_SECTIONS = ("server", "request", "assessment", "scope", "tools_summary", "summary", "gates", "criteria")
+FINDINGS_LISTS = (("summary", "risks"), ("summary", "strengths"), ("summary", "alternatives"), ("request", "clients"),
+                  ("request", "systems"), ("request", "assumptions"), ("request", "client_auth"), ("tools_summary", "flagged"),
+                  (None, "extra_conditions"), (None, "vendor_questions"), (None, "evidence_links"),
+                  (None, "supplied_evidence"), (None, "assisted_checks"))
+
+
+def _as_text(v):
+    """A condition written as a list of strings becomes one condition; any other value its string form."""
+    if isinstance(v, list):
+        return "; ".join(str(x).strip() for x in v if x is not None and str(x).strip())
+    return str(v)
+
+
+def normalise_findings(f, warnings):
+    """Repair the shapes score() and the renderers rely on, in place, so a malformed findings file gives warnings
+    naming the field instead of a traceback. A malformed piece counts as missing (a gate or criterion is then
+    unknown, which fails closed); a well-formed file is left exactly as it is. Returns True when the capability
+    counts were unreadable, so every risky capability is assumed present."""
+    for k in FINDINGS_SECTIONS:
+        if k in f and f[k] is None:
+            f[k] = {}  # null: the same as leaving it out
+        elif k in f and not isinstance(f[k], dict):
+            warnings.append(f"{k} should be an object, not {type(f[k]).__name__}; ignored.")
+            f[k] = {}
+    for kind in ("gates", "criteria"):
+        items = f.get(kind) or {}
+        for item_id in list(items):
+            if items[item_id] is not None and not isinstance(items[item_id], dict):
+                what = "status" if kind == "gates" else "rating"
+                warnings.append(f"{item_id}: should be an object with a {what}, not {type(items[item_id]).__name__}; "
+                                "treated as unknown.")
+                items[item_id] = {}
+    for item_id, raw in (f.get("criteria") or {}).items():
+        for k in ("condition", "condition_priority", "condition_source"):
+            v = (raw or {}).get(k)
+            if v and not isinstance(v, str):
+                raw[k] = _as_text(v)
+                warnings.append(f"{item_id}: {k} should be text, not {type(v).__name__}; read as '{raw[k][:80]}'.")
+    for sect, k in FINDINGS_LISTS:
+        holder = f if sect is None else (f.get(sect) or {})
+        v = holder.get(k)
+        if v is not None and not isinstance(v, (list, str, dict)):
+            warnings.append(f"{k if sect is None else sect + '.' + k} should be a list, not {type(v).__name__}; ignored.")
+            holder[k] = []
+    if isinstance(f.get("extra_conditions"), str):
+        # One condition written as a string: iterating it would make each character a required condition.
+        f["extra_conditions"] = [f["extra_conditions"]]
+        warnings.append("extra_conditions should be a list; the text was read as one condition.")
+    for i, extra in enumerate(f.get("extra_conditions") or []):
+        if isinstance(extra, dict) and extra.get("text") and not isinstance(extra["text"], str):
+            extra["text"] = _as_text(extra["text"])
+            warnings.append(f"extra_conditions[{i}].text should be text; read as '{extra['text'][:80]}'.")
+    ts = f.get("tools_summary") or {}
+    caps = ts.get("capabilities")
+    if caps is not None and not isinstance(caps, dict):
+        warnings.append("tools_summary.capabilities should be an object of counts; unreadable, so every risky "
+                        "capability is assumed present.")
+        ts["capabilities"] = {}
+        return True
+    for k, v in (caps or {}).items():
+        if v is None or isinstance(v, (int, float)):  # (bool is an int)
+            continue
+        try:
+            caps[k] = float(v) if "." in str(v) else int(str(v).strip())
+        except ValueError:
+            caps[k] = 1
+            warnings.append(f"tools_summary.capabilities.{k} '{str(v)[:40]}' is not a number; treated as present.")
+        else:
+            warnings.append(f"tools_summary.capabilities.{k} should be a number, not text; read as {caps[k]}.")
+    return False
+
+
 def score(findings, rubric):
     warnings = []
+    caps_unreadable = normalise_findings(findings, warnings)
     server = findings.get("server", {})
     request = findings.get("request", {})
     assess = findings.get("assessment", {})
@@ -233,6 +367,7 @@ def score(findings, rubric):
     self_operated = bool(arch.get("self_operated"))
 
     docs = supplied_documents(findings, warnings)
+    input_warnings(findings, rubric, docs, warnings)
 
     def check_refs(item_id, refs):
         """True when every referenced document exists and passed its checks; records where each one is used."""
@@ -251,7 +386,7 @@ def score(findings, rubric):
     # ---- gates
     gate_results = []
     for g in rubric["gates"]:
-        raw = (findings.get("gates") or {}).get(g["id"], {}) or {}
+        raw = (findings.get("gates") or {}).get(g["id"], {}) or {}  # (normalise_findings: always a dict)
         status = str(raw.get("status", "unknown")).lower().strip()
         if status not in VALID_GATE:
             warnings.append(f"{g['id']}: invalid status '{status}', treated as unknown.")
@@ -419,15 +554,25 @@ def score(findings, rubric):
     # ---- conditions
     conditions = []
     seen = set()
+    loose = {}  # condition text with case, spacing and trailing punctuation normalised -> its index in conditions
 
     def add_cond(text, priority, source, custom=False, setting_source=""):
         key = text.strip().lower()
-        if not text or key in seen:
+        if not text or key in seen:  # the same text (ignoring case): the first is kept, as always
             return
         seen.add(key)
         cond = {"text": text.strip(), "priority": priority, "source": source, "custom": custom}
         if priority == "setup":
             cond["setting_source"] = setting_source
+        lkey = re.sub(r"[\s.;:,!]+$", "", " ".join(key.split()))
+        if lkey in loose:
+            # The same condition written with different spacing or a trailing full stop: one line, not two. Both used
+            # to be listed, so the stricter priority is the one kept and the verdict can't become more lenient.
+            i = loose[lkey]
+            if VALID_PRIORITY.index(priority) < VALID_PRIORITY.index(conditions[i]["priority"]):
+                conditions[i] = cond
+            return
+        loose[lkey] = len(conditions)
         conditions.append(cond)
 
     def check_prio(prio, where, setting_source, rating_ok=True):
@@ -506,7 +651,7 @@ def score(findings, rubric):
     # ---- capability / risk flags
     ts = findings.get("tools_summary") or {}
     caps = ts.get("capabilities") or {}
-    risky_caps = [k for k in RISKY_CAPS if (caps.get(k) or 0) > 0]
+    risky_caps = list(RISKY_CAPS) if caps_unreadable else [k for k in RISKY_CAPS if (caps.get(k) or 0) > 0]
     if not ts.get("captured") and request.get("write_needed"):
         risky_caps = risky_caps or ["write"]
     key_weak = [c for c in applicable if c.get("key") and c["rating"] == "weak"]
@@ -913,6 +1058,10 @@ def unverified_text(r):
     return f"{r['unknown_share']}% of points" + (f", {n} gate{'s' if n != 1 else ''} not verified" if n else "")
 
 
+# ATX heading, thematic break (---, ***, ___), or setext underline (=== or ---)
+BLOCK_START = re.compile(r"\s{0,3}(#{1,6}(\s|$)|([-*_])(\s*\3){2,}\s*$|=+\s*$|-+\s*$)")
+
+
 def md(x, inline=True):
     """Make untrusted text inert in Markdown: no raw HTML, no link or code syntax. Inline values also lose
     line breaks so they cannot start new blocks."""
@@ -931,7 +1080,13 @@ def md(x, inline=True):
             p = p.replace("<", "&lt;")  # "<" is what opens raw HTML; a lone ">" is harmless
             out.append(p.replace("[", "\\[").replace("]", "\\]"))
     t = "".join(out)
-    return " ".join(t.split("\n")) if inline else t
+    if inline:
+        return " ".join(t.split("\n"))
+    # A block value keeps its paragraphs, but no line may start a heading or a horizontal rule (or turn the line
+    # above into a heading), which would let the text pose as a section of the record. The first character is
+    # escaped, so the line still reads the same.
+    return "\n".join(re.sub(r"^(\s{0,3})([#=*_-])", r"\1\\\2", ln) if BLOCK_START.match(ln) else ln
+                     for ln in t.split("\n"))
 
 
 def cell(x):
@@ -1086,7 +1241,7 @@ def render_md(f, r):
         L.append("")
     L.append("## Tool inventory")
     if ts.get("captured"):
-        caps = ts.get("capabilities", {})
+        caps = ts.get("capabilities") or {}
         L.append(f"{md(ts.get('total', 0))} tools captured. " + ", ".join(f"{md(k)}: {md(v)}" for k, v in caps.items()) + ".")
         if ts.get("capture_note"):
             L.append("")
@@ -1313,7 +1468,7 @@ def render_html(f, r):
             + "</li>" for c in r["assisted_checks"]) + "</ol>")
     H.append("<h2>Tool inventory</h2>")
     if ts.get("captured"):
-        caps = ts.get("capabilities", {})
+        caps = ts.get("capabilities") or {}
         H.append(f"<p>{esc(ts.get('total', 0))} tools captured · " + " · ".join(f"{esc(k)}: <b>{esc(n)}</b>" for k, n in caps.items()) + "</p>")
         if ts.get("capture_note"):
             H.append(f"<p class='meta'>{rich(ts['capture_note'])}</p>")
@@ -1347,8 +1502,8 @@ def render_html(f, r):
     H.append("<h2>Request context</h2><table>"
              f"<tr><th>Requested by</th><td>{esc(q.get('requested_by'))}</td><th>Business owner</th><td>{esc(q.get('business_owner'))}</td></tr>"
              f"<tr><th>Use case</th><td colspan='3'>{esc(q.get('use_case'))}</td></tr>"
-             f"<tr><th>AI clients</th><td>{esc(', '.join(q.get('clients') or []))}</td><th>Users</th><td>{esc(q.get('users'))}</td></tr>"
-             f"<tr><th>Systems / data</th><td>{esc(', '.join(q.get('systems') or []))}</td><th>Write needed</th><td>{esc(q.get('write_needed'))}</td></tr>"
+             f"<tr><th>AI clients</th><td>{esc(', '.join(map(str, q.get('clients') or [])))}</td><th>Users</th><td>{esc(q.get('users'))}</td></tr>"
+             f"<tr><th>Systems / data</th><td>{esc(', '.join(map(str, q.get('systems') or [])))}</td><th>Write needed</th><td>{esc(q.get('write_needed'))}</td></tr>"
              + (f"<tr><th>Assumed</th><td colspan='3'>{esc('; '.join(map(str, q['assumptions'])))}</td></tr>"
                 if q.get("assumptions") else "")
              + "".join(f"<tr><th>Sign-in from {esc(ca['client'])}</th><td colspan='3'>{esc(ca['route'])}"
@@ -1381,7 +1536,15 @@ def main(argv=None):
         return 0
     if not args.findings:
         ap.error("findings file required (or --template)")
-    findings = load_json(args.findings)
+    try:
+        findings = load_json(args.findings)
+    except (OSError, ValueError) as e:  # missing file, invalid JSON or encoding
+        print(f"error: cannot read findings {args.findings}: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    if not isinstance(findings, dict):
+        print(f"error: findings {args.findings} must be a JSON object (the shape of score.py --template), "
+              f"not a {type(findings).__name__}", file=sys.stderr)
+        return 2
     result = score(findings, rubric)
 
     s = findings.get("server", {})
@@ -1389,12 +1552,23 @@ def main(argv=None):
     if args.library:
         # Reuse the run folder if the findings already live in one (library.py start); otherwise allocate one.
         loc = library.run_location(args.library, os.path.dirname(os.path.abspath(args.findings)))
-        if loc:
-            sid, run_dir = loc
-        else:
-            sid = library.server_id_from_findings(findings)
-            a = findings.get("assessment") or {}
-            run_dir = library.new_run_dir(args.library, sid, a.get("date"), s.get("version"), a.get("mode"))
+        try:
+            if loc:
+                sid, run_dir = loc
+                new_sid, look_alike = library.resolve_server_id(args.library, sid, library.identity_from_findings(findings))
+                if new_sid != sid:  # started under an id that belongs to another server: move the run to its own
+                    sid, run_dir = new_sid, library.move_run(args.library, run_dir, new_sid)
+            else:
+                sid, look_alike = library.resolve_server_id(args.library, library.server_id_from_findings(findings),
+                                                            library.identity_from_findings(findings))
+                a = findings.get("assessment") or {}
+                run_dir = library.new_run_dir(args.library, sid, a.get("date"), s.get("version"), a.get("mode"))
+        except library.LibraryError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        if look_alike:
+            result["warnings"].append(look_alike)
+            print(f"warning: {look_alike}", file=sys.stderr)
         findings_copy = os.path.join(run_dir, "findings.json")
         if os.path.realpath(findings_copy) != os.path.realpath(args.findings):
             library.write_json(findings_copy, findings)
@@ -1406,15 +1580,18 @@ def main(argv=None):
         out_json = os.path.join(args.out_dir, f"{slug}.scored.json")
         out_md = os.path.join(args.out_dir, f"{slug}.report.md")
         out_html = os.path.join(args.out_dir, f"{slug}.report.html")
-    with open(out_json, "w", encoding="utf-8") as fh:
-        json.dump({"findings": findings, "result": result}, fh, indent=2, ensure_ascii=False)
-    with open(out_md, "w", encoding="utf-8") as fh:
-        fh.write(render_md(findings, result))
-    with open(out_html, "w", encoding="utf-8") as fh:
-        fh.write(render_html(findings, result))
+    # Through a temporary file and a rename: a symbolic link planted in the run folder is replaced, not followed.
+    library.write_atomic(out_json, json.dumps({"findings": findings, "result": result}, indent=2, ensure_ascii=False),
+                         like_open=True)
+    library.write_atomic(out_md, render_md(findings, result), like_open=True)
+    library.write_atomic(out_html, render_html(findings, result), like_open=True)
     files = {"scored": out_json, "markdown": out_md, "html": out_html}
     if run:
-        library.record_run(args.library, run[0], run[1], findings, result)
+        try:
+            library.record_run(args.library, run[0], run[1], findings, result)
+        except library.LibraryError as e:
+            print(f"error: the record was written to {run[1]}, but the library was not updated: {e}", file=sys.stderr)
+            return 2
         files.update({"server_id": run[0], "run_dir": run[1], "index": os.path.join(args.library, library.INDEX)})
 
     if not args.quiet:

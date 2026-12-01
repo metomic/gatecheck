@@ -59,6 +59,12 @@ def changed_span(a, b, context=40, limit=300):
         return ("…" if start else "") + seg + ("…" if end < len(x) and not seg.endswith("…") else "")
     return part(a), part(b)
 
+def tool_key(name):
+    """A tool's name as a dictionary key. The name comes from the server: one that is not a string (a list, say)
+    is keyed by its JSON text, so it is compared like any other name instead of crashing the comparison."""
+    return name if isinstance(name, str) else json.dumps(name, sort_keys=True, ensure_ascii=False)
+
+
 def load(path):
     with open(path, "r", encoding="utf-8") as fh:
         d = json.load(fh)
@@ -71,8 +77,9 @@ def load(path):
     return {"lite": False, "server": d.get("server", {}), "fingerprint": d.get("manifest_fingerprint"),
             "gatecheck_version": d.get("gatecheck_version"),
             # None = this manifest predates resource capture (v1.2.1), so resources can't be compared
-            "resources": None if res is None else {(r.get("uri") or r.get("uriTemplate") or r.get("name")): r for r in res},
-            "tools": {t["name"]: t for t in tools}}
+            "resources": None if res is None else {tool_key(r.get("uri") or r.get("uriTemplate") or r.get("name")): r
+                                                   for r in res if isinstance(r, dict)},
+            "tools": {tool_key(t.get("name")): t for t in tools if isinstance(t, dict)}}
 
 
 def same_fp(a, b):
@@ -175,29 +182,34 @@ def compare(base, cur):
                        f"and the current manifest by {('v' + cv) if cv else 'an unrecorded version'}. Fingerprints are "
                        "computed the same way across versions, but capability classes and poisoning flags can change "
                        "between releases: check whether a reported change comes from the server or from Gatecheck.")
+    resources_note = None
+    br_, cr_ = base.get("resources"), cur.get("resources")
+    if (br_ is None) != (cr_ is None) and (br_ or cr_):
+        which = "current manifest" if br_ is None else "baseline"
+        resources_note = (f"Resources were not compared: only the {which} lists them (the other was captured "
+                          "without resource listing, by an older Gatecheck or as a fingerprint-only baseline).")
     return {"baseline_gatecheck_version": bv, "current_gatecheck_version": cv, "method_note": method_note,
+            "resources_note": resources_note,
             "baseline_fingerprint": base.get("fingerprint"), "current_fingerprint": cur.get("fingerprint"),
             "baseline_version": (base.get("server") or {}).get("version"), "current_version": (cur.get("server") or {}).get("version"),
             "severity": level, "action": action, "changes": sorted(changes, key=lambda c: -ORDER[c["severity"]])}
 
 
-def md_text(x):
-    """Make untrusted text inert in Markdown: no raw HTML, no table breaks, no code-span escapes."""
-    s = str(x if x is not None else "")
-    s = s.replace("<", "&lt;")  # "<" is what opens raw HTML; a lone ">" is harmless
-    return s.replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
+md_text, md_code = library.md_text, library.md_code  # shared escaper for untrusted text in Markdown
 
 
 def to_md(r):
     L = [f"# Tool drift report: {r['severity'].upper()}", "", r["action"], "",
-         f"Baseline `{md_text(r['baseline_fingerprint'])}` (version {md_text(r['baseline_version'])}) vs current "
-         f"`{md_text(r['current_fingerprint'])}` (version {md_text(r['current_version'])})", ""]
+         f"Baseline `{md_code(r['baseline_fingerprint'])}` (version {md_text(r['baseline_version'])}) vs current "
+         f"`{md_code(r['current_fingerprint'])}` (version {md_text(r['current_version'])})", ""]
     if r.get("method_note"):
         L += [f"_Note: {md_text(r['method_note'])}_", ""]
+    if r.get("resources_note"):
+        L += [f"_Note: {md_text(r['resources_note'])}_", ""]
     if r["changes"]:
         L += ["| Severity | Tool | Change | Detail |", "|---|---|---|---|"]
         for c in r["changes"]:
-            L.append(f"| {c['severity']} | `{md_text(c['tool'])}` | {c['change']} | {md_text(c['detail'])} |")
+            L.append(f"| {c['severity']} | `{md_code(c['tool'])}` | {c['change']} | {md_text(c['detail'])} |")
     return "\n".join(L) + "\n"
 
 
@@ -222,10 +234,9 @@ def main(argv=None):
         print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
         return 3
     if a.out:
-        with open(a.out, "w", encoding="utf-8") as fh:
-            json.dump(r, fh, indent=2, ensure_ascii=False)
-        with open(a.out.rsplit(".json", 1)[0] + ".md", "w", encoding="utf-8") as fh:
-            fh.write(to_md(r))
+        # through a temporary file and a rename: a symbolic link at the destination is replaced, not followed
+        library.write_atomic(a.out, json.dumps(r, indent=2, ensure_ascii=False), like_open=True)
+        library.write_atomic(a.out.rsplit(".json", 1)[0] + ".md", to_md(r), like_open=True)
     # ASCII-only on the terminal: tool names and descriptions are untrusted and can carry bidi/invisible characters.
     print(json.dumps(r, indent=2, ensure_ascii=True))
     return {"none": 0, "low": 1, "medium": 1, "high": 2}[r["severity"]]

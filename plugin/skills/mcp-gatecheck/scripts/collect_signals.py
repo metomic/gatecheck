@@ -35,11 +35,13 @@ import io
 import json
 import re
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import library  # noqa: E402  (sibling module: safe file writes)
 import provenance  # noqa: E402  (sibling module: version and where it runs from)
 
 UA = f"gatecheck-signals/{provenance.VERSION} (+https://metomic.io/gatecheck)"
@@ -68,7 +70,37 @@ class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_SameOriginRedirect)
 
 
+def within_deadline(fn, seconds):
+    """Run fn() with an overall time limit. The socket timeout only bounds each read, so a server that drips one
+    byte every half second could hold a request open indefinitely. Raises TimeoutError when the limit passes; the
+    abandoned request is left on a daemon thread, which ends with the process."""
+    box = {}
+
+    def run():
+        try:
+            box["value"] = fn()
+        except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
+            box["error"] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if t.is_alive():
+        raise TimeoutError(f"no complete response within {seconds:g} s")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
 def http_json(url, method="GET", body=None, headers=None, timeout=20, limit=30_000_000):
+    """(status, parsed JSON); (0, {"_error": ...}) when unreachable. Abandoned after twice the timeout overall."""
+    try:
+        return within_deadline(lambda: _http_json(url, method, body, headers, timeout, limit), 2 * timeout)
+    except TimeoutError as e:
+        return 0, {"_error": f"TimeoutError: {e}"}
+
+
+def _http_json(url, method="GET", body=None, headers=None, timeout=20, limit=30_000_000):
     h = {"Accept": "application/json", "User-Agent": UA}
     h.update(headers or {})
     data = None
@@ -88,6 +120,13 @@ def http_json(url, method="GET", body=None, headers=None, timeout=20, limit=30_0
 
 def http_text(url, timeout=20, limit=2_000_000):
     """GET a small text file (a go.mod, say). Returns (status, text or None)."""
+    try:
+        return within_deadline(lambda: _http_text(url, timeout, limit), 2 * timeout)
+    except TimeoutError:
+        return 0, None
+
+
+def _http_text(url, timeout=20, limit=2_000_000):
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
         with _OPENER.open(req, timeout=timeout) as r:
@@ -116,10 +155,31 @@ def parse_repo(url):
         return None
     if isinstance(url, dict):
         url = url.get("url") or ""
-    m = re.search(r"github\.com[/:]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(\.git)?(/|#|$)", url)
+    if not isinstance(url, str):  # registry metadata is untrusted: a list or a number is not a URL
+        return None
+    # github.com itself (or www.github.com), not a host that merely ends in it, such as evilgithub.com
+    m = re.search(r"(?<![A-Za-z0-9.-])(?:www\.)?github\.com[/:]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(\.git)?(/|#|$)", url)
     if not m or m.group(1).strip(".") == "" or m.group(2).strip(".") == "":
         return None  # "." / ".." segments would walk to other GitHub API paths
     return f"{m.group(1)}/{m.group(2)}"
+
+
+def _obj(v):
+    """v if it is a JSON object, else {}: a registry field of the wrong shape counts as missing."""
+    return v if isinstance(v, dict) else {}
+
+
+def _list(v):
+    return v if isinstance(v, list) else []
+
+
+def guarded(source, fn, *args, **kw):
+    """Run one source's collector. A response shape it did not anticipate becomes that source's error (listed in
+    unavailable_sources, so nothing is assumed from it) instead of a traceback that loses every other source."""
+    try:
+        return fn(*args, **kw)
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{source}: unexpected response ({type(e).__name__}); not checked"}
 
 
 # ----------------------------------------------------------------------------- npm
@@ -129,18 +189,20 @@ def npm_signals(name, version=None):
     if st != 200 or not isinstance(doc, dict) or "_error" in (doc or {}):
         out["error"] = f"npm registry: HTTP {st} {(doc or {}).get('_error', '') if isinstance(doc, dict) else ''}".strip()
         return out
-    tags = doc.get("dist-tags") or {}
+    # The package document is untrusted: any field can have the wrong shape. Wrong shapes count as missing.
+    tags = _obj(doc.get("dist-tags"))
     latest = tags.get("latest")
     v = version or latest
-    vdoc = (doc.get("versions") or {}).get(v)
-    times = doc.get("time") or {}
+    versions = _obj(doc.get("versions"))
+    vdoc = versions.get(v) if isinstance(versions.get(v), dict) else None
+    times = {k: t for k, t in _obj(doc.get("time")).items() if isinstance(t, str)}
     out.update({
         "latest": latest, "version_assessed": v, "version_exists": vdoc is not None,
         "created": times.get("created"), "modified": times.get("modified"),
         "version_published": times.get(v), "latest_published": times.get(latest),
         "days_since_latest_publish": age_days(times.get(latest)),
-        "versions_count": len(doc.get("versions") or {}),
-        "maintainers": [m.get("name") for m in doc.get("maintainers") or []],
+        "versions_count": len(versions),
+        "maintainers": [m.get("name") for m in _list(doc.get("maintainers")) if isinstance(m, dict)],
         "repository": (doc.get("repository") or {}).get("url") if isinstance(doc.get("repository"), dict) else doc.get("repository"),
         "homepage": doc.get("homepage"), "license": doc.get("license"),
         "bugs": (doc.get("bugs") or {}).get("url") if isinstance(doc.get("bugs"), dict) else doc.get("bugs"),
@@ -148,17 +210,18 @@ def npm_signals(name, version=None):
     recent = sorted(((t, k) for k, t in times.items() if k not in ("created", "modified")), reverse=True)[:5]
     out["recent_versions"] = [{"version": k, "published": t} for t, k in recent]
     if vdoc:
-        scripts = vdoc.get("scripts") or {}
-        dist = vdoc.get("dist") or {}
+        scripts = _obj(vdoc.get("scripts"))
+        dist = _obj(vdoc.get("dist"))
+        deps = _obj(vdoc.get("dependencies"))
         out.update({
             "install_scripts": {k: s for k, s in scripts.items() if k in ("preinstall", "install", "postinstall")},
             "deprecated": vdoc.get("deprecated"),
-            "published_by": (vdoc.get("_npmUser") or {}).get("name"),
-            "provenance": bool((dist.get("attestations") or {}).get("provenance")),
-            "attestations_url": (dist.get("attestations") or {}).get("url"),
+            "published_by": _obj(vdoc.get("_npmUser")).get("name"),
+            "provenance": bool(_obj(dist.get("attestations")).get("provenance")),
+            "attestations_url": _obj(dist.get("attestations")).get("url"),
             "unpacked_size": dist.get("unpackedSize"), "file_count": dist.get("fileCount"),
-            "direct_dependencies": len(vdoc.get("dependencies") or {}),
-            "dependency_ranges": {str(k): str(v) for k, v in (vdoc.get("dependencies") or {}).items()},
+            "direct_dependencies": len(deps),
+            "dependency_ranges": {str(k): str(v) for k, v in deps.items()},
             "mcp_name": vdoc.get("mcpName"),
             "bin": vdoc.get("bin"),
             "version_repository": (vdoc.get("repository") or {}).get("url") if isinstance(vdoc.get("repository"), dict) else vdoc.get("repository"),
@@ -750,8 +813,14 @@ def hints(sig):
         ids = ", ".join(v["id"] for v in merged[:5])
         fixed = sorted({f for v in merged for f in v["fixed_in"]})
         gh_checked = "affecting_version" in gh
+        osv_checked = "affecting_version" in osv
         unmaintained = gh.get("archived") or pkg.get("deprecated")
-        if not merged and unmaintained:
+        if not merged and not unmaintained and not osv_checked:
+            # OSV failed and GitHub found nothing: that is one source, not "no OSV or GitHub advisories".
+            h["KNV-1"] = ("check: OSV could not be queried, so only GitHub's advisories were checked (none affect this "
+                          "version). Query OSV by hand (osv.dev) or re-run when it is reachable, and search for CVEs "
+                          "and write-ups by product name before rating")
+        elif not merged and unmaintained:
             h["KNV-1"] = ("partial at most: no known advisories, but the project is archived or deprecated, so new "
                           "flaws get no advisory and no fix. Search for public write-ups and CVEs by product name")
         elif not merged:
@@ -852,7 +921,7 @@ def main(argv=None):
         name = a.npm
         if name.count("@") == 2 or (name.count("@") == 1 and not name.startswith("@")):
             name, _, version = name.rpartition("@")
-        sig["npm"] = npm_signals(name, version)
+        sig["npm"] = guarded("npm registry", npm_signals, name, version)
         eco, pkgname = "npm", name
         version = sig["npm"].get("version_assessed") or version
         n = sig["npm"]
@@ -861,20 +930,20 @@ def main(argv=None):
         name = a.pypi
         if "==" in name:
             name, version = name.split("==", 1)
-        sig["pypi"] = pypi_signals(name, version)
+        sig["pypi"] = guarded("PyPI", pypi_signals, name, version)
         eco, pkgname = "PyPI", name
         version = sig["pypi"].get("version_assessed") or version
         repo = repo or parse_repo(sig["pypi"].get("repository"))
     if eco:
-        sig["osv"] = osv_signals(pkgname, eco, version)
+        sig["osv"] = guarded("OSV", osv_signals, pkgname, eco, version)
         if not a.no_deps and version:
-            sig["dependencies"] = dependency_vulns("npm" if eco == "npm" else "pypi", pkgname, version,
+            sig["dependencies"] = guarded("dependencies", dependency_vulns, "npm" if eco == "npm" else "pypi", pkgname, version,
                                                    ranges=(sig.get("npm") or {}).get("dependency_ranges"))
     if repo:
-        sig["github"] = github_signals(repo, token, eco, pkgname, version)
-        sig["scorecard"] = scorecard_signals(repo)
+        sig["github"] = guarded("GitHub", github_signals, repo, token, eco, pkgname, version)
+        sig["scorecard"] = guarded("Scorecard", scorecard_signals, repo)
         if not eco and not a.no_deps:
-            sig["dependencies"] = go_mod_vulns(repo)
+            sig["dependencies"] = guarded("dependencies", go_mod_vulns, repo)
     elif eco:
         sig["github"] = {"error": "not resolved: the package names no GitHub repository (repository, bugs and homepage "
                                   "were checked). Archival, security policy, advisories and Scorecard were NOT checked: "
@@ -884,12 +953,12 @@ def main(argv=None):
     terms = [a.registry_search, (sig.get("npm") or {}).get("mcp_name"), pkgname, pkgname.split("/")[-1] if pkgname else None,
              repo.split("/")[-1] if repo else None, repo.split("/")[0] if repo else None, *host_term]
     if any(terms):
-        sig["registry"] = registry_signals(terms, repo, pkgname, a.remote_url)
+        sig["registry"] = guarded("MCP Registry", registry_signals, terms, repo, pkgname, a.remote_url)
     sig["unavailable_sources"] = [k for k, v in sig.items() if isinstance(v, dict) and v.get("error")]
     sig["hints"] = hints(sig)
     if a.out:
-        with open(a.out, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(sig, indent=2, ensure_ascii=False))
+        # through a temporary file and a rename: a symbolic link at the destination is replaced, not followed
+        library.write_atomic(a.out, json.dumps(sig, indent=2, ensure_ascii=False), like_open=True)
     # ASCII-only on the terminal: registry and repository text is untrusted and can carry bidi/invisible characters.
     print(json.dumps(sig, indent=2, ensure_ascii=True))
     return 0

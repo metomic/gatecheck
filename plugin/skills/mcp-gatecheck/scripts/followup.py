@@ -23,10 +23,10 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import io
 import json
 import os
 import re
-import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -73,17 +73,17 @@ def fenced(text, info=""):
 
 
 def fold(line):
-    b = line.encode("utf-8")
+    b = line.encode("utf-8", "surrogatepass")  # (a lone surrogate from untrusted text must not crash the fold)
     if len(b) <= 75:
         return line
     out, cur = [], b""
     for ch in line:
-        cb = ch.encode("utf-8")
+        cb = ch.encode("utf-8", "surrogatepass")
         if len(cur) + len(cb) > (75 if not out else 74):
-            out.append(cur.decode("utf-8"))
+            out.append(cur.decode("utf-8", "surrogatepass"))
             cur = b""
         cur += cb
-    out.append(cur.decode("utf-8"))
+    out.append(cur.decode("utf-8", "surrogatepass"))
     return "\r\n ".join(out)
 
 
@@ -107,6 +107,27 @@ def build_ics(events):
     return "\r\n".join(fold(l) for l in lines) + "\r\n"
 
 
+def tool_key(name):
+    """A tool's name as a dictionary key. The name comes from the server: one that is not a string (a list, say)
+    is keyed by its JSON text, so it is compared like any other name instead of crashing the comparison."""
+    return name if isinstance(name, str) else json.dumps(name, sort_keys=True, ensure_ascii=False)
+
+
+def manifest_mismatch(findings, manifest):
+    """Why the manifest is not of the assessed server, when that can be told (a live HTTP capture of a remote
+    server, compared by URL), else None. A manifest of another server would become this server's baseline."""
+    origin = manifest.get("original_capture") if isinstance(manifest.get("original_capture"), dict) else manifest
+    if not isinstance(origin, dict) or origin.get("method") != "http":
+        return None
+    want = library.identity_from_findings(findings)
+    got = library.identity(url=origin.get("source"))
+    if not (want and want.get("url")) or not library.identity_key(got):
+        return None
+    if library.identity_key(got) != library.identity_key(want):
+        return f"the manifest was captured from {got['url']}, but this assessment is of {want['url']}"
+    return None
+
+
 def lite_baseline(manifest, prefix=16):
     tools = manifest.get("tools") or []
     return {
@@ -121,8 +142,9 @@ def lite_baseline(manifest, prefix=16):
         "captured_at": (manifest.get("original_capture") or manifest).get("captured_at"),
         "original_capture": manifest.get("original_capture"),
         "manifest_fingerprint": manifest.get("manifest_fingerprint"),
-        "tools": {t["name"]: t["fingerprint"][: len("sha256:") + prefix] for t in tools},
-        "capabilities": {t["name"]: t.get("capabilities") for t in tools},
+        "tools": {tool_key(t.get("name")): str(t.get("fingerprint") or "")[: len("sha256:") + prefix]
+                  for t in tools if isinstance(t, dict)},
+        "capabilities": {tool_key(t.get("name")): t.get("capabilities") for t in tools if isinstance(t, dict)},
     }
 
 
@@ -212,10 +234,11 @@ def upsert_register(path, row):
     sid = row.get("server_id")
     rows = [x for x in rows if (x.get("server"), x.get("source")) != key and not (sid and x.get("server_id") == sid)]
     rows.append(row)
-    with open(path, "w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=REGISTER_FIELDS, extrasaction="ignore")
-        w.writeheader()
-        w.writerows(rows)
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=REGISTER_FIELDS, extrasaction="ignore")
+    w.writeheader()
+    w.writerows(rows)
+    library.write_atomic(path, buf.getvalue(), newline="", like_open=True)  # a planted link is replaced, not followed
     return len(rows)
 
 
@@ -301,6 +324,10 @@ def main(argv=None):
     if a.manifest:
         with open(a.manifest, encoding="utf-8") as fh:
             raw_manifest = json.load(fh)
+        wrong = manifest_mismatch(f, raw_manifest)
+        if wrong:
+            print(f"error: {wrong}; no baseline was set and nothing was written", file=sys.stderr)
+            return 2
         if not library.usable_baseline(raw_manifest):
             print("warning: the manifest has no captured tools, so it was not used as a baseline. "
                   "Capture the tool definitions (snapshot_tools.py) before relying on drift checks.", file=sys.stderr)
@@ -308,7 +335,7 @@ def main(argv=None):
             if run:  # still keep it with the run as evidence of what was (not) captured
                 kept = os.path.join(out_dir, "manifest.json")
                 if os.path.realpath(kept) != os.path.realpath(a.manifest):
-                    shutil.copyfile(a.manifest, kept)
+                    library.copy_atomic(a.manifest, kept)
             a.manifest = None
         else:
             base = lite_baseline(raw_manifest)
@@ -316,13 +343,16 @@ def main(argv=None):
         if run:
             kept = os.path.join(out_dir, "manifest.json")  # keep the evidence with the run
             if os.path.realpath(kept) != os.path.realpath(a.manifest):
-                shutil.copyfile(a.manifest, kept)
+                library.copy_atomic(a.manifest, kept)
             if r["verdict"] != "FAIL":  # only an approved run sets the baseline that later runs are compared against
-                written["baseline"] = library.set_baseline(a.library, sid, out_dir, kept)
+                try:
+                    written["baseline"] = library.set_baseline(a.library, sid, out_dir, kept)
+                except library.LibraryError as e:
+                    print(f"error: baseline not set: {e}", file=sys.stderr)
+                    return 2
         else:
             p = os.path.join(out_dir, names["baseline"])
-            with open(p, "w", encoding="utf-8") as fh:
-                json.dump(base, fh, indent=2)
+            library.write_atomic(p, json.dumps(base, indent=2), like_open=True)
             written["baseline"] = p
 
     events = []
@@ -343,13 +373,11 @@ def main(argv=None):
                              desc_common + "Required conditions:\n- " + "\n- ".join(req), alarm_days=2))
     if events:
         p = os.path.join(out_dir, names["ics"])
-        with open(p, "w", encoding="utf-8", newline="") as fh:
-            fh.write(build_ics(events))
+        library.write_atomic(p, build_ics(events), newline="", like_open=True)
         written["calendar"] = p
     if r["verdict"] != "FAIL":
         p = os.path.join(out_dir, names["task"])
-        with open(p, "w", encoding="utf-8") as fh:
-            fh.write(task_prompt(f, r, base, a.owner, a.library if run else None, sid))
+        library.write_atomic(p, task_prompt(f, r, base, a.owner, a.library if run else None, sid), like_open=True)
         written["scheduled_task_prompt"] = p
 
     if register:

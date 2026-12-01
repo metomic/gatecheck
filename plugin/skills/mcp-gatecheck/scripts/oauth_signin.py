@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.server
+import ipaddress
 import json
 import os
 import secrets
@@ -66,7 +67,18 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
+def http_only_opener(redirect_handler):
+    """An opener that speaks http and https only. build_opener() also adds file:, ftp: and data: handlers, and the
+    URLs opened here come from the server under test."""
+    o = urllib.request.OpenerDirector()
+    for h in (urllib.request.ProxyHandler(), urllib.request.UnknownHandler(), urllib.request.HTTPHandler(),
+              urllib.request.HTTPDefaultErrorHandler(), redirect_handler, urllib.request.HTTPErrorProcessor(),
+              urllib.request.HTTPSHandler()):
+        o.add_handler(h)
+    return o
+
+
+_OPENER = http_only_opener(_NoRedirect())
 
 
 def _post(url, data, timeout, headers=None, as_json=False):
@@ -86,15 +98,25 @@ def _post(url, data, timeout, headers=None, as_json=False):
             err = json.loads(raw.decode("utf-8", "replace"))
         except ValueError:
             err = {}
+        if not isinstance(err, dict):
+            err = {}
         # Only the OAuth error fields, which never echo credentials back.
-        detail = {k: str(err.get(k))[:200] for k in ("error", "error_description") if err.get(k)}
+        detail = {k: _plain(err.get(k)) for k in ("error", "error_description") if err.get(k)}
         raise SignInError(f"{url} returned HTTP {e.code}" + (f": {detail}" if detail else ""))
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise SignInError(f"{url} could not be reached: {type(e).__name__}")
 
 
+def _plain(text, limit=200):
+    """Text from the callback or the token endpoint, made safe to print: control characters removed, length capped."""
+    s = "".join(c if c.isprintable() else " " for c in str(text))
+    return s[:limit] + ("…" if len(s) > limit else "")
+
+
 class _Callback(http.server.BaseHTTPRequestHandler):
     result = None  # set per server: dict shared with the waiting thread
+    state = b""    # set per sign-in: the one-time state the callback must carry
+    timeout = 5    # seconds per connection: one that connects and sends nothing can't hold up the wait
 
     def log_message(self, *a):
         pass
@@ -106,6 +128,14 @@ class _Callback(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         q = urllib.parse.parse_qs(u.query)
+        got = (q.get("state") or [""])[0].encode("utf-8", "surrogatepass")
+        if not self.state or not secrets.compare_digest(got, self.state):
+            # Anything on this machine (or a page in the browser) can request the callback URL. A request without
+            # this sign-in's state is answered 400 and ignored: it neither ends the sign-in nor gets printed.
+            self.send_response(400)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.result.update({k: (v[0] if v else "") for k, v in q.items()
                             if k in ("code", "state", "error", "error_description", "iss")})
         self.result["received"] = True
@@ -125,6 +155,51 @@ def _listen(port):
     return srv
 
 
+def _loopback(host):
+    if (host or "").lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address((host or "").strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def _scheme_ok(url, mcp_url):
+    """https, or plain http to the very loopback host of a local MCP server under test. Nothing else: an endpoint
+    is opened in the browser and contacted with urllib, so file:, ssh: and the like must never get through."""
+    try:
+        u, m = urllib.parse.urlsplit(str(url)), urllib.parse.urlsplit(mcp_url)
+    except ValueError:
+        return False
+    if u.scheme.lower() == "https" and u.hostname:
+        return True
+    return (u.scheme.lower() == "http" and bool(u.hostname) and _loopback(m.hostname)
+            and (u.hostname or "").lower() == (m.hostname or "").lower())
+
+
+def resource_for(mcp_url, prm):
+    """The token audience. The protected-resource metadata comes from the server under test, so it must not choose
+    the audience freely: a hostile server could name a real vendor's resource and authorization server and receive
+    a token valid there. A metadata 'resource' that is not this URL (same origin, and the same path or a parent of
+    it) is refused. One that passes is sent as the server wrote it (without a fragment), because authorization
+    servers may check it exactly (RFC 8707): Slack's metadata names https://mcp.slack.com for .../mcp. With no
+    metadata 'resource', the inspected URL is the audience."""
+    u = urllib.parse.urlsplit(mcp_url)
+    resource = urllib.parse.urlunsplit(u._replace(fragment=""))
+    named = (prm or {}).get("resource") if isinstance(prm, dict) else None
+    if named:
+        r = urllib.parse.urlsplit(str(named))
+        same_origin = (r.scheme.lower(), (r.hostname or "").lower(), r.port or {"http": 80, "https": 443}.get(r.scheme.lower())) == \
+            (u.scheme.lower(), (u.hostname or "").lower(), u.port or {"http": 80, "https": 443}.get(u.scheme.lower()))
+        rp, up = r.path.rstrip("/"), u.path.rstrip("/")
+        if not same_origin or not (rp == up or up.startswith(rp + "/")):
+            raise SignInError(f"the server's metadata names the resource {str(named)[:200]}, which is not the server being "
+                              f"inspected ({resource}); refusing to sign in, because the token would be valid for that "
+                              "other resource")
+        return urllib.parse.urlunsplit(r._replace(fragment=""))
+    return resource
+
+
 def sign_in(mcp_url, prm, asm, *, safe, timeout=30.0, client_id=None, client_secret=None, scope=None,
             port=DEFAULT_PORT, open_url=None, wait=300.0, log=None):
     """Run the authorization-code + PKCE flow. Returns (access_token, info); info is safe to record.
@@ -137,15 +212,21 @@ def sign_in(mcp_url, prm, asm, *, safe, timeout=30.0, client_id=None, client_sec
     if not auth_ep or not token_ep:
         raise SignInError("the server's OAuth metadata has no authorization or token endpoint")
     for ep in (auth_ep, token_ep, asm.get("registration_endpoint"), asm.get("revocation_endpoint")):
-        if ep and not safe(ep):
-            raise SignInError(f"refusing to contact {ep}: OAuth endpoints must be https and not internal addresses")
+        if ep and not (_scheme_ok(ep, mcp_url) and safe(ep)):
+            raise SignInError(f"refusing to contact {str(ep)[:200]}: OAuth endpoints must be https and not internal "
+                              "addresses (plain http only on the same loopback address as a local test server)")
     methods = asm.get("code_challenge_methods_supported")
     if methods is not None and "S256" not in methods:
         raise SignInError("the authorization server doesn't support PKCE S256; Gatecheck won't sign in without it")
 
     srv = _listen(port)
     redirect = f"http://127.0.0.1:{srv.server_address[1]}/callback"
-    info = {"redirect_uri": redirect, "pkce": "S256", "resource": (prm or {}).get("resource") or mcp_url}
+    try:
+        resource = resource_for(mcp_url, prm)
+    except SignInError:
+        srv.server_close()
+        raise
+    info = {"redirect_uri": redirect, "pkce": "S256", "resource": resource}
     try:
         if client_id:
             info["client_registration"] = "pre-registered app" + (" (confidential)" if client_secret else " (public)")
@@ -164,13 +245,15 @@ def sign_in(mcp_url, prm, asm, *, safe, timeout=30.0, client_id=None, client_sec
                               "and, if the server requires one, --client-secret-file")
         verifier, challenge = pkce_pair()
         state = secrets.token_urlsafe(24)
+        srv.RequestHandlerClass.state = state.encode("ascii")
         params = {"response_type": "code", "client_id": client_id, "redirect_uri": redirect,
                   "code_challenge": challenge, "code_challenge_method": "S256", "state": state,
                   "resource": info["resource"]}
         if scope:
             params["scope"] = scope
         url = auth_ep + ("&" if "?" in auth_ep else "?") + urllib.parse.urlencode(params)
-        log("Sign in to the MCP server in your browser and approve access. If no browser opens, visit:\n  " + url)
+        log("Sign in to the MCP server in your browser and approve access. The sign-in code will be exchanged for a "
+            f"token at {urllib.parse.urlsplit(token_ep).hostname}. If no browser opens, visit:\n  " + url)
         if open_url:
             open_url(url)
 
@@ -180,14 +263,18 @@ def sign_in(mcp_url, prm, asm, *, safe, timeout=30.0, client_id=None, client_sec
         while not result.get("received") and time.monotonic() < deadline:
             srv.handle_request()
         if not result.get("received"):
-            raise SignInError(f"no sign-in callback within {int(wait)} seconds")
+            raise SignInError(f"no sign-in callback with this sign-in's state within {int(wait)} seconds (requests "
+                              "without it are ignored)")
+        # (the handler accepted only a callback carrying this sign-in's state, so its text can now be shown)
         if result.get("error"):
-            raise SignInError(f"sign-in was refused: {result.get('error')}"
-                              + (f" ({result['error_description'][:200]})" if result.get("error_description") else ""))
-        if not secrets.compare_digest(result.get("state") or "", state):
-            raise SignInError("sign-in callback had the wrong state; ignored (possible forged request)")
+            raise SignInError(f"sign-in was refused: {_plain(result.get('error'), 100)}"
+                              + (f" ({_plain(result['error_description'])})" if result.get("error_description") else ""))
         if result.get("iss") and asm.get("issuer") and result["iss"] != asm["issuer"]:
             raise SignInError("sign-in callback came from an unexpected issuer; ignored")
+        if asm.get("authorization_response_iss_parameter_supported") is True and not result.get("iss"):
+            # RFC 9207: a server that says it returns iss always does; a callback without it may be a mix-up attack
+            raise SignInError("sign-in callback had no issuer (iss), which this authorization server says it always "
+                              "sends; ignored (possible mix-up attack)")
         form = {"grant_type": "authorization_code", "code": result.get("code") or "", "redirect_uri": redirect,
                 "client_id": client_id, "code_verifier": verifier, "resource": info["resource"]}
         headers = {}
@@ -208,7 +295,7 @@ def sign_in(mcp_url, prm, asm, *, safe, timeout=30.0, client_id=None, client_sec
         if not access:
             raise SignInError("the token endpoint returned no access_token")
         info.update({"token_type": str(tok.get("token_type") or ""), "expires_in": tok.get("expires_in"),
-                     "scopes_granted": str(tok.get("scope") or scope or "(server default)")})
+                     "scopes_granted": _plain(tok.get("scope") or scope or "(server default)", 500)})
         info["_revoke"] = {"endpoint": asm.get("revocation_endpoint"), "client_id": client_id,
                            "client_secret": client_secret, "headers": headers}
         return access, info

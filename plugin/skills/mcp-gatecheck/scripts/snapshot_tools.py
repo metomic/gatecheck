@@ -48,6 +48,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -60,6 +61,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import library  # noqa: E402  (sibling module: shared Markdown escaping)
 import oauth_signin  # noqa: E402  (sibling module: interactive sign-in for --oauth)
 import provenance  # noqa: E402  (sibling module: version and where it runs from)
 
@@ -97,11 +99,33 @@ class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_OPENER = urllib.request.build_opener(_SameOriginRedirect)
+_OPENER = oauth_signin.http_only_opener(_SameOriginRedirect())  # http(s) only: no file:, ftp: or data:
 
 
 def _open(req, timeout):
     return _OPENER.open(req, timeout=timeout)
+
+
+def within_deadline(fn, seconds):
+    """Run fn() with an overall time limit. The socket timeout only bounds each read, so a server that drips one
+    byte every half second could hold a request open indefinitely. Raises TimeoutError when the limit passes; the
+    abandoned request is left on a daemon thread, which ends with the process."""
+    box = {}
+
+    def run():
+        try:
+            box["value"] = fn()
+        except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
+            box["error"] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if t.is_alive():
+        raise TimeoutError(f"no complete response within {seconds:g} s")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
 
 
 def _read_capped(resp, limit=None):
@@ -179,6 +203,15 @@ def _parse_sse_for_id(resp, want_id, deadline):
 
 
 def http_rpc(url, method, params, req_id, headers, timeout, notify=False):
+    """One JSON-RPC request. --timeout bounds the connection and then the response, so the whole request is
+    abandoned after twice that however slowly the server sends."""
+    try:
+        return within_deadline(lambda: _http_rpc(url, method, params, req_id, headers, timeout, notify), 2 * timeout)
+    except TimeoutError as e:
+        raise HttpError(0, f"{method}: {e}")
+
+
+def _http_rpc(url, method, params, req_id, headers, timeout, notify=False):
     body = {"jsonrpc": "2.0", "method": method}
     if params is not None:
         body["params"] = params
@@ -368,13 +401,24 @@ def probe_auth(url, timeout):
     if prm is None:
         p = urllib.parse.urlparse(url)
         prm = _get_json(f"{p.scheme}://{p.netloc}/.well-known/oauth-protected-resource", timeout, url)
+    if prm is not None and not isinstance(prm, dict):
+        # The metadata is untrusted: a list or a string is malformed, not a reason to abandon the capture.
+        out["notes"].append("OAuth protected-resource metadata is not a JSON object; ignored.")
+        prm = None
     if prm is not None:
         out["protected_resource_metadata"] = {k: prm.get(k) for k in (
             "resource", "authorization_servers", "scopes_supported", "bearer_methods_supported") if k in prm}
         servers = prm.get("authorization_servers") or []
         out["_prm"] = prm  # full metadata for --oauth; removed before the manifest is written
+        if servers and not (isinstance(servers, list) and isinstance(servers[0], str)):
+            out["notes"].append("OAuth protected-resource metadata lists authorization_servers that are not URLs; "
+                                "authorization server metadata not fetched.")
+            servers = []
         if servers:
             asm = _discover_as(servers[0], timeout, url)
+            if asm is not None and not isinstance(asm, dict):
+                out["notes"].append("OAuth authorization server metadata is not a JSON object; ignored.")
+                asm = None
             if asm:
                 out["_asm"] = asm
                 out["authorization_server_metadata"] = {k: asm.get(k) for k in (
@@ -382,18 +426,37 @@ def probe_auth(url, timeout):
                     "registration_endpoint", "client_id_metadata_document_supported",
                     "authorization_response_iss_parameter_supported", "scopes_supported",
                     "token_endpoint_auth_methods_supported", "authorization_grant_profiles_supported") if k in asm}
-                out["notes"] += as_notes(asm)
+                try:
+                    out["notes"] += as_notes(asm)
+                except TypeError:
+                    out["notes"].append("OAuth authorization server metadata has fields of the wrong type; "
+                                        "client registration options not assessed.")
     if out["unauthenticated_initialize"] == "accepted":
         out["notes"].append("Endpoint accepted an unauthenticated session. Check whether any tool exposes non-public data (GATE-A1).")
     elif out["unauthenticated_initialize"] and out["unauthenticated_initialize"].startswith("HTTP 401"):
         out["notes"].append("Endpoint rejects unauthenticated requests with 401 (good).")
     asm = out.get("authorization_server_metadata") or {}
     if asm:
-        if "S256" not in (asm.get("code_challenge_methods_supported") or []):
+        try:
+            s256 = "S256" in (asm.get("code_challenge_methods_supported") or [])
+        except TypeError:  # a number or other non-list: malformed, so not advertised
+            s256 = False
+        if not s256:
             out["notes"].append("Authorization server does not advertise PKCE S256.")
         if asm.get("registration_endpoint") and not asm.get("client_id_metadata_document_supported"):
             out["notes"].append("Uses Dynamic Client Registration only (deprecated in MCP 2026-07-28 in favour of Client ID Metadata Documents).")
     return out
+
+
+def safe_probe_auth(url, timeout):
+    """probe_auth, but a failure of the probe itself (malformed metadata it did not anticipate) becomes a note:
+    the auth probe is supporting evidence and must not abort the tool capture."""
+    try:
+        return probe_auth(url, timeout)
+    except Exception as e:  # noqa: BLE001
+        return {"unauthenticated_initialize": None, "www_authenticate": None, "protected_resource_metadata": None,
+                "authorization_server_metadata": None,
+                "notes": [f"Auth probe could not be completed ({type(e).__name__}); the tool capture continued."]}
 
 
 def _literal_internal(host):
@@ -425,9 +488,12 @@ def _safe_to_follow(url, mcp_url):
     this tool probe your internal network (SSRF): https only, and no private/loopback/link-local targets,
     unless the MCP server under test is itself on such an address (local testing)."""
     u, base = urllib.parse.urlparse(url), urllib.parse.urlparse(mcp_url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return False  # never file:, ftp:, data: or anything else, whatever the server under test is
     base_internal = bool(_literal_internal(base.hostname or ""))
     if base_internal:
-        return _literal_internal(u.hostname or "") is not False or u.scheme == "https"
+        # local testing: https anywhere, plain http only to the same host as the server under test
+        return u.scheme == "https" or u.hostname.lower() == (base.hostname or "").lower()
     if u.scheme != "https":
         return False
     return not _resolves_internal(u.hostname or "")
@@ -436,6 +502,13 @@ def _safe_to_follow(url, mcp_url):
 def _get_json(url, timeout, mcp_url=None):
     if mcp_url and not _safe_to_follow(url, mcp_url):
         return None
+    try:
+        return within_deadline(lambda: _get_json_once(url, timeout), 2 * timeout)
+    except TimeoutError:
+        return None
+
+
+def _get_json_once(url, timeout):
     try:
         req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": UA})
         with _open(req, timeout) as r:
@@ -460,6 +533,44 @@ def _discover_as(issuer, timeout, mcp_url):
 
 
 # =========================================================================== transport: stdio
+def strip_userinfo(url):
+    """A proxy URL without any user:password@ part (the untrusted server must not receive proxy credentials)."""
+    try:
+        u = urllib.parse.urlsplit(url)
+    except ValueError:
+        return "", True
+    if "@" not in u.netloc:
+        return url, False
+    return urllib.parse.urlunsplit(u._replace(netloc=u.netloc.rpartition("@")[2])), True
+
+
+_SECRET_WORD = r"(?:token|secret|password|passwd|pwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|auth|credentials?)"
+_CMD_SECRETS = [
+    # --api-key=VALUE, --token VALUE, -password VALUE
+    (re.compile(r"(?i)(--?[\w-]*" + _SECRET_WORD + r"[\w-]*)(=|\s+)(?!-)(\S+)"), r"\1\2[redacted]"),
+    # API_KEY=VALUE, GITHUB_TOKEN=VALUE (an environment assignment on the command line)
+    (re.compile(r"(?i)\b([A-Z0-9_]*" + _SECRET_WORD + r"[A-Z0-9_]*)=(\S+)"), r"\1=[redacted]"),
+    # user:password@ in a URL
+    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"), r"\1[redacted]@"),
+    # well-known token shapes
+    (re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}"
+                r"|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b"), "[redacted]"),
+    (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[redacted]"),
+]
+
+
+def redact_command(cmd, values=()):
+    """The --stdio command line as stored in the manifest: obvious secrets (and any --env value) removed. The
+    manifest gets shared, and a test key passed on the command line would otherwise travel with it."""
+    s = str(cmd or "")
+    for v in values:
+        if v and len(v) >= 4:
+            s = s.replace(v, "[redacted]")
+    for rx, rep in _CMD_SECRETS:
+        s = rx.sub(rep, s)
+    return s
+
+
 class StdioSession:
     def __init__(self, cmd, extra_env, timeout, cwd=None):
         self.timeout = timeout
@@ -475,13 +586,19 @@ class StdioSession:
                         "TEMP": self.tmp_home, "TMP": self.tmp_home})
         # Proxy/CA settings are passed through so package launchers work behind corporate proxies;
         # no other variables (and therefore no credentials) are inherited.
+        self.log = []
         for k in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE",
                   "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "PIP_CERT"):
             if k in os.environ:
                 env[k] = os.environ[k]
+                if k.lower() == "https_proxy":  # a proxy URL can carry user:password@: never hand that over
+                    env[k], stripped = strip_userinfo(os.environ[k])
+                    if stripped:
+                        self.log.append(f"{k}: proxy credentials were removed before starting the server")
         env.update(extra_env)
-        self.stderr_path = os.path.join(self.tmp_home, "server-stderr.log")
-        self._stderr = open(self.stderr_path, "wb")
+        # Outside the server's home folder (removed on close), so the log survives and the server can't rewrite it.
+        fd, self.stderr_path = tempfile.mkstemp(prefix="gatecheck-stderr-", suffix=".log")
+        self._stderr = os.fdopen(fd, "wb")
         # start_new_session puts the server in its own process group, so close() can also stop anything
         # it spawned (npx/uvx launch the real server as a grandchild).
         # On Windows the command line is passed as is (CreateProcess parses it; POSIX shell quoting would
@@ -491,14 +608,12 @@ class StdioSession:
                                      start_new_session=os.name == "posix",
                                      creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0)
         self._lines = []
-        self.log = []
         self._cv = threading.Condition()
         threading.Thread(target=self._reader, daemon=True).start()
         self._id = 0
         self.mode = None
         self.protocol = None
         self.server_info, self.capabilities, self.instructions = {}, {}, None
-        self.log = []
 
     def _kill_group(self, sig):
         try:
@@ -644,6 +759,8 @@ class StdioSession:
         except Exception:
             pass
         self._stderr.close()
+        # The temporary home held whatever the server (or npx/uvx) wrote there: don't leave it behind.
+        shutil.rmtree(self.tmp_home, ignore_errors=True)
 
 
 def list_all(session, method, key):
@@ -732,7 +849,46 @@ B64 = re.compile(r"[A-Za-z0-9+/]{80,}={0,2}")
 # An embedded PNG/JPEG/GIF/WebP icon (MCP tool "icons") is an image, not hidden text. SVG is still checked:
 # it is text and can carry anything.
 RASTER_DATA_URI = re.compile(r"\s*data:image/(png|jpe?g|gif|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/]*={0,2}\s*\Z", re.I)
-EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")  # reference pattern; see find_email()
+_EMAIL_LOCAL = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._%+-")
+_EMAIL_DOMAIN = re.compile(r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_CSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def clean_text(s, limit=2000):
+    """Server-supplied text (an HTTP reason phrase, a JSON-RPC error, a header) for the manifest and the terminal:
+    terminal escape sequences, control characters and invisible/bidirectional characters removed, length capped.
+    Printable text, including non-ASCII, is kept."""
+    s = _CSI.sub("", str(s))
+    s = CTRL.sub(" ", s.replace("\r", " ").replace("\n", " ").replace("\t", " "))
+    s = INVISIBLE.sub("", TAG_CHARS.sub("", s))
+    return s if limit is None or len(s) <= limit else s[:limit] + "…"
+
+
+def find_email(txt):
+    """The first email address in txt, or None: the same answer as EMAIL.search(txt), in linear time.
+    The plain regex retries from every character of a long run of letters (quadratic), so one 200,000-character
+    description stalled a capture for half a minute. This starts from each '@' instead."""
+    at = txt.find("@")
+    while at != -1:
+        start = at
+        while start > 0 and txt[start - 1] in _EMAIL_LOCAL:
+            start -= 1
+        if start < at:
+            m = _EMAIL_DOMAIN.match(txt, at + 1)
+            if m:
+                return txt[start:m.end()]
+        at = txt.find("@", at + 1)
+    return None
+
+
+def has_ansi(txt):
+    """True when ANSI.search(txt) would match, in linear time (the OSC half of ANSI rescans to the end of the
+    text from every 'ESC ]' when no BEL follows)."""
+    if _CSI.search(txt):
+        return True
+    osc = txt.find("\x1b]")
+    return osc != -1 and txt.find("\x07", osc + 2) != -1
 URL = re.compile(r"https?://[^\s\"'<>)]+", re.I)
 
 PATTERNS = [
@@ -809,7 +965,9 @@ def text_fields(obj, path="", _d=0):
         yield path, obj
     elif isinstance(obj, dict):
         for k, v in obj.items():
-            if k in ("$schema", "$id", "$ref", "type", "format", "pattern"):
+            # Schema keywords whose value is a plain string carry no prose. A dict under one of these names is not a
+            # keyword but something else (a parameter called "format", say) and is checked like any other.
+            if k in ("$schema", "$id", "$ref", "type", "format", "pattern") and isinstance(v, str):
                 continue
             yield from text_fields(v, f"{path}.{k}" if path else k, _d + 1)
             if isinstance(k, str) and path.endswith("properties"):
@@ -826,7 +984,7 @@ def poison_checks(defn):
         total_len += len(txt)
         if INVISIBLE.search(txt) or TAG_CHARS.search(txt) or VARIATION_SUPP.search(txt):
             flags.append(("high", f"hidden/invisible Unicode characters in {path}"))
-        if ANSI.search(txt):
+        if has_ansi(txt):
             flags.append(("high", f"terminal escape sequences in {path}"))
         elif CTRL.search(txt):
             flags.append(("medium", f"control characters in {path}"))
@@ -839,8 +997,9 @@ def poison_checks(defn):
             if m:
                 snippet = txt[max(0, m.start() - 30): m.end() + 30].replace("\n", " ")
                 flags.append((sev, f"{label} in {path}: “{snippet.strip()[:140]}”"))
-        if EMAIL.search(txt):
-            flags.append(("medium", f"email address in {path}: {EMAIL.search(txt).group(0)}"))
+        email = find_email(txt)
+        if email:
+            flags.append(("medium", f"email address in {path}: {email}"))
         for u in URL.findall(txt)[:3]:
             flags.append(("low", f"URL in {path}: {u[:100]}"))
     desc = defn.get("description") or ""
@@ -946,7 +1105,9 @@ def canonical(tool):
 
 
 def sha(s):
-    return "sha256:" + hashlib.sha256(s.encode("utf-8")).hexdigest()
+    # surrogatepass: a lone surrogate (invalid Unicode a server can send as "\\ud800" in JSON) must not crash the
+    # capture. Valid text encodes exactly as before, so existing fingerprints and baselines are unchanged.
+    return "sha256:" + hashlib.sha256(s.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def analyse(tools, prompts):
@@ -1060,6 +1221,23 @@ def capture_origin(data):
     return provenance.mask_any_home(origin)
 
 
+def saved_resources(data):
+    """(resources, resource templates) saved with the tools: a Gatecheck manifest's analysed list (what Gatecheck
+    added is dropped, so they are analysed afresh like the tools), or resources/resourceTemplates lists."""
+    if not isinstance(data, dict):
+        return [], []
+    res, tmpl = [], []
+    if isinstance(data.get("resources"), list) and any(isinstance(r, dict) and "kind" in r for r in data["resources"]):
+        for r in data["resources"]:
+            if isinstance(r, dict):
+                (tmpl if r.get("kind") == "template" else res).append({k: r.get(k) for k in RESOURCE_KEYS if k in r})
+        return res, tmpl
+    for key, out in (("resources", res), ("resourceTemplates", tmpl)):
+        if isinstance(data.get(key), list):
+            out.extend(r for r in data[key] if isinstance(r, dict))
+    return res, tmpl
+
+
 def load_tools_json(path):
     with open(path, "r", encoding="utf-8") as fh:
         data = json.load(fh)
@@ -1067,18 +1245,22 @@ def load_tools_json(path):
     prompts = []
     if isinstance(data, dict) and "result" in data and isinstance(data["result"], dict):
         data = data["result"]
+    load_tools_json.resources = saved_resources(data)
     if isinstance(data, dict) and isinstance(data.get("tools"), list) and data["tools"] and "fingerprint" in data["tools"][0]:
         # already a gatecheck manifest: drop what Gatecheck added (its own flags would otherwise be scanned as
         # tool text and reported twice), keeping the definition exactly as the server sent it
         derived = ("capabilities", "param_names", "fingerprint", "flags")
         tools = [{k: v for k, v in t.items() if k not in derived} if isinstance(t, dict) else t for t in data["tools"]]
         return tools, data.get("prompts") or [], data.get("server") or {}
+    srv = {}
     if isinstance(data, dict):
         prompts = data.get("prompts") or []
+        if isinstance(data.get("instructions"), str):  # saved alongside the tools (initialize/discover result)
+            srv["instructions"] = data["instructions"]
         data = data.get("tools", data)
     if not isinstance(data, list):
         raise ValueError("could not find a list of tools in the JSON")
-    return data, prompts, {}
+    return data, prompts, srv
 
 
 # =========================================================================== main
@@ -1118,12 +1300,8 @@ def read_header_file(path):
         return parse_header_lines(fh.readlines(), path)
 
 
-def md_text(x):
-    """Make untrusted text inert in Markdown: no raw HTML, no table breaks, no code-span escapes."""
-    s = str(x if x is not None else "")
-    s = s.replace("<", "&lt;")  # "<" is what opens raw HTML; a lone ">" is harmless
-    s = s.replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
-    return s
+# Untrusted text in the Markdown table: the escaper shared with the drift and source-scan reports.
+md_text, md_code = library.md_text, library.md_code
 
 
 def render_md(manifest):
@@ -1145,14 +1323,14 @@ def render_md(manifest):
     for t in manifest["tools"]:
         ann = ", ".join(f"{k}={v}" for k, v in (t.get("annotations") or {}).items() if str(k).endswith("Hint"))
         fl = "; ".join(f"{f['severity']}: {f['detail']}" for f in t["flags"] if f["severity"] in ("high", "medium"))
-        L.append(f"| `{md_text(t['name'])}` | {', '.join(t['capabilities'])} | {md_text(ann) or '-'} | {md_text(fl) or '-'} |")
+        L.append(f"| `{md_code(t['name'])}` | {', '.join(t['capabilities'])} | {md_text(ann) or '-'} | {md_text(fl) or '-'} |")
     if manifest.get("resources"):
         L += ["", f"## Resources ({len(manifest['resources'])}, listed only; contents not read)", "",
               f"Fingerprint `{manifest.get('resources_fingerprint')}`", "",
               "| Kind | URI | Name | Flags |", "|---|---|---|---|"]
         for r in manifest["resources"]:
             fl = "; ".join(f"{f['severity']}: {f['detail']}" for f in r["flags"] if f["severity"] in ("high", "medium"))
-            L.append(f"| {r['kind']} | `{md_text(r.get('uri') or r.get('uriTemplate'))}` | {md_text(r.get('name'))} | {md_text(fl) or '-'} |")
+            L.append(f"| {r['kind']} | `{md_code(r.get('uri') or r.get('uriTemplate'))}` | {md_text(r.get('name'))} | {md_text(fl) or '-'} |")
     return "\n".join(L) + "\n"
 
 
@@ -1192,7 +1370,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     manifest = {"schema": "gatecheck/manifest@1", "captured_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
-                "source": args.url or args.stdio or args.from_json, "server": {}, "notes": [], **provenance.stamp()}
+                "source": args.url or (redact_command(args.stdio, [kv.partition("=")[2] for kv in args.env])
+                                       if args.stdio else None) or args.from_json,
+                "server": {}, "notes": [], **provenance.stamp()}
     tools, prompts, session, connected = [], [], None, False
     resources, templates = [], []
     if args.oauth and not args.url:
@@ -1206,6 +1386,9 @@ def main(argv=None):
         if args.from_source:
             manifest["method"] = "code-literals"
             tools, prompts, srv = load_tools_json(args.from_source)
+            resources, templates = load_tools_json.resources
+            if isinstance((srv or {}).get("instructions"), str):
+                manifest["server"]["instructions"] = srv["instructions"]
             manifest["source"] = provenance.mask_any_home(provenance.mask_home(args.from_source))
             manifest["source_refs"] = args.source_refs.strip()
             manifest["notes"].append(f"Tool definitions transcribed from literals in the shipped code "
@@ -1215,6 +1398,7 @@ def main(argv=None):
         elif args.from_json:
             manifest["method"] = "from-json"
             tools, prompts, srv = load_tools_json(args.from_json)
+            resources, templates = load_tools_json.resources
             manifest["server"] = srv
             manifest["source"] = provenance.mask_any_home(provenance.mask_home(args.from_json))
             origin = load_tools_json.origin
@@ -1230,7 +1414,7 @@ def main(argv=None):
         elif args.url:
             manifest["method"] = "http"
             if not args.no_auth_probe:
-                manifest["auth_probe"] = probe_auth(args.url, min(args.timeout, 15))
+                manifest["auth_probe"] = safe_probe_auth(args.url, min(args.timeout, 15))
             try:
                 headers = parse_header_lines(args.header, "--header")
                 if args.header_file:
@@ -1239,7 +1423,7 @@ def main(argv=None):
                 print(f"error: {e}", file=sys.stderr)
                 return 2
             if args.oauth:
-                probe = manifest.get("auth_probe") or probe_auth(args.url, min(args.timeout, 15))
+                probe = manifest.get("auth_probe") or safe_probe_auth(args.url, min(args.timeout, 15))
                 try:
                     secret = oauth_signin.read_secret_file(args.client_secret_file) if args.client_secret_file else None
                     oauth_token, oauth_info = oauth_signin.sign_in(
@@ -1297,8 +1481,9 @@ def main(argv=None):
         if session is not None and getattr(session, "log", None):
             manifest["notes"] += session.log  # why each handshake attempt failed
         if e.status in (401, 403):
-            manifest["notes"].append("Server requires authentication. Re-run with --header 'Authorization: Bearer <low-privilege test token>' "
-                                     "or export tools/list from an authenticated client and use --from-json.")
+            manifest["notes"].append("Server requires authentication. Re-run with --header-file FILE holding "
+                                     "'Authorization: Bearer <low-privilege test token>' (not --header, which leaves it in "
+                                     "shell history), or export tools/list from an authenticated client and use --from-json.")
     except Exception as e:  # noqa: BLE001 - report any failure as data
         manifest["error"] = f"{type(e).__name__}: {e}"
         if session is not None and getattr(session, "log", None):
@@ -1327,8 +1512,11 @@ def main(argv=None):
         (manifest.get("auth_probe") or {}).pop(k, None)
     if args.name:
         manifest["server"]["label"] = args.name
-    if session and session.instructions:
-        ins = poison_checks({"description": session.instructions})
+    # The server's instructions are text the AI reads: checked whether they were captured live or saved with the
+    # tools (--from-json, --from-source), and reported the same way.
+    instructions = session.instructions if session else (manifest.get("server") or {}).get("instructions")
+    if instructions and isinstance(instructions, str):
+        ins = poison_checks({"description": instructions})
         if ins:
             manifest["notes"].append("server instructions flagged: " + "; ".join(d for _, d in ins))
     t, p, caps, flagged, fp, max_sev = analyse(tools, prompts)
@@ -1364,7 +1552,8 @@ def main(argv=None):
                                  "another API), or the server is down. Poisoning and drift cannot be checked."),
             "server-exited": f"The server stopped (exit code {exit_code}) before the MCP handshake. Local servers usually "
                              "do this when a required API key, token, setting or argument is missing: check its README, "
-                             "then pass low-privilege test values with --env KEY=VALUE or on the command line. The last "
+                             "then pass low-privilege test values with --env KEY=VALUE (not on the command line, which is "
+                             "recorded in this manifest). The last "
                              "lines of its error output are in stderr_tail. Poisoning and drift cannot be checked.",
         }[status])
     manifest["status"] = status
@@ -1376,13 +1565,24 @@ def main(argv=None):
                      "summary": {"captured": bool(t), "total": len(t), "capabilities": caps,
                                  "resources": len(res), "flagged": flagged, "max_poisoning_severity": max_sev,
                                  "manifest_fingerprint": baseline_fp, "code_literals_fingerprint": fp if status == "from-source" else None}})
+    # Text that came from the server (reason phrases, error objects, headers) is cleaned before it is stored or
+    # shown: an escape sequence in manifest.json would act on the terminal of whoever reads it.
+    if manifest.get("error"):
+        manifest["error"] = clean_text(manifest["error"])
+    manifest["notes"] = [clean_text(n, None) if isinstance(n, str) else n for n in manifest["notes"]]
+    ap_ = manifest.get("auth_probe") or {}
+    for k in ("unauthenticated_initialize", "www_authenticate"):
+        if isinstance(ap_.get(k), str):
+            ap_[k] = clean_text(ap_[k])
+    if isinstance(ap_.get("notes"), list):
+        ap_["notes"] = [clean_text(n, None) if isinstance(n, str) else n for n in ap_["notes"]]
     text = json.dumps(manifest, indent=2, ensure_ascii=False)
     if args.out:
-        with open(args.out, "w", encoding="utf-8") as fh:
-            fh.write(text)
+        # write_atomic: a lone surrogate is written as the JSON escape it arrived as, and a symbolic link at the
+        # destination (planted in a run folder) is replaced, not followed
+        library.write_atomic(args.out, text, like_open=True)
         md_path = re.sub(r"\.json$", "", args.out) + ".md"
-        with open(md_path, "w", encoding="utf-8") as fh:
-            fh.write(render_md(manifest))
+        library.write_atomic(md_path, render_md(manifest), like_open=True)
     summary = {"status": status, "source": manifest["source"], "method": manifest.get("method"), "server": manifest["server"].get("name"),
                "version": manifest["server"].get("version"), "protocol": manifest["server"].get("protocol_version"),
                "error": manifest.get("error"), "exit_code": manifest.get("exit_code"), "stderr_tail": manifest.get("stderr_tail"), "tools": len(t), "capabilities": caps,

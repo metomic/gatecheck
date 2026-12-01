@@ -29,9 +29,11 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import urllib.parse
@@ -73,6 +75,32 @@ _NPM = re.compile(r"(?:npmjs\.com/package/|npm:\s*)(@?[a-z0-9][\w.-]*(?:/[\w.-]+
 _PYPI = re.compile(r"pypi\.org/project/([A-Za-z0-9][\w.-]*)", re.I)
 _GH = re.compile(r"github\.com[/:]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?(?:[/#\s)]|$)", re.I)
 _URL = re.compile(r"https?://[^\s)]+", re.I)
+_URL_TRAIL = ".,;:!?'\"<>[]{}"
+
+
+def _url_in(src):
+    """The first http(s) URL in free text, without punctuation that follows it in prose ("…/sse, official",
+    "<…/sse>", "…/sse."), so the same server written two ways keeps one id and one identity."""
+    m = _URL.search(src)
+    return (m.group(0).rstrip(_URL_TRAIL) or None) if m else None
+
+
+def _source_parts(f):
+    """(source_type, package, repo, url) named by a findings document, as server_id_from_findings reads them."""
+    s = f.get("server") or {}
+    st, src = str(s.get("source_type") or "").lower(), str(s.get("source") or "")
+    pkg = s.get("package")
+    if not pkg and st in ("npm", "pypi"):
+        m = (_NPM if st == "npm" else _PYPI).search(src)
+        pkg = m.group(1) if m else None
+    repo = s.get("repo")
+    if not repo and not pkg:
+        m = _GH.search(src)
+        repo = m.group(1) if m else None
+    url = s.get("url")
+    if not (pkg or repo or url) and st in ("remote", "http", "url", ""):
+        url = _url_in(src)
+    return st, pkg, repo, url
 
 
 def server_id_from_findings(f):
@@ -89,9 +117,107 @@ def server_id_from_findings(f):
         repo = m.group(1) if m else None
     url = s.get("url")
     if not (pkg or repo or url) and st in ("remote", "http", "url", ""):
-        m = _URL.search(src)
-        url = m.group(0) if m else None
+        url = _url_in(src)
     return server_id(st, pkg, repo, url, s.get("name"), s.get("id"))
+
+
+# --------------------------------------------------------------------------- exact identity (look-alikes)
+# The server id is a slug, so different servers can share one: @acme/mcp, acme-mcp and acme.mcp are all
+# npm-acme-mcp, and mcp.acme.com/a/b, mcp.acme.com/a-b and mcp-acme.com/a/b are all remote-mcp-acme-com-a-b.
+# server.json records the exact identity of the server that owns the id; a different server that maps to the same
+# id is filed under the id plus a short hash of its own identity, so it can never replace the other's baseline.
+def identity(source_type=None, package=None, repo=None, url=None):
+    """The exact identity of a server: {"ecosystem": "npm"|"pypi"|"github", "name": ...} or {"url": ...}; None
+    when it cannot be told (an explicit id, or only a display name)."""
+    st = _slug(source_type)
+    if package and st in ("npm", "pypi"):
+        return {"ecosystem": st, "name": str(package).strip()}
+    if repo:
+        return {"ecosystem": "github", "name": str(repo).strip().strip("/")}
+    if url:
+        u = urllib.parse.urlsplit(str(url).strip())
+        host = (u.hostname or "").lower()
+        if not host:
+            return None
+        port = f":{u.port}" if u.port and u.port not in (80, 443) else ""
+        # scheme, host, port and path only: never userinfo or a query string, which can carry credentials
+        return {"url": f"{u.scheme.lower()}://{host}{port}{u.path}"}
+    return None
+
+
+def identity_from_findings(f):
+    s = f.get("server") or {}
+    if s.get("id") and _slug(s.get("id")):
+        return None  # the assessor chose the id
+    return identity(*_source_parts(f))
+
+
+def identity_key(ident):
+    """What makes two identities the same server: PyPI names compare as PyPI does (case, '-', '_' and '.' are
+    equivalent), npm and GitHub names without regard to case, URLs by host, port and path (the scheme and a bare
+    /mcp or /sse path are ignored, as they are in the id)."""
+    if not isinstance(ident, dict):
+        return None
+    if ident.get("url"):
+        u = urllib.parse.urlsplit(str(ident["url"]))
+        path = u.path.rstrip(_URL_TRAIL).strip("/").lower()
+        path = "" if path in ("mcp", "sse") else path
+        return "url:" + (u.hostname or "").lower() + (f":{u.port}" if u.port and u.port not in (80, 443) else "") + "/" + path
+    eco, name = str(ident.get("ecosystem") or ""), str(ident.get("name") or "")
+    if eco == "pypi":
+        name = re.sub(r"[-_.]+", "-", name)
+    return f"{eco}:{name.lower()}" if eco and name else None
+
+
+_ID_KIND = {"npm": "npm", "pypi": "pypi", "github": "github", "remote": "url"}
+
+
+def identity_for(sid, ident):
+    """ident if it is the kind of identity this id was made from (npm-... from an npm name, remote-... from a URL),
+    else None. A findings file can name the repository of an npm package: that is not a look-alike."""
+    kind = "url" if isinstance(ident, dict) and ident.get("url") else (ident or {}).get("ecosystem")
+    return ident if kind and _ID_KIND.get(str(sid).split("-", 1)[0]) == kind else None
+
+
+def describe_identity(ident):
+    if not isinstance(ident, dict):
+        return "an unknown server"
+    if ident.get("url"):
+        return ident["url"]
+    return f"{ident.get('ecosystem')} package {ident.get('name')}" if ident.get("ecosystem") != "github" \
+        else f"GitHub repository {ident.get('name')}"
+
+
+def resolve_server_id(library, sid, ident):
+    """(server id to use, warning or None). The id is kept unless server.json already records a different exact
+    identity for it; then the newcomer gets sid-<hash of its own identity>, the same every time."""
+    key = identity_key(identity_for(sid, ident))
+    if not key:
+        return sid, None
+    recorded = read_server_info(os.path.join(library, SERVERS, sid, "server.json")).get("identity") \
+        if os.path.isdir(os.path.join(library, SERVERS, sid)) else None
+    if not identity_key(recorded) or identity_key(recorded) == key:
+        return sid, None
+    alt = f"{sid}-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:8]}"
+    other = read_server_info(os.path.join(library, SERVERS, alt, "server.json")).get("identity") \
+        if os.path.isdir(os.path.join(library, SERVERS, alt)) else None
+    if identity_key(other) and identity_key(other) != key:
+        raise LibraryError(f"server ids {sid} and {alt} both belong to other servers; give this one an explicit id")
+    return alt, (f"Look-alike server: the id '{sid}' in this library already belongs to "
+                 f"{describe_identity(recorded)}, not {describe_identity(ident)}. This run was filed under '{alt}' so "
+                 "their records and baselines stay apart. Check that this is the server you meant to assess.")
+
+
+def move_run(library, run_dir, sid):
+    """Move a run folder (started under a look-alike's id) to servers/<sid>/; returns the new path."""
+    base = server_dir(library, sid)
+    name = os.path.basename(run_dir.rstrip(os.sep))
+    for n in range(1, 1000):
+        cand = os.path.join(base, name if n == 1 else f"{name}-{n}")
+        if not os.path.exists(cand):
+            os.rename(run_dir, cand)
+            return cand
+    raise RuntimeError("too many runs with the same date and version")
 
 
 def run_name(date, version, mode):
@@ -161,13 +287,41 @@ def rel(library, path):
 
 
 # --------------------------------------------------------------------------- atomic writes
-def write_atomic(path, text):
+def write_atomic(path, text, newline=None, like_open=False):
+    """Write text to path through a temporary file and os.replace. os.replace swaps the directory entry, so a
+    symbolic link planted at path (in a run folder, say) is replaced, never followed to a file outside the library.
+    like_open: give the file the permissions open() would (umask), for files that used to be written with open().
+    newline: as for open() ("" writes line endings exactly as given, for CSV and calendar files)."""
     d = os.path.dirname(path) or "."
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-", suffix=".gc")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        if like_open and hasattr(os, "fchmod"):
+            um = os.umask(0)
+            os.umask(um)
+            os.fchmod(fd, 0o666 & ~um)
+        # backslashreplace: a lone surrogate from untrusted input (JSON "\\ud800") is written as that escape, which
+        # JSON reads back as the same character, instead of aborting the write
+        with os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace", newline=newline) as fh:
             fh.write(text)
         os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def copy_atomic(src, dst):
+    """Copy a file's bytes to dst the way write_atomic writes (a link planted at dst is replaced, not followed)."""
+    d = os.path.dirname(dst) or "."
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-", suffix=".gc")
+    try:
+        if hasattr(os, "fchmod"):
+            um = os.umask(0)
+            os.umask(um)
+            os.fchmod(fd, 0o666 & ~um)
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out)
+        os.replace(tmp, dst)
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -186,6 +340,27 @@ def read_json(path, default=None):
         return default
 
 
+class LibraryError(Exception):
+    """The library holds a file Gatecheck must not overwrite (it exists but cannot be read)."""
+
+
+def read_server_info(path):
+    """A server's server.json, or {} when there is none yet. One that exists but cannot be read is an error, not
+    an empty record: rewriting it would silently drop the server's approved baseline and history."""
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            info = json.load(fh)
+    except (OSError, ValueError) as e:
+        raise LibraryError(f"{path} exists but cannot be read ({type(e).__name__}); it was not changed. Restore it "
+                           "from a backup or version control (or move it aside) and run this again.") from e
+    if not isinstance(info, dict):
+        raise LibraryError(f"{path} is not a JSON object; it was not changed. Restore it from a backup or version "
+                           "control (or move it aside) and run this again.")
+    return info
+
+
 # --------------------------------------------------------------------------- catalogue
 def record_run(library, sid, run_dir, findings, result):
     """Add or update this run's line in runs.jsonl and the server's server.json; rebuild index.md."""
@@ -200,6 +375,12 @@ def record_run(library, sid, run_dir, findings, result):
         "rubric_version": result.get("rubric_version"),
         "produced_from": result.get("produced_from"),
     }
+    sp = os.path.join(server_dir(library, sid), "server.json")
+    info = read_server_info(sp)  # first, so an unreadable server.json stops the run before anything is written
+    ident = identity_for(sid, identity_from_findings(findings))
+    if identity_key(ident) and identity_key(info.get("identity")) and identity_key(ident) != identity_key(info["identity"]):
+        raise LibraryError(f"{sp} belongs to {describe_identity(info['identity'])}, not {describe_identity(ident)}; "
+                           "it was not changed (see resolve_server_id)")
     runs_path = os.path.join(library, RUNS)
     lines = []
     if os.path.exists(runs_path):
@@ -215,11 +396,11 @@ def record_run(library, sid, run_dir, findings, result):
     lines.sort(key=lambda e: (str(e.get("date")), str(e.get("run"))))
     write_atomic(runs_path, "".join(json.dumps(e, ensure_ascii=True, sort_keys=True) + "\n" for e in lines))
 
-    sp = os.path.join(server_dir(library, sid), "server.json")
-    info = read_json(sp, {}) or {}
     info.update({"server_id": sid, "name": s.get("name"), "source": s.get("source"),
                  "source_type": s.get("source_type"), "publisher": s.get("publisher")})
     info.setdefault("first_assessed", entry["date"])
+    if identity_key(ident) and not identity_key(info.get("identity")):
+        info["identity"] = ident  # a library written before identities were recorded adopts the first one it sees
     latest = info.get("latest") or {}
     if (entry["date"], entry["run"]) >= (str(latest.get("date") or ""), str(latest.get("run") or "")):
         info["latest"] = {k: entry[k] for k in ("date", "version", "mode", "verdict", "score", "data_tier",
@@ -242,9 +423,21 @@ def set_baseline(library, sid, run_dir, manifest_path):
     if not usable_baseline(manifest):
         raise ValueError("refusing to set a baseline from a manifest with no captured tools")
     sdir = server_dir(library, sid)
-    write_json(os.path.join(sdir, "baseline.json"), manifest)
     sp = os.path.join(sdir, "server.json")
-    info = read_json(sp, {}) or {}
+    info = read_server_info(sp)
+    bp = os.path.join(sdir, "baseline.json")
+    previous = None
+    old = read_json(bp) if os.path.exists(bp) and not os.path.islink(bp) else None
+    if isinstance(old, dict) and old.get("manifest_fingerprint") != manifest.get("manifest_fingerprint"):
+        # keep the baseline being replaced: it is the record of what was approved before
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        previous = os.path.join(sdir, f"baseline-replaced-{stamp}.json")
+        n = 2
+        while os.path.exists(previous):
+            previous = os.path.join(sdir, f"baseline-replaced-{stamp}-{n}.json")
+            n += 1
+        os.replace(bp, previous)
+    write_json(bp, manifest)
     info["baseline"] = {"run": rel(library, run_dir), "manifest_fingerprint": manifest.get("manifest_fingerprint"),
                         "captured_at": (manifest.get("original_capture") or manifest).get("captured_at"),
                         "original_capture": manifest.get("original_capture"), "path": rel(library, os.path.join(sdir, "baseline.json")),
@@ -252,6 +445,8 @@ def set_baseline(library, sid, run_dir, manifest_path):
                         "gatecheck_version": manifest.get("gatecheck_version"),
                         "rubric_version": manifest.get("rubric_version"),
                         "produced_from": manifest.get("produced_from")}
+    if previous:
+        info["baseline"]["previous_baseline"] = rel(library, previous)
     write_json(sp, info)
     write_index(library)
     return os.path.join(sdir, "baseline.json")
@@ -279,6 +474,25 @@ def unscored_runs(library):
         if runs:
             out[sid] = runs
     return out
+
+
+# --------------------------------------------------------------------------- Markdown for untrusted text
+_MD_PUNCT = re.compile(r"([\\\[\]()!*_])")
+
+
+def md_code(x):
+    """Untrusted text for inside a `code span` in a table: a code span shows backslashes and brackets literally,
+    so only what could end the span, the cell or the line is changed."""
+    s = str(x if x is not None else "")
+    s = s.replace("<", "&lt;")
+    return s.replace("|", "\\|").replace("`", "'").replace("\r", " ").replace("\n", " ")
+
+
+def md_text(x):
+    """Untrusted text for plain Markdown (a table cell or a line): inert. No raw HTML ("<"), no table breaks,
+    no code spans, no new lines, and no link, image or emphasis syntax (backslash-escaped, so it still reads the
+    same when rendered). Shared by the manifest, drift and source-scan reports."""
+    return md_code(_MD_PUNCT.sub(r"\\\1", str(x if x is not None else "")))
 
 
 def _md(x):
@@ -403,18 +617,20 @@ def split_npm_spec(spec):
 
 
 def _target_from_args(a):
+    """(server id, version, exact identity) for library.py start."""
     if a.npm:
         name, ver = split_npm_spec(a.npm)
-        return server_id("npm", name), a.version or ver
+        return server_id("npm", name), a.version or ver, identity("npm", name)
     if a.pypi:
         name, _, ver = a.pypi.partition("==")
-        return server_id("pypi", name), a.version or ver
+        return server_id("pypi", name), a.version or ver, identity("pypi", name)
     if a.github:
         m = _GH.search(a.github) if "github.com" in a.github else None
-        return server_id(repo=m.group(1) if m else a.github.strip("/")), a.version
+        repo = m.group(1) if m else a.github.strip("/")
+        return server_id(repo=repo), a.version, identity(repo=repo)
     if a.url:
-        return server_id(url=a.url), a.version
-    return server_id(explicit=a.id), a.version
+        return server_id(url=a.url), a.version, identity(url=a.url)
+    return server_id(explicit=a.id), a.version, None
 
 
 def main(argv=None):
@@ -441,11 +657,20 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     if a.cmd == "start":
-        sid, version = _target_from_args(a)
+        sid, version, ident = _target_from_args(a)
+        try:
+            sid, warning = resolve_server_id(a.library, sid, ident)
+        except LibraryError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        if warning:
+            print(f"warning: {warning}", file=sys.stderr)
         run_dir = new_run_dir(a.library, sid, a.date or dt.date.today().isoformat(), version, a.mode)
         base = os.path.join(a.library, SERVERS, sid, "baseline.json")
-        print(json.dumps({"server_id": sid, "run_dir": run_dir,
-                          "baseline": base if os.path.exists(base) else None}, indent=2, ensure_ascii=True))
+        out = {"server_id": sid, "run_dir": run_dir, "baseline": base if os.path.exists(base) else None}
+        if warning:
+            out["warning"] = warning
+        print(json.dumps(out, indent=2, ensure_ascii=True))
         return 0
     if a.cmd == "index":
         write_index(a.library)
