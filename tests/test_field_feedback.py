@@ -116,7 +116,7 @@ class ToolClassification(unittest.TestCase):
         # hotelscasa: book_ground_transport was classed as read with nothing to prompt a second look.
         caps, notes = snap.classify({"name": "book_ground_transport", "description": "x",
                                      "annotations": {"readOnlyHint": True}})
-        self.assertIn("read", caps)
+        self.assertIn("write", caps)  # since annotations stopped removing classes (was "read")
         self.assertTrue(any("annotated read-only" in n and "book" in n for _, n in notes), notes)
 
     def test_purchase_words_are_writes(self):

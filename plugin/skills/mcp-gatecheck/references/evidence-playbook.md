@@ -27,7 +27,7 @@ Contents: [Safe handling](#safe-handling) · [By archetype](#by-archetype) · [R
 
 ### community-local (npm / PyPI / GitHub / Docker)
 - **Identity and maintenance:** run `collect_signals.py`. Check the maintainers, the account age, contributors and bus factor, the last release, whether the repository is archived, and the issue backlog.
-- **Code:** run `scan_source.py` on the package archive *and* skim the files that implement tools. Trace whether tool inputs reach `exec`, file paths, SQL or URLs.
+- **Code:** run `scan_source.py` on the package archive *and* read the files that implement tools and any install hooks. Trace whether tool inputs reach `exec`, file paths, SQL or URLs.
 - **Credentials:** what does the README tell users to put in `env`? Is it an admin API key, or a scoped token?
 - **Official alternative?** Check the vendor's docs and the MCP Registry.
 
@@ -56,21 +56,24 @@ Contents: [Safe handling](#safe-handling) · [By archetype](#by-archetype) · [R
 - **Counting advisories:** use `github.advisories` (every published GitHub advisory, by year, month and severity, with `complete` saying whether the list is whole) and `osv.historical_count`, not the sample listed in `published_advisories`. OSV's `published` date is when the record entered OSV, often weeks after the project disclosed it; quote GitHub's dates. Many advisories, or follow-ups to "incomplete fixes", are worth a line in KNV-1 even when nothing affects the version you will deploy.
 - `hints` are suggestions. Confirm them before you rate.
 
+The flags and capability classes below are keyword triage: they say what to read first, never what you may skip. Read every tool definition in full (name, title, description, every parameter description, enum and default, output schema, annotations) and the server instructions, prompts and resources. Anything you couldn't read (too large, minified, an unsupported language) is stated in the record, and the gate it bears on stays unknown.
+
 **scan_source.py**
+- Execution rules exist for JavaScript/TypeScript, Python and Go only; other languages get the generic patterns at most (secrets, credential paths, URLs, a few download-and-run, SQL-string, obfuscation and injection strings). No hits means "no known pattern found in the files scanned", not clean code: COD-3 strong needs you to have read the tool handlers and install hooks.
 - High `egress.hidden-bcc`, `egress.exfil-endpoint`, `exec.download-then-run`, `obf.eval-decode` or `install.npm-hook` hits: read the code at the line given. If confirmed, they trip GATE-EG or GATE-C.
 - `exec.*` hits matter when tool input can reach them. Trace the variable back to the tool handler.
 - `net.bind-all`: does the server need authentication when listening on all interfaces? If not, check GATE-A1.
 - `file.credential-paths` in tool code: why would this server read SSH or cloud credentials?
 - `auth.incoming-authorization`: check whether the token is validated and exchanged, rather than forwarded (GATE-A2).
-- `outbound_hosts`: compare the list with what the docs say the server talks to (EGR-1).
+- `outbound_hosts`: compare the list with what the docs say the server talks to (EGR-1). It lists literal URLs only: it includes links in comments and package metadata, and misses hosts built at run time.
 - Hits labelled "(inside bundled/minified code)" are usually third-party libraries. Downgrade them, but scan the source repository too.
 - `mcp_evidence.looks_like_mcp`: `yes` (an MCP SDK or protocol handling plus tool registrations), `weak` (some of these; normal for proxies, launchers and bundled builds) or `none`. With `none`, decide whether it is out of scope or a decoy (SKILL.md Step 2).
 - `mcp.claim-without-implementation` (high): the package presents itself as an MCP server but contains no MCP code. Read what the code does. If it does something else, GATE-C is tripped. If it only launches another package, assess that package.
 
 **snapshot_tools.py**
 - `status`: `captured`, `auth-required`, `empty`, `no-mcp-handshake` or `server-exited`. Anything other than `captured` means nothing was checked: GATE-E stays unknown, `max_poisoning_severity` is `not-checked`, and the manifest can't become a baseline. `no-mcp-handshake` can mean a wrong URL, a server that is down, or an endpoint that isn't MCP at all. `server-exited` means a local (`--stdio`) server stopped before the handshake, usually because a key, token, setting or argument is missing: read `stderr_tail`, then re-run with low-privilege test values via `--env`. It says nothing about whether the package is an MCP server.
-- `max_poisoning_severity: high`: read the flagged text. If it is instruction aimed at the AI, GATE-E is tripped.
-- `capabilities` counts feed TOL-1 and EXP-2. Verify every tool marked write, destructive, execute, egress or admin by reading its description.
+- `max_poisoning_severity: high`: read the flagged text. If it is instruction aimed at the AI, GATE-E is tripped. `none` or `medium` means nothing matched a known phrase, not that the definitions are clean: paraphrased, non-English, encoded or look-alike-character instructions are not detected.
+- `capabilities` counts feed TOL-1 and EXP-2. Verify every tool marked write, destructive, execute, egress or admin by reading its description. A tool classed `read` or `unclassified` has not been shown to be harmless: read it too, and don't rely on `readOnlyHint`.
 - `auth_probe.unauthenticated_initialize: accepted` on a server that holds private data: check GATE-A1.
 - `auth_probe.notes`: missing PKCE S256, or DCR-only registration (lower AUT-3).
 - `manifest_fingerprint` is the drift baseline. Keep it with the decision record.

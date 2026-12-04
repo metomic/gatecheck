@@ -58,6 +58,14 @@ VALID_GATE = {"clear", "tripped", "unknown"}
 VALID_PRIORITY = ("required", "setup", "recommended")  # also the display order
 TIER_ORDER = ("public", "internal", "confidential", "restricted")
 RISKY_CAPS = ("write", "destructive", "execute", "egress", "admin")
+# When a criterion may be n/a (rubric.json "na_allowed"). An assessor's na anywhere else is scored as unknown.
+NA_WHEN = {
+    "self-operated": "when you operate the server yourself (local, internal or self-hosted)",
+    "no-credentials": "when server.credentials is 'none' or 'ambient' (with a reason and GATE-A1 clear)",
+    "credentials-none": "when server.credentials is 'none' (with a reason and GATE-A1 clear)",
+    "hosted": "for a hosted server whose code can't be inspected",
+    "hosted-definitions-unseen": "for a hosted server whose tool definitions weren't captured (GATE-E unknown)",
+}
 # Supplied evidence (v1.2.0): what the assessor must confirm before a document the user shared can carry a rating.
 DOC_CHECKS = {
     "names_vendor": "it names the vendor's legal entity",
@@ -463,6 +471,11 @@ def score(findings, rubric):
         warnings.append(f"server.lifecycle '{lifecycle}' is not active, archived or deprecated; treated as active.")
         lifecycle = "active"
 
+    # n/a only where the rubric allows it (rubric.json na_allowed): an assessor's na anywhere else would drop the
+    # criterion, and any cap or condition it carries, out of the score, so it is treated as unknown instead.
+    na_ok = {"self-operated": self_operated, "no-credentials": creds in ("none", "ambient"),
+             "credentials-none": creds == "none", "hosted": not self_operated, "hosted-definitions-unseen": defs_unseen}
+
     # ---- criteria
     crit_results = []
     for c in rubric["criteria"]:
@@ -470,6 +483,12 @@ def score(findings, rubric):
         rating = str(raw.get("rating", "unknown")).lower().strip()
         if rating not in VALID_RATINGS:
             warnings.append(f"{c['id']}: invalid rating '{rating}', treated as unknown.")
+            rating = "unknown"
+        if rating == "na" and not na_ok.get(c.get("na_allowed"), False):
+            when = NA_WHEN.get(c.get("na_allowed"))
+            warnings.append(f"{c['id']}: rated na, but " + (f"it can be n/a only {when}" if when else
+                            "n/a isn't allowed on this criterion") + "; treated as unknown. Rate what the evidence "
+                            "shows: a risk that is absent is strong, not n/a.")
             rating = "unknown"
         if c.get("na_for_local") and self_operated and rating != "na":
             # Operator assurance is about a third party; when you run it yourself it does not apply.
@@ -480,10 +499,10 @@ def score(findings, rubric):
                 warnings.append(f"{c['id']}: rated {rating}, but server.credentials is '{creds}', so it is "
                                 f"{no_creds_rating[c['id']]}. If the server does hold credentials, fix server.credentials.")
             rating = no_creds_rating[c["id"]]
-        if c["id"] in not_inspectable and rating == "unknown":
+        if c["id"] in not_inspectable and rating in ("unknown", "na"):
             rating = "na"
             not_scored.append(c["id"])
-        if defs_unseen and c["id"] == "CHG-2" and rating == "unknown":
+        if defs_unseen and c["id"] == "CHG-2" and rating in ("unknown", "na"):
             rating = "na"
             not_scored.append(c["id"])
         if defs_unseen and c["id"] == "TOL-2" and rating == "strong":
@@ -501,7 +520,12 @@ def score(findings, rubric):
         if not self_operated:
             # A hosted server has no package, lockfile or container of yours: use the wording for remote servers.
             c = {**c, "condition": c.get("condition_remote", c.get("condition")),
-                 "if_unknown": c.get("if_unknown_remote", c.get("if_unknown"))}
+                 "if_unknown": c.get("if_unknown_remote", c.get("if_unknown")),
+                 "vendor_question": c.get("vendor_question_remote", c.get("vendor_question"))}
+        elif arch_key in ("internal", "self-hosted-remote"):
+            # Your own deployment: there may be no outside vendor to prefer or to ask.
+            c = {**c, "condition": c.get("condition_internal", c.get("condition")),
+                 "vendor_question": c.get("vendor_question_internal", c.get("vendor_question"))}
         crit_results.append({
             **c, "rating": rating, "value": value,
             "earned": None if value is None else c["weight"] * value,
@@ -608,14 +632,22 @@ def score(findings, rubric):
         if prio_custom and not custom:
             prio_custom = ""
         prio_custom = check_prio(prio_custom, c["id"], c["custom_source"], c["rating"] in ("strong", "partial"))
+        # The ratings that make a condition required (rubric.md: weight 4+ rated weak, weight 5+ or key rated
+        # unknown). The assessor's own priority is honoured anywhere else, but can't lower these.
+        floor = ((c["rating"] == "weak" and (c["weight"] >= 4 or c.get("key")))
+                 or (c["rating"] == "unknown" and (c["weight"] >= 5 or c.get("key"))))
+        if custom and floor and prio_custom and prio_custom != "required":
+            why = "a key criterion" if c.get("key") else f"a criterion of weight {c['weight']}"
+            warnings.append(f"{c['id']}: condition_priority '{prio_custom}' is ignored: {why} rated {c['rating']} "
+                            "makes its condition required.")
+            prio_custom = "required"
         if c["rating"] == "weak":
-            prio = "required" if (custom or c["weight"] >= 4 or c.get("key")) else "recommended"
-            # An explicit priority on the assessor's own condition is honoured, except on a key criterion.
-            if custom and prio_custom and not c.get("key"):
+            prio = "required" if (custom or floor) else "recommended"
+            if custom and prio_custom:
                 prio = prio_custom
             add_cond(custom or c["condition"], prio, c["id"], bool(custom))
         elif c["rating"] == "unknown":
-            prio = "required" if (c["weight"] >= 5 or c.get("key")) else "recommended"
+            prio = "required" if floor else "recommended"
             text = c.get("if_unknown") or f"Obtain evidence for {c['title'].lower()} ({c['id']}): {c['vendor_question']}"
             add_cond(custom or text, (prio_custom or prio) if custom else prio, c["id"], bool(custom))
         elif custom:
@@ -771,9 +803,21 @@ def score(findings, rubric):
 
     open_q = None
     if reason not in ("blocked", "retired", "no-use") and (open_crit or unknown_gates):
+        # Reaching the line is not reaching PASS: a weak key criterion, the trifecta cap, an unknown gate or a
+        # required condition that answering the open criteria wouldn't remove still holds it at CONDITIONAL.
+        open_ids = {c["id"] for c in open_crit}
+        still_capped = (key_weak or unknown_gates or (exp2 and exp2["rating"] == "weak" and tier_key in ("confidential", "restricted"))
+                        or any(c["source"] not in open_ids for c in required))
         open_q = {"criteria": [c["id"] for c in open_crit], "gates": [g["id"] for g in unknown_gates],
                   "potential_score": shown_score(potential_exact, (thr["conditional"], thr["pass"])),
-                  "reaches_pass_line": potential_exact >= thr["pass"]}
+                  "reaches_pass_line": potential_exact >= thr["pass"] and not still_capped}
+    pass_gap = None
+    if verdict == "CONDITIONAL":
+        # How far a CONDITIONAL is from the PASS line, and what each criterion below strong would add at strong.
+        gains = sorted(((round(100.0 * c["weight"] * (1 - c["value"]) / max_pts, 1), i, c) for i, c in enumerate(applicable)
+                        if c["value"] < 1), key=lambda x: (-x[0], x[1]))
+        pass_gap = {"pass_line": thr["pass"], "points": math.ceil(max(0.0, thr["pass"] - exact) * 10) / 10,
+                    "criteria": [{"id": c["id"], "rating": c["rating"], "points": pts} for pts, _, c in gains]}
     checks = []
     for i, ac in enumerate(findings.get("assisted_checks") or []):
         if isinstance(ac, dict) and str(ac.get("check") or "").strip():
@@ -808,6 +852,7 @@ def score(findings, rubric):
         "relies_on_supplied": [d["id"] for d in used],
         "requester_supplied": [d["id"] for d in used if d["supplier_role"] == "requester"],
         "open_questions": open_q,
+        "pass_gap": pass_gap,
         "assisted_checks": checks,
         "gates": [{k: g[k] for k in ("id", "area", "title", "status", "evidence", "trips_when", "clears_when")}
                   for g in gate_results],
@@ -845,7 +890,7 @@ def not_assessed(findings, rubric, scope, tier_key, tier, arch_key, arch, warnin
         "archetype": {"key": arch_key, **arch},
         "fail_rules": [], "setup_conditions": 0, "approved_version": "", "auth_not_scored": None, "access_scope": None,
         "would_also_cap": [], "evidence_basis": {"hosted": False, "not_scored": []},
-        "supplied_evidence": [], "relies_on_supplied": [], "requester_supplied": [], "open_questions": None,
+        "supplied_evidence": [], "relies_on_supplied": [], "requester_supplied": [], "open_questions": None, "pass_gap": None,
         "assisted_checks": [],
         "gates": [], "tripped_gates": [], "unknown_gates": [], "areas": [], "criteria": [],
         "conditions": [], "vendor_questions": [], "risky_capabilities": [],
@@ -1026,6 +1071,9 @@ def auth_text(r):
             "reach it can use it, and its actions can't be tied to a user.")
 
 
+OPEN_CAVEAT = "This is not the score."
+
+
 def open_text(r):
     """'Open questions: up to 74/100 if the 3 unverified items are answered favourably (PASS needs 70).' or ''."""
     oq = r.get("open_questions")
@@ -1038,7 +1086,21 @@ def open_text(r):
                      f"answered favourably (PASS needs {r['tier']['pass']})")
     if oq["gates"]:
         parts.append(f"{len(oq['gates'])} gate{'s' if len(oq['gates']) != 1 else ''} still to check ({', '.join(oq['gates'])})")
-    return "Open questions: " + "; ".join(parts) + ". This is not the score."
+    return "Open questions: " + "; ".join(parts) + ". " + OPEN_CAVEAT
+
+
+def gap_text(r):
+    """'Gap to PASS: 6.5 points below the PASS line of 80. At strong, each would add: EXP-2 +3.5, ...' or ''."""
+    g = r.get("pass_gap")
+    if not g:
+        return ""
+    if g["points"] > 0:
+        t = f"Gap to PASS: {g['points']:.1f} points below the PASS line of {g['pass_line']}."
+    else:
+        t = f"Gap to PASS: the score is at or above the PASS line of {g['pass_line']}; the reasons above hold it at CONDITIONAL."
+    if g["criteria"]:
+        t += " At strong, each would add: " + ", ".join(f"{c['id']} +{c['points']:.1f}" for c in g["criteria"]) + "."
+    return t
 
 
 DOC_HEAD = ("ID", "Document", "Issuer", "Dated", "Supplied by", "From", "Checks", "Used for")
@@ -1155,6 +1217,8 @@ def render_md(f, r):
         L.append(md(scope_text(r)))
     if open_text(r):
         L.append(md(open_text(r)))
+    if gap_text(r):
+        L.append(md(gap_text(r)))
     if supplied_text(r):
         L.append(md(supplied_text(r)))
     if r["review"]["next_review"]:
@@ -1316,6 +1380,7 @@ WORDMARK = ('''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 235 31" fill
 CSS = """
 :root{--pass:#137333;--pass-bg:#e6f4ea;--cond:#9a5b00;--cond-bg:#fef3e0;--fail:#b3261e;--fail-bg:#fce8e6;
 --ink:#1a1a1a;--muted:#5c5c5c;--line:#e5e3dd;--soft:#f2f3ee;--canvas:#fafaf7;--brand:#5c4db3;--brand-soft:#efeafa;
+--pass-line:#81c995;--cond-line:#e0a526;--fail-line:#f28b82;--brand-line:#c9c0ee;
 --display:"Clash Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif}
 *{box-sizing:border-box}body{font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
 color:var(--ink);margin:0;background:var(--canvas);border-top:3px solid var(--brand)}
@@ -1323,25 +1388,122 @@ main{max-width:980px;margin:0 auto;padding:22px 32px 40px}
 .brand{display:flex;align-items:center;gap:10px;margin:0 0 18px;padding-bottom:12px;border-bottom:1px solid var(--line)}
 .brand .wordmark{height:15px;width:auto;color:var(--ink)}.brand .product{font-family:var(--display);font-weight:500;
 font-size:13px;color:var(--brand);padding-left:10px;border-left:1px solid var(--line)}
-h1,h2,.banner .v,.card .l{font-family:var(--display)}h1{font-size:23px;font-weight:600;letter-spacing:-.01em;margin:0 0 4px}
-a{color:var(--brand)}table{background:#fff}h2{font-size:16px;margin:26px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line)}
-.meta{color:var(--muted);font-size:12.5px}.banner{display:flex;gap:18px;align-items:center;border-radius:10px;padding:16px 20px;margin:16px 0}
+h1,h2,h3,.banner .v,.card .l{font-family:var(--display)}h1{font-size:23px;font-weight:600;letter-spacing:-.01em;margin:0 0 4px}
+a{color:var(--brand)}table{background:#fff}h2{font-size:16px;margin:30px 0 10px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.meta{color:var(--muted);font-size:12.5px}.banner{display:flex;gap:18px;align-items:center;border-radius:10px;padding:16px 20px;margin:16px 0 10px}
 .banner .v{font-size:26px;font-weight:800;letter-spacing:.5px}.banner .s{font-size:13px}
 .NOT_ASSESSED{background:#f1f3f4;color:var(--ink)}.PASS{background:var(--pass-bg);color:var(--pass)}.CONDITIONAL{background:var(--cond-bg);color:var(--cond)}.FAIL{background:var(--fail-bg);color:var(--fail)}
 .banner .score{margin-left:auto;text-align:right;min-width:220px}.banner .score b{font-size:28px}
 .plain{background:var(--brand-soft);border-left:4px solid var(--brand);padding:12px 16px;border-radius:4px}
-.cards{display:grid;grid-template-columns:repeat(9,1fr);gap:6px;margin-top:8px}
-.card{border:1px solid var(--line);border-radius:8px;padding:8px 6px;text-align:center}
-.card .l{font-size:24px;font-weight:800}.card .t{font-size:10.5px;color:var(--muted);min-height:28px}
-.card .p{font-size:12px;font-weight:600}.good{border-color:#81c995;background:var(--pass-bg)}.attention{border-color:#fbbc04;background:var(--cond-bg)}
-.poor,.blocked{border-color:#f28b82;background:var(--fail-bg)}.unknown{background:#f1f3f4}
-table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
-th{background:var(--soft)}td:first-child,td.ref{white-space:nowrap}td.st-tripped{color:var(--fail);font-weight:700}td.st-unknown{color:var(--cond);font-weight:600}td.st-clear{color:var(--pass)}
-.req{color:var(--fail);font-weight:700}.set{color:var(--brand);font-weight:700}.rec{color:var(--muted)}ul{margin:6px 0 6px 20px;padding:0}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}.foot{margin-top:28px;font-size:11.5px;color:var(--muted);border-top:1px solid var(--line);padding-top:10px}
+ul{margin:6px 0 6px 20px;padding:0}
 code{font-size:12px;background:var(--soft);padding:1px 4px;border-radius:3px;word-break:break-all}
-@media print{main{padding:0}h2{break-after:avoid}.banner,.cards,.plain{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-@media (max-width:760px){.cards{grid-template-columns:repeat(3,1fr)}.two{grid-template-columns:1fr}}
+.foot{margin-top:28px;font-size:11.5px;color:var(--muted);border-top:1px solid var(--line);padding-top:10px}
+
+/* Status pills: always a word (and a mark where there is one) as well as a colour, so they survive greyscale. */
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;border:1px solid var(--line);background:#fff;color:var(--muted);
+font-size:11.5px;font-weight:600;line-height:1.5;white-space:nowrap}
+.pill.ok{background:var(--pass-bg);border-color:var(--pass-line);color:var(--pass)}
+.pill.warn{background:var(--cond-bg);border-color:var(--cond-line);color:var(--cond)}
+.pill.unk{background:#fff;border:1px dashed var(--cond);color:var(--cond)}
+.pill.bad{background:var(--fail-bg);border-color:var(--fail-line);color:var(--fail);font-weight:700}
+.pill.info{background:var(--brand-soft);border-color:var(--brand-line);color:var(--brand)}
+.pill.quiet{background:var(--soft);font-weight:500}
+.pill.none{background:transparent;border-style:dashed;font-weight:500}
+.pill.zero{background:transparent;border-color:var(--line);color:var(--muted);font-weight:500}
+
+/* At a glance: the record's key counts in one row under the verdict. */
+.glance{display:grid;grid-template-columns:max-content minmax(0,.85fr) minmax(0,.85fr) minmax(0,1fr) minmax(0,1.45fr) minmax(0,1.35fr);border:1px solid var(--line);border-radius:10px;
+background:var(--line);gap:1px;margin:0 0 14px;overflow:hidden}
+.glance .g{padding:9px 12px;min-width:0;background:#fff}
+.glance .k{font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin-bottom:3px}
+.glance .n{font-family:var(--display);font-size:20px;font-weight:700;line-height:1.15}.glance .n.zero{color:var(--muted);font-weight:500}
+.glance .n.req{color:var(--fail)}.glance .n.set{color:var(--brand)}
+.glance .x{font-size:12.5px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}.glance .x small{font-weight:400;color:var(--muted);font-size:11.5px}
+.glance .pill{margin:0 3px 3px 0}.glance .g:first-child .x{white-space:nowrap}
+@media (max-width:1000px){.glance{grid-template-columns:repeat(3,minmax(0,1fr))}.glance .g:first-child .x{white-space:normal}}
+.notes{border-left:3px solid var(--line);padding:1px 0 1px 12px;margin:0 0 6px}.notes p{margin:5px 0;font-size:12.5px}
+
+/* How to read this: legends, definitions and method notes the renderer writes itself (never text from the findings).
+   One treatment everywhere: muted, italic, a little smaller, led by an (i) mark, so guidance reads as secondary to
+   the record's data in colour, greyscale and print. */
+.guide{color:var(--muted);font-size:12px;font-style:italic;font-weight:400}
+.guide::before{content:"ⓘ";font-style:normal;font-weight:700;font-size:1.15em;color:var(--brand);margin-right:.35em}
+p.guide,div.guide{margin:2px 0 10px}.guide b{font-weight:600}
+.banner .guide{color:var(--muted);margin:2px 0 0}.banner .guide .s{font-size:12px}
+.foot .guide{font-size:11.5px}
+
+/* Scorecard: one card per area, with a bar for points earned out of points possible. */
+.cards{display:grid;grid-template-columns:repeat(9,1fr);gap:6px;margin-top:8px}
+.card{border:1px solid var(--line);border-radius:8px;padding:8px 6px 9px;text-align:center;background:#fff}
+.card .l{font-size:24px;font-weight:800}.card .t{font-size:10.5px;color:var(--muted);min-height:28px}
+.card .p{font-size:12px;font-weight:600}
+.card .bar{height:5px;border-radius:3px;background:rgba(0,0,0,.09);margin:6px 4px 0;overflow:hidden}
+.card .bar i{display:block;height:100%;background:var(--muted)}
+.card.good{border-color:var(--pass-line);background:var(--pass-bg)}.card.good .bar i{background:var(--pass)}
+.card.attention{border-color:#fbbc04;background:var(--cond-bg)}.card.attention .bar i{background:var(--cond)}
+.card.poor,.card.blocked{border-color:var(--fail-line);background:var(--fail-bg)}.card.poor .bar i,.card.blocked .bar i{background:var(--fail)}
+.card.unknown{background:#f1f3f4}
+.card.na{border-style:dashed;background:transparent;color:var(--muted)}
+.card.na .bar{background:repeating-linear-gradient(135deg,rgba(0,0,0,.14) 0 2px,transparent 2px 5px)}
+.card.blocked .bar{background:repeating-linear-gradient(135deg,var(--fail-line) 0 2px,transparent 2px 5px)}
+
+/* Tables. A coloured edge and a light tint mark the rows that need attention. */
+table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+th{background:var(--soft);font-size:11.5px}td:first-child,td.ref,td.nw{white-space:nowrap}
+td.id{font-weight:600}td.num{text-align:right;color:var(--muted)}
+tr.flag-bad td{background:#fff6f5}tr.flag-bad td:first-child{box-shadow:inset 4px 0 0 var(--fail)}
+tr.flag-warn td{background:#fffaf0}tr.flag-warn td:first-child{box-shadow:inset 4px 0 0 var(--cond-line)}
+tr.area td{background:var(--soft);font-size:11.5px;color:var(--muted);padding:5px 9px;white-space:normal}
+tr.area b{font-family:var(--display);font-size:13px;color:var(--ink);margin-right:6px}tr.area .ap{float:right;font-weight:600}
+.tally{margin:0 0 8px}.tally .pill{margin-right:4px}
+
+/* Conditions, grouped by priority: required first and strongest, recommended quietest. */
+.cgroup{margin:0 0 16px;border-left:4px solid var(--line);padding-left:12px}
+.cgroup h3{font-size:13.5px;font-weight:600;margin:0 0 6px;display:flex;align-items:center;gap:8px}
+.cgroup h3 .ct{font-family:inherit;font-size:11.5px;font-weight:700;min-width:22px;text-align:center;padding:1px 7px;border-radius:10px;
+background:var(--soft);color:var(--muted)}
+.cgroup.req{border-left-color:var(--fail)}.cgroup.req h3{color:var(--fail)}.cgroup.req h3 .ct{background:var(--fail);color:#fff}
+.cgroup.req th{background:var(--fail-bg)}.cgroup.req td.ctext{font-size:13px}
+.cgroup.set{border-left-color:var(--brand)}.cgroup.set h3{color:var(--brand)}.cgroup.set h3 .ct{background:var(--brand);color:#fff}
+.cgroup.set th{background:var(--brand-soft)}
+.cgroup.rec h3{color:var(--muted)}.cgroup.rec td{color:#444}.cgroup.rec table{font-size:12px}
+.cgroup p.meta{margin:0 0 8px}.cgroup table+p.meta{margin:12px 0 4px}
+table.conds th:nth-child(1){width:34px}table.conds th:nth-child(2){width:108px}table.conds th:nth-child(4){width:84px}
+table.conds th:nth-child(5),table.conds th:nth-child(6){width:64px}
+.after{border-left:4px solid var(--line);padding:2px 0 2px 12px;margin:0 0 16px}.after p{margin:0 0 4px}
+
+/* Risks beside strengths. */
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:26px}
+.panel{background:#fff;border:1px solid var(--line);border-top:3px solid var(--line);border-radius:6px;padding:12px 16px 10px}
+.panel h2{margin:0 0 8px;border:0;padding:0}.panel.risk{border-top-color:var(--fail)}.panel.risk h2{color:var(--fail)}
+.panel.strength{border-top-color:var(--pass)}.panel.strength h2{color:var(--pass)}.panel li{margin-bottom:4px}
+
+/* Reference sections can be folded on screen; they start open and are always printed in full. */
+details>summary{cursor:pointer;margin:30px 0 10px;padding-bottom:4px;border-bottom:1px solid var(--line);color:var(--muted)}
+details>summary h2{display:inline;margin:0;padding:0;border:0;color:var(--ink)}
+
+@media print{body{background:#fff}main{padding:0;max-width:none}h2,h3,summary,tr.area,tr.h{break-after:avoid}
+tr,li,.card,.panel,.glance,.banner{break-inside:avoid}
+.banner,.cards,.card,.plain,.pill,.glance,.cgroup,.cgroup h3 .ct,.panel,th,td,.bar,.bar i{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+details>summary{list-style:none;cursor:auto}details>summary::-webkit-details-marker{display:none}
+details::details-content{content-visibility:visible;display:block}}
+@media screen and (max-width:760px){main{padding:16px 16px 32px}.cards{grid-template-columns:repeat(3,1fr)}.two{grid-template-columns:1fr}
+.banner{flex-direction:column;align-items:flex-start}.banner .score{margin-left:0;text-align:left;min-width:0}
+.glance{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Phone width: each table row becomes a small card, so nothing scrolls sideways. */
+@media screen and (max-width:640px){table.rows,table.rows tbody,table.rows tr,table.rows td{display:block;width:auto}
+table.rows{background:transparent;border:0}table.rows tr.h{display:none}
+table.rows tr{background:#fff;border:1px solid var(--line);border-radius:6px;margin:0 0 8px;padding:8px 10px}
+table.rows td{border:0;padding:2px 0;white-space:normal;background:transparent!important;box-shadow:none!important;text-align:left}
+table.rows td:empty{display:none}
+table.rows td[data-l]::before{content:attr(data-l);display:block;font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+table.rows td.in{display:inline-block;margin-right:8px}table.rows td.in[data-l]::before{display:inline;margin-right:4px}
+table.conds td.ref{display:block}
+table.rows td.blank:empty{display:inline-block;width:46%;margin:6px 3% 0 0;border-bottom:1px solid var(--line);min-height:20px}
+table.rows tr.flag-bad{border-left:4px solid var(--fail);background:#fff6f5}table.rows tr.flag-warn{border-left:4px solid var(--cond-line);background:#fffaf0}
+table.rows tr.area{background:var(--soft);padding:5px 10px;margin-top:14px}
+table.kv,table.kv tbody,table.kv tr,table.kv th,table.kv td{display:block;width:auto}table.kv th{border-bottom:0}table.kv td{border-top:0}
+.cgroup{padding-left:10px}}
 """
 
 
@@ -1369,6 +1531,109 @@ def ul(items):
     return "<ul>" + "".join(f"<li>{rich(i)}</li>" for i in items) + "</ul>" if items else "<p class='meta'>None recorded.</p>"
 
 
+# Layout helpers for the HTML record. A status is always shown as its word (the same word the record used before)
+# inside a coloured pill, so it reads the same in colour, in greyscale and aloud. The CSS class always comes from
+# these tables, never from the findings.
+GATE_PILL = {"clear": "ok", "unknown": "unk", "tripped": "bad"}
+RATING_PILL = {"strong": "ok", "partial": "warn", "weak": "bad", "unknown": "unk", "na": "none"}
+PRIORITY_STYLE = {"required": ("req", "bad"), "setup": ("set", "info")}  # anything else: ("rec", "quiet")
+ROW_FLAG = {"tripped": "flag-bad", "weak": "flag-bad", "unknown": "flag-warn"}
+GATE_TALLY = (("clear", "clear"), ("unknown", "not verified"), ("tripped", "tripped"))
+CARD_CLASS = {"good": "good", "attention": "attention", "poor": "poor", "blocked": "blocked", "unknown": "unknown"}
+
+
+def guide(text, tag="span"):
+    """Guidance the renderer writes itself (a legend, a definition, a method note), shown in the one 'how to read
+    this' style. Only ever called with the renderer's own strings: text from the findings never gets this class."""
+    return f"<{tag} class='guide'>{esc(text)}</{tag}>"
+
+
+def pill(text, kind):
+    return f"<span class='pill {kind}'>{esc(text)}</span>"
+
+
+def row_open(status):
+    """A table row, marked when its status needs attention (tripped or weak: red edge; unknown: amber edge)."""
+    return f"<tr class='{ROW_FLAG[status]}'>" if status in ROW_FLAG else "<tr>"
+
+
+def gate_tally(r):
+    """'8 clear', '1 not verified', '0 tripped' as pills. A count of zero is greyed out."""
+    out = []
+    for status, word in GATE_TALLY:
+        n = sum(1 for g in r.get("gates") or [] if g.get("status") == status)
+        out.append(pill(f"{n} {word}", GATE_PILL[status] if n else "zero"))
+    return "".join(out)
+
+
+def priority_group(c):
+    return c["priority"] if c["priority"] in PRIORITY_STYLE else "recommended"
+
+
+def not_scored_ids(r):
+    """Criteria left out of the score (rather than rated not applicable by the assessor): the same ones the
+    'Evidence basis' and 'not scored' lines under the verdict talk about."""
+    ids = set((r.get("evidence_basis") or {}).get("not_scored") or [])
+    if r.get("auth_not_scored"):
+        ids |= {c["id"] for c in r["criteria"] if c.get("area") == "AUT" and c["rating"] == "na"}
+    return ids
+
+
+def glance(f, r):
+    """The strip under the verdict: counts and dates the record already holds, gathered in one row."""
+    a = f.get("assessment", {})
+    main, _ = split_conditions(r["conditions"])
+    req = sum(1 for c in main if priority_group(c) == "required")
+    sett = sum(1 for c in main if priority_group(c) == "setup")
+
+    def count(n, cls):
+        return f"<div class='n {cls if n else 'zero'}'>{n}</div>"
+
+    rv = r["review"]
+    nxt = (f"{esc(rv['next_review'])} <small>({esc(rv['months'])} months)</small>" if rv["next_review"]
+           else "Re-assess on resubmission")
+    cells = (
+        ("Hard-fail gates", f"<div class='x'>{gate_tally(r)}</div>"),
+        ("Required actions" if r["verdict"] == "FAIL" else "Required conditions", count(req, "req")),
+        ("Deployment settings", count(sett, "set")),
+        ("Data classification", f"<div class='x'>{esc(r['tier']['label'])}</div>"),
+        # A line may break after each '+' (desk+source+live-tools) rather than mid-word. <wbr> is not text.
+        ("Evidence level", f"<div class='x'>{esc(a.get('evidence_level', 'n/a')).replace('+', '+<wbr>')}</div>"),
+        ("Next re-inspection", f"<div class='x'>{nxt}</div>"),
+    )
+    return "<div class='glance'>" + "".join(f"<div class='g'><div class='k'>{k}</div>{v}</div>" for k, v in cells) + "</div>"
+
+
+def conditions_html(r):
+    """The conditions as up to three blocks (required, deployment settings, recommended), numbered straight through
+    as before so 'condition 6' still means the same row."""
+    main, extra = split_conditions(r["conditions"])
+    numbered = list(enumerate(main, 1))
+    names = (("required", "Required" if r["verdict"] == "FAIL" else "Required before go-live"),
+             ("setup", "Deployment settings"), ("recommended", "Recommended"))
+    H = []
+    for key, name in names:
+        rows = [(i, c) for i, c in numbered if priority_group(c) == key]
+        if not rows:
+            continue
+        row_cls, pill_cls = PRIORITY_STYLE.get(key, ("rec", "quiet"))
+        H.append(f"<div class='cgroup {row_cls}'><h3>{name} <span class='ct'>{len(rows)}</span></h3>")
+        if key == "setup":
+            H.append(guide(SETUP_NOTE, "p"))
+        H.append("<table class='rows conds'><tr class='h'><th>#</th><th>Priority</th><th>Condition</th><th>Ref</th>"
+                 "<th>Owner</th><th>Due</th></tr>")
+        for i, c in rows:
+            H.append(f"<tr class='{row_cls}'><td class='in num'>{i}</td><td class='in'>{pill(c['priority'], pill_cls)}</td>"
+                     f"<td class='ctext'>{rich(c['text'])}</td><td class='ref in' data-l='Ref'>{esc(c['source'])}</td>"
+                     "<td class='blank' data-l='Owner'></td><td class='blank' data-l='Due'></td></tr>")
+        H.append("</table>")
+        if key == "recommended" and extra:
+            H.append("<p class='guide'><b>Further hardening (optional):</b></p><ul class='meta'>" +
+                     "".join(f"<li>{rich(c['text'])} ({esc(c['source'])})</li>" for c in extra) + "</ul>")
+        H.append("</div>")
+    return "".join(H)
+
+
 def render_html(f, r):
     s = f.get("server", {})
     q = f.get("request", {})
@@ -1394,8 +1659,8 @@ def render_html(f, r):
             H.append(f"<h2>Suggested review route</h2><p>{esc(sc['suggested_route'])}</p>")
         if q.get("use_case") or q.get("requested_by"):
             H.append(f"<h2>Request context</h2><p>Requested by {esc(q.get('requested_by'))}. Use case: {esc(q.get('use_case'))}</p>")
-        H.append(f"<div class='foot'>Method: Gatecheck scope check. Produced by {esc(produced_by(r, True))}, {esc(r['scored_at'])}. "
-                 f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</div></main></body></html>")
+        H.append(f"<div class='foot'><span class='guide'>Method: Gatecheck scope check. Produced by {esc(produced_by(r, True))}, {esc(r['scored_at'])}. "
+                 f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</span></div></main></body></html>")
         return "".join(H)
     H.append(f"<h1>Gatecheck decision record: {esc(title)}</h1>")
     H.append(f"<div class='meta'>{esc(with_version(a.get('note'), r))}</div>")
@@ -1412,11 +1677,21 @@ def render_html(f, r):
              + (f"<div class='score'><b>BLOCKED</b><div class='s'>Hard-fail gate(s): {esc(', '.join(r['tripped_gates']))}</div>"
                 if r["verdict_reason"] == "blocked" else f"<div class='score'><b>{r['score']}</b>/100")
              + f"<div class='s'>Data classification: {esc(tier_text(r))}</div>"
-             f"<div class='s'>PASS needs {r['tier']['pass']}+</div><div class='s'>CONDITIONAL needs {r['tier']['conditional']}+</div>"
+             f"<div class='guide'><span class='s'>PASS needs {r['tier']['pass']}+</span><br>"
+             f"<span class='s'>CONDITIONAL needs {r['tier']['conditional']}+</span></div>"
              f"<div class='s'>Unverified: {esc(unverified_text(r))}</div></div></div>")
-    for extra_line in (would_cap_text(r), basis_text(r), auth_text(r), scope_text(r), open_text(r), supplied_text(r)):
-        if extra_line:
-            H.append(f"<p class='meta'>{esc(extra_line)}</p>")
+    H.append(glance(f, r))
+    # Each note is data about this record; the standing caveats inside two of them are guidance, split off unchanged.
+    notes = [(x, "") for x in (would_cap_text(r), basis_text(r), auth_text(r), scope_text(r)) if x]
+    if open_text(r):
+        notes.append((open_text(r)[:-len(OPEN_CAVEAT)].rstrip(), OPEN_CAVEAT))
+    if gap_text(r):
+        notes.append((gap_text(r), ""))
+    if supplied_text(r):
+        notes.append((supplied_text(r)[:-len(SUPPLIED_NOTE)].rstrip(), SUPPLIED_NOTE))
+    if notes:
+        H.append("<div class='notes'>" + "".join(f"<p>{esc(x)}" + (f" {guide(g)}" if g else "") + "</p>"
+                                                 for x, g in notes) + "</div>")
     if sm.get("headline") or sm.get("plain_english"):
         H.append("<h2>Summary</h2><div class='plain'>")
         if sm.get("headline"):
@@ -1424,46 +1699,43 @@ def render_html(f, r):
         if sm.get("plain_english"):
             H.append("".join(f"<p>{rich(p)}</p>" for p in str(sm["plain_english"]).split("\n\n")))
         H.append("</div>")
-    H.append("<h2>GATECHECK scorecard</h2><div class='cards'>")
+    H.append("<h2>GATECHECK scorecard</h2>" + guide("✔ good (≥80%) · ! needs attention (50-79%) · ✖ poor or blocked by a gate · "
+                                                    "? not verified (a trailing ? means some evidence in that area is missing "
+                                                    "and was scored as zero)", "p") + "<div class='cards'>")
     for ar in r["areas"]:
         pct = "n/a" if ar["pct"] is None else f"{ar['pct']}%"
         if ar["status"] == "blocked":
             pct = "GATE"
         mark = AREA_ICON[ar["status"]] + ("?" if ar["has_unknown"] and ar["status"] not in ("blocked", "unknown") else "")
-        H.append(f"<div class='card {ar['status']}' title='{esc(ar['question'])}'><div class='l'>{ar['letter']}</div>"
-                 f"<div class='t'>{esc(ar['title'])}</div><div class='p'>{mark} {pct}</div></div>")
-    H.append("</div><p class='meta'>✔ good (≥80%) · ! needs attention (50-79%) · ✖ poor or blocked by a gate · "
-             "? not verified (a trailing ? means some evidence in that area is missing and was scored as zero)</p>")
+        # The bar is points earned out of points possible. An area that was not scored gets a dashed card and a
+        # hatched bar, so it cannot be mistaken for an area that scored zero; an area blocked by a gate shows no
+        # percentage, so its bar is hatched red rather than filled.
+        fill = 0 if ar["pct"] is None or ar["status"] == "blocked" else max(0, min(100, int(ar["pct"])))
+        H.append(f"<div class='card {CARD_CLASS.get(ar['status'], 'na')}' title='{esc(ar['question'])}'>"
+                 f"<div class='l'>{esc(ar['letter'])}</div><div class='t'>{esc(ar['title'])}</div>"
+                 f"<div class='p'>{mark} {pct}</div><div class='bar'><i style='width:{fill}%'></i></div></div>")
+    H.append("</div>")
     if r["conditions"]:
-        main, extra = split_conditions(r["conditions"])
-        H.append("<h2>" + esc(cond_heading(r)) + "</h2>")
-        H.append("<table><tr><th>#</th><th>Priority</th><th>Condition</th><th>Ref</th><th>Owner</th><th>Due</th></tr>")
-        for i, c in enumerate(main, 1):
-            cls = {"required": "req", "setup": "set"}.get(c["priority"], "rec")
-            H.append(f"<tr><td>{i}</td><td class='{cls}'>{esc(c['priority'])}</td><td>{rich(c['text'])}</td>"
-                     f"<td class='ref'>{esc(c['source'])}</td><td></td><td></td></tr>")
-        H.append("</table>")
-        if any(c["priority"] == "setup" for c in main):
-            H.append(f"<p class='meta'>{esc(SETUP_NOTE)}</p>")
-        if extra:
-            H.append("<p class='meta'><b>Further hardening (optional):</b></p><ul class='meta'>" +
-                     "".join(f"<li>{rich(c['text'])} ({esc(c['source'])})</li>" for c in extra) + "</ul>")
+        H.append("<h2>" + esc(cond_heading(r)) + "</h2>" + conditions_html(r))
     if r.get("conditions_after_gates"):
-        H.append("<p><b>Also needed once the blocking issues are fixed:</b></p><ul>" +
-                 "".join(f"<li>{rich(c['text'])} ({esc(c['source'])})</li>" for c in r["conditions_after_gates"]) + "</ul>")
-    H.append("<h2>Hard-fail gates</h2><table><tr><th>Gate</th><th>Check</th><th>Result</th><th>Evidence</th></tr>")
+        H.append("<div class='after'><p><b>Also needed once the blocking issues are fixed:</b></p><ul>" +
+                 "".join(f"<li>{rich(c['text'])} ({esc(c['source'])})</li>" for c in r["conditions_after_gates"]) + "</ul></div>")
+    H.append(f"<h2>Hard-fail gates</h2><p class='tally'>{gate_tally(r)}</p>"
+             "<table class='rows gates'><tr class='h'><th>Gate</th><th>Result</th><th>Check</th><th>Evidence</th></tr>")
     for g in r["gates"]:
-        H.append(f"<tr><td>{esc(g['id'])}</td><td>{esc(g['title'])}</td><td class='st-{g['status']}'>{esc(GATE_ICON[g['status']])}</td>"
-                 f"<td>{rich(g['evidence'])}</td></tr>")
+        H.append(f"{row_open(g['status'])}<td class='id in'>{esc(g['id'])}</td>"
+                 f"<td class='nw in'>{pill(GATE_ICON[g['status']], GATE_PILL[g['status']])}</td>"
+                 f"<td>{esc(g['title'])}</td><td data-l='Evidence'>{rich(g['evidence'])}</td></tr>")
     H.append("</table>")
-    H.append("<div class='two'><div><h2>Key risks</h2>" + ul(sm.get("risks") or []) + "</div>"
-             "<div><h2>Strengths</h2>" + ul(sm.get("strengths") or []) + "</div></div>")
+    H.append("<div class='two'><div class='panel risk'><h2>Key risks</h2>" + ul(sm.get("risks") or []) + "</div>"
+             "<div class='panel strength'><h2>Strengths</h2>" + ul(sm.get("strengths") or []) + "</div></div>")
     if sm.get("alternatives"):
         H.append("<h2>Safer alternatives</h2>" + ul(sm["alternatives"]))
     if r.get("supplied_evidence"):
-        H.append(f"<h2>Supplied evidence</h2><p class='meta'>{esc(SUPPLIED_NOTE)}</p><table><tr>"
+        H.append(f"<h2>Supplied evidence</h2>{guide(SUPPLIED_NOTE, 'p')}<table class='rows'><tr class='h'>"
                  + "".join(f"<th>{esc(h)}</th>" for h in DOC_HEAD) + "</tr>"
-                 + "".join("<tr>" + "".join(f"<td>{esc(x)}</td>" for x in doc_row(d)) + "</tr>" for d in r["supplied_evidence"])
+                 + "".join("<tr>" + "".join(f"<td data-l='{esc(h)}'>{esc(x)}</td>" for h, x in zip(DOC_HEAD, doc_row(d)))
+                           + "</tr>" for d in r["supplied_evidence"])
                  + "</table>")
     if r.get("assisted_checks"):
         H.append("<h2>Checks you can run to settle open items</h2><ol>" + "".join(
@@ -1487,12 +1759,24 @@ def render_html(f, r):
         H.append("<h2>Questions for the vendor or maintainer</h2><ol>" +
                  "".join(f"<li>{rich(x)}</li>" for x in r["vendor_questions"]) + "</ol>")
     H.append("<h2>Re-inspection plan</h2>" + ul(r["review"]["reasons"]) +
-             "<p><b>Re-inspect immediately if:</b></p>" + ul(r["review"]["event_triggers"]))
-    H.append("<h2>Criteria detail</h2><table><tr><th>ID</th><th>Criterion</th><th>Wt</th><th>Rating</th><th>Evidence</th></tr>")
+             "<p class='guide'><b>Re-inspect immediately if:</b></p>" + ul(r["review"]["event_triggers"]))
+    # The three reference sections fold on screen. They start open, and the print rules open them again, so a
+    # printed or saved copy always has them in full.
+    H.append("<details open><summary><h2>Criteria detail</h2></summary>"
+             "<table class='rows crit'><tr class='h'><th>ID</th><th>Rating</th><th>Criterion</th><th>Wt</th><th>Evidence</th></tr>")
+    areas, unscored, area = {ar["code"]: ar for ar in r["areas"]}, not_scored_ids(r), None
     for c in r["criteria"]:
-        H.append(f"<tr><td>{esc(c['id'])}</td><td>{esc(c['title'])}</td><td>{c['weight']}</td><td>{esc(c['rating'])}</td>"
-                 f"<td>{rich(c['evidence'])}</td></tr>")
-    H.append("</table>")
+        if c.get("area") != area and c.get("area") in areas:  # a heading row at the start of each scorecard area
+            area, ar = c["area"], areas[c["area"]]
+            pct = "GATE" if ar["status"] == "blocked" else "n/a" if ar["pct"] is None else f"{ar['pct']}%"
+            H.append(f"<tr class='area'><td colspan='5'><b>{esc(ar['letter'])}</b> {esc(ar['title'])} "
+                     f"<span class='ap'>{pct}</span></td></tr>")
+        tag = " " + pill("not scored", "none") if c["id"] in unscored else ""
+        H.append(f"{row_open(c['rating'])}<td class='id in'>{esc(c['id'])}</td>"
+                 f"<td class='nw in'>{pill(c['rating'], RATING_PILL.get(c['rating'], 'quiet'))}{tag}</td>"
+                 f"<td>{esc(c['title'])}</td><td class='num in' data-l='Wt'>{esc(c['weight'])}</td>"
+                 f"<td data-l='Evidence'>{rich(c['evidence'])}</td></tr>")
+    H.append("</table></details>")
     links = [l for l in (f.get("evidence_links") or []) if isinstance(l, dict) and l.get("url")]
     if links:
         items = []
@@ -1501,8 +1785,8 @@ def render_html(f, r):
             label = esc(l.get("label") or l["url"])
             items.append(f"<li><a href='{esc(u)}' rel='noopener noreferrer'>{label}</a></li>" if u
                          else f"<li>{label} <span class='meta'>(link removed: not an http(s) URL)</span></li>")
-        H.append("<h2>Evidence</h2><ul>" + "".join(items) + "</ul>")
-    H.append("<h2>Request context</h2><table>"
+        H.append("<details open><summary><h2>Evidence</h2></summary><ul>" + "".join(items) + "</ul></details>")
+    H.append("<details open><summary><h2>Request context</h2></summary><table class='kv'>"
              f"<tr><th>Requested by</th><td>{esc(q.get('requested_by'))}</td><th>Business owner</th><td>{esc(q.get('business_owner'))}</td></tr>"
              f"<tr><th>Use case</th><td colspan='3'>{esc(q.get('use_case'))}</td></tr>"
              f"<tr><th>AI clients</th><td>{esc(', '.join(map(str, q.get('clients') or [])))}</td><th>Users</th><td>{esc(q.get('users'))}</td></tr>"
@@ -1511,12 +1795,12 @@ def render_html(f, r):
                 if q.get("assumptions") else "")
              + "".join(f"<tr><th>Sign-in from {esc(ca['client'])}</th><td colspan='3'>{esc(ca['route'])}"
                        + (f" ({esc(ca['result'])})" if ca["result"] else "") + "</td></tr>" for ca in client_auth(q)) +
-             "</table>")
+             "</table></details>")
     H.append(f"<div class='foot'>Assessed {esc(a.get('date', ''))} by {esc(a.get('assessor', 'n/a'))} · "
              f"{esc(r['archetype']['label'])} · source: {esc(s.get('source', ''))} · evidence level: {esc(a.get('evidence_level', 'n/a'))}<br>"
-             f"Method: GATECHECK rubric. Produced by {esc(produced_by(r, True))}, scored {esc(r['scored_at'])}. "
+             f"<span class='guide'>Method: GATECHECK rubric. Produced by {esc(produced_by(r, True))}, scored {esc(r['scored_at'])}. "
              + (f"{esc(SUPPLIED_NOTE)} " if r.get("relies_on_supplied") else "") +
-             f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</div></main></body></html>")
+             f"{esc(DISCLAIMER)}<br>{esc(ATTRIBUTION)}</span></div></main></body></html>")
     return "".join(H)
 
 

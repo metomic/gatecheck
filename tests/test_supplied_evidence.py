@@ -130,7 +130,9 @@ class OpenQuestionsAndAssistedChecks(unittest.TestCase):
         oq = r["open_questions"]
         self.assertEqual(oq["criteria"], ["HST-1", "HST-2"])  # COD-3 unknown on a hosted server isn't scored (v1.3.0)
         self.assertEqual(oq["potential_score"], 96)  # only EGR-2 (4 points, weak) is a real gap
-        self.assertTrue(oq["reaches_pass_line"])
+        # Above the line, but EGR-2 weak (weight 4) is a required condition answering the open questions won't
+        # remove, so PASS still isn't reachable (since reaches_pass_line counts the caps).
+        self.assertFalse(oq["reaches_pass_line"])
         self.assertIn("Open questions: up to 96/100 if the 2 unverified criteria are answered favourably "
                       "(PASS needs 80). This is not the score.", md)
         self.assertIn("This is not the score.", html)

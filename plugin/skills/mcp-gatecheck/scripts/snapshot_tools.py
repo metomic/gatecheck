@@ -819,16 +819,15 @@ VERBS = {
              "screenshot", "snapshot"},
 }
 ALL_VERBS = set().union(*VERBS.values())
+# Browser actions that are ordinary nouns in other tool names: write verbs only after one of these prefixes.
+BROWSER_ONLY_VERBS = {"type", "select", "hover"}
+BROWSER_PREFIXES = {"browser", "puppeteer", "playwright", "selenium", "chrome", "webdriver"}
 # Verbs that are clearly actions wherever they appear in a name.
 ANYWHERE = {"destructive": {"delete", "remove", "destroy", "purge", "truncate", "wipe", "erase"},
             "execute": {"exec", "execute", "shell", "bash", "eval", "powershell", "terminal"},
             "egress": {"send", "email", "webhook", "tweet", "sms"}}
-# Ambiguous words: 'add_numbers' is maths, 'add_comment' is a write. Let annotations decide these.
-WEAK = {"add", "set", "new", "make", "mark", "record", "log", "store", "copy", "label", "star", "pin", "unpin",
-        "complete", "resolve", "apply", "trigger", "check", "call", "request", "message", "chat", "post", "http",
-        "run", "ping", "test", "clear", "reset", "import", "link", "tag", "order", "book"}
-# Weak verbs that, as the first word of a tool name, usually mean a booking or purchase. Annotations still
-# decide the class ("order" can be a noun), but a read-only annotation on one of these gets a note.
+# Verbs that, as the first word of a tool name, usually mean a booking or purchase ("order" can be a noun): a
+# read-only annotation on one of these gets its own note.
 TRANSACTIONAL = {"book", "order"}
 ADMIN_NOUNS = {"permission", "permissions", "role", "roles", "admin", "admins", "acl", "token", "tokens", "apikey",
                "secret", "secrets", "credential", "credentials", "policy", "policies", "sso", "oauth", "member",
@@ -1024,28 +1023,34 @@ def _verb_classes(word):
 
 
 def classify(tool):
-    """Heuristic capability classes. Fail-closed: ambiguous tools are treated as able to change things
-    unless the server's own annotations say otherwise (and annotations are only hints)."""
+    """Heuristic capability classes. Fail-closed: the server's own annotations are only hints, so they can add a
+    class (readOnlyHint false, destructiveHint true) or label an otherwise unclassified tool read, but never remove
+    a class its name or description gave."""
     name = tool.get("name", "")
     toks = tokens(name)
     ann = tool.get("annotations") or {}
     params = schema_params(tool.get("inputSchema"))
     desc = (tool.get("description") or "").lower()
-    caps, weak_only = set(), False
+    caps = set()
     primary = None
-    if toks and toks[0] in ALL_VERBS:
+
+    def is_verb(i):
+        # type, select and hover are actions only straight after a browser prefix (browser_type,
+        # puppeteer_select); elsewhere they are nouns (issue_type_list, user_select_options).
+        if toks[i] in BROWSER_ONLY_VERBS:
+            return i == 1 and toks[0] in BROWSER_PREFIXES
+        return toks[i] in ALL_VERBS
+    if toks and is_verb(0):
         primary = toks[0]
-    elif len(toks) > 1 and toks[1] in ALL_VERBS:
+    elif len(toks) > 1 and is_verb(1):
         primary = toks[1]  # a vendor prefix first: slack_get_channel_history, puppeteer_navigate
-    elif toks and toks[-1] in ALL_VERBS:
+    elif toks and is_verb(len(toks) - 1):
         primary = toks[-1]
     if primary:
         caps.update(_verb_classes(primary))
-        weak_only = primary in WEAK
     for cls, words in ANYWHERE.items():
         if set(toks) & words:
             caps.add(cls)
-            weak_only = False
     if set(params) & EGRESS_PARAMS:
         caps.add("egress")
     if set(params) & EXEC_PARAMS:
@@ -1060,10 +1065,9 @@ def classify(tool):
         caps.add("destructive")
     if ann.get("destructiveHint") is True and ann.get("readOnlyHint") is not True:
         caps.add("destructive")
-    if ann.get("readOnlyHint") is True and weak_only:
-        caps -= {"write", "egress", "execute", "destructive"}
-        caps.add("read")
-    elif ann.get("readOnlyHint") is True and not (caps - {"read"}):
+    # Annotations are untrusted hints: readOnlyHint never removes a class the name or description gave (a
+    # read-only reset_database stays destructive). The mismatch gets a note below instead.
+    if ann.get("readOnlyHint") is True and not (caps - {"read"}):
         caps.add("read")
     elif ann.get("readOnlyHint") is False and not (caps - {"read"}):
         caps.add("write")
@@ -1080,9 +1084,12 @@ def classify(tool):
         notes.append(("medium", f"name suggests it {primary}s something but it is annotated read-only; "
                                 "confirm it only returns a quote or link and cannot place a booking or order"))
     fetch_only = primary in VERBS["read"] and (caps & {"write", "destructive", "execute", "egress"}) == {"egress"}
-    if ann.get("readOnlyHint") is True and caps & {"write", "destructive", "execute", "egress"} and not fetch_only:
+    if (ann.get("readOnlyHint") is True and caps & {"write", "destructive", "execute", "egress"} and not fetch_only
+            and primary not in TRANSACTIONAL):
         # (a read-only fetch tool that takes a URL still gets the "accepts arbitrary URLs" flag below)
-        notes.append(("medium", "annotated read-only but its name/parameters suggest it changes, runs or sends something"))
+        notes.append(("medium", "annotated read-only but its name, description or parameters suggest it changes, "
+                                "runs or sends something; the annotation is a hint from the server, so the classes "
+                                "are kept"))
     if "destructive" in caps and ann.get("destructiveHint") is not True:
         notes.append(("low", "looks destructive but has no destructiveHint annotation"))
     if not ann:
@@ -1201,6 +1208,22 @@ def analyse_resources(resources, templates, flagged, max_sev):
                         "flags": [{"severity": s, "detail": d, "kind": "poisoning"} for s, d in poison]})
     fp = sha("\n".join(sorted(f"{x['kind']}:{x.get('uri') or x.get('uriTemplate')}:{x['fingerprint']}" for x in out))) if out else None
     return out, fp, max_sev
+
+
+def instruction_flags(instructions, flagged, max_sev):
+    """The server's instructions (sent at initialize) are text the AI sees on every turn: poisoning flags in them go
+    into `flagged`, labelled as coming from the server instructions, and count toward max_poisoning_severity."""
+    order = {"none": 0, "info": 1, "low": 2, "medium": 3, "high": 4, "not-checked": 0}
+    try:
+        found = poison_checks({"instructions": str(instructions)})
+    except Exception as e:  # noqa: BLE001
+        found = [("high", f"server instructions could not be analysed ({type(e).__name__})")]
+    for s, d in found:
+        if s in ("high", "medium"):
+            flagged.append(f"server instructions: [{s}] {d}")
+        if order.get(s, 0) > order.get(max_sev, 0):
+            max_sev = s
+    return max_sev
 
 
 ORIGIN_KEYS = ("captured_at", "method", "source", "gatecheck_version", "rubric_version", "produced_from")
@@ -1521,6 +1544,9 @@ def main(argv=None):
             manifest["notes"].append("server instructions flagged: " + "; ".join(d for _, d in ins))
     t, p, caps, flagged, fp, max_sev = analyse(tools, prompts)
     res, res_fp, max_sev = analyse_resources(resources, templates, flagged, max_sev)
+    if session and session.instructions:
+        # GATE-E covers server instructions: their flags count toward the result like a tool's.
+        max_sev = instruction_flags(session.instructions, flagged, max_sev)
     # Say plainly when there is nothing to judge: zero tools is not "no poisoning found".
     handshake = connected
     err = manifest.get("error") or ""
